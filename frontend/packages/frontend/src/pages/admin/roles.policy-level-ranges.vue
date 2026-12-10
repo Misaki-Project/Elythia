@@ -121,7 +121,7 @@ const numericPolicyKeys = new Set([
 	'emojiApplicationMaxPerDay', 'emojiApplicationMaxPerMonth', 'emojiApplicationMaxPerWeek',
 	'genshinRefreshIntervalMinutes',
 	'hsrRefreshIntervalMinutes', 'hsrUidLimit',
-	'genshinUidLimit',
+	'genshinUidLimit', 'deliveryTargetsPresetLimit',
 	'fxTwitterColdFetchesPerHour', 'fxTwitterColdFetchesPerDay',
 	'inviteExpirationTime', 'inviteLimit', 'inviteLimitCycle', 'maxFileSizeMb', 'mentionLimit',
 	'noteDraftLimit', 'noteEachClipsLimit', 'pinLimit', 'rateLimitFactor', 'scheduledNoteLimit',
@@ -174,7 +174,7 @@ function defaultValue(): unknown {
 function updateConstant(range: EditablePolicyRange, value: unknown): void {
 	if (isGenshinRefresh.value && !isGenshinRefreshInterval(value)) return;
 	if (fxQuotaBounds.value && (!Number.isInteger(Number(value)) || Number(value) < fxQuotaBounds.value.min || Number(value) > fxQuotaBounds.value.max)) return;
-	if ((props.policyKey === 'hsrUidLimit' || props.policyKey === 'genshinUidLimit') && (!Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) > 100)) return;
+	if ((props.policyKey === 'hsrUidLimit' || props.policyKey === 'genshinUidLimit' || props.policyKey === 'deliveryTargetsPresetLimit') && (!Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) > 100)) return;
 	range.value = Number(value);
 }
 

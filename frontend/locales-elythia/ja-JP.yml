@@ -501,6 +501,8 @@ _mkgoRolePolicy:
   fxTwitterColdFetchesPerDay_caption: "キャッシュにない投稿を1日に新規取得する上限です（既定600、1〜100000）。"
   genshinUidLimit: "原神のUID連携上限"
   genshinUidLimit_caption: "本人確認済みのローカルUID数の上限です（既定1件、0で新規連携禁止）。上限を下げても既存の連携は自動解除しません。"
+  deliveryTargetsPresetLimit: "配送先のプリセットの上限"
+  deliveryTargetsPresetLimit_caption: "配送先を絞るプラグインで保存できるプリセットの数です（既定5件、0〜100、0で新規保存禁止）。上限を下げても作成済みのプリセットは削除しません。古い順に上限の件数までを選べます。"
   hsrUidLimit: "スターレイルのUID連携上限"
   hsrUidLimit_caption: "本人確認済みのローカルUID数の上限です（既定1件、0で新規連携禁止）。上限を下げても既存の連携は自動解除しません。"
   hsrRefreshIntervalMinutes: "スターレイルの自動取得間隔（分）"

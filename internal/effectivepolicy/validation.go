@@ -16,6 +16,7 @@ var defaults = map[string]any{
 	"hsrRefreshIntervalMinutes":     10,
 	"hsrUidLimit":                   1,
 	"genshinUidLimit":               1,
+	"deliveryTargetsPresetLimit":    5, // 同梱プラグイン delivery-targets のプリセットの上限 (#68)。下げても作成済みは消さない
 	"gtlAvailable":                  true,
 	"ltlAvailable":                  true,
 	"canPublicNote":                 true,
@@ -277,7 +278,7 @@ func valueValid(key string, native, value any) bool {
 				return false
 			}
 		}
-		if key == "hsrUidLimit" || key == "genshinUidLimit" {
+		if key == "hsrUidLimit" || key == "genshinUidLimit" || key == "deliveryTargetsPresetLimit" {
 			switch v := value.(type) {
 			case int:
 				return v >= 0 && v <= 100

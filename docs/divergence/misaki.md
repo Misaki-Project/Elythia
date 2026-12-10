@@ -22,6 +22,8 @@ APIキーで呼べるのは`POST /api/plugin/role-level/admin/change-exp`だけ�
 
 `genshinUidLimit` / `hsrUidLimit`と`genshinRefreshIntervalMinutes` / `hsrRefreshIntervalMinutes`はnative policyとrole-levelの範囲設定に載せる。UID上限を下げても既存の連携を自動削除せず、再取得間隔よりEnka TTLが長ければTTLを優先する。詳細は[ゲームランキングとゲーム別ポリシー](../game-ranking-ui.md)、[スターレイルの本人確認・権限・実績ランキング](../hsr-security-ranking.md)にある。
 
+`deliveryTargetsPresetLimit`(既定5、0〜100)は、同梱プラグイン`delivery-targets`が保存できる配送先のプリセットの数で、native policyとrole-levelの範囲設定に載せる(#68)。上限を下げても作成済みのプリセットは削除せず、プラグインが古い順に上限の件数までを選べるものとして扱う。
+
 ## 外部プラグインの固定コミット
 
 `.github/workflows/misaki-image.yml`は、本体を実行対象の不変commitから、外部プラグインを次のSHAからビルドする。プラグインのソースを本体へ直接取り込まず、`role-level`だけは本体に同梱する。この表はworkflowの`plugins`入力の記録であり、上流追従だけを理由にpinを動かさない。

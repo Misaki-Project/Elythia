@@ -378,6 +378,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<MkInput v-model="genshinUidLimit" type="number" :min="0" :max="100" :step="1" :disabled="disabled"><template #label>{{ i18n.ts._mkgoRolePolicy.genshinUidLimit }}</template><template #caption>{{ i18n.ts._mkgoRolePolicy.genshinUidLimit_caption }}</template></MkInput>
 			</template>
 		</XFolder>
+		<XFolder v-if="matchQuery([i18n.ts._mkgoRolePolicy.deliveryTargetsPresetLimit, 'deliveryTargetsPresetLimit'])" v-model:policyMeta="deliveryTargetsPresetLimitMeta" :levelConfig="levelConfig" policyKey="deliveryTargetsPresetLimit" :isBaseRole="isBaseRole" :readonly="readonly" data-policy-key="deliveryTargetsPresetLimit">
+			<template #label>{{ i18n.ts._mkgoRolePolicy.deliveryTargetsPresetLimit }}</template>
+			<template #valueText>{{ deliveryTargetsPresetLimit }}</template>
+			<template #editor="{ disabled }">
+				<MkInput v-model="deliveryTargetsPresetLimit" type="number" :min="0" :max="100" :step="1" :disabled="disabled"><template #label>{{ i18n.ts._mkgoRolePolicy.deliveryTargetsPresetLimit }}</template><template #caption>{{ i18n.ts._mkgoRolePolicy.deliveryTargetsPresetLimit_caption }}</template></MkInput>
+			</template>
+		</XFolder>
 		<XFolder v-if="matchQuery(['HSR', i18n.ts.hsrGameName, 'hsrUidLimit'])" v-model:policyMeta="hsrUidLimitMeta" :levelConfig="levelConfig" policyKey="hsrUidLimit" :isBaseRole="isBaseRole" :readonly="readonly" data-policy-key="hsrUidLimit">
 			<template #label>{{ i18n.ts._mkgoRolePolicy.hsrUidLimit }}</template>
 			<template #valueText>{{ hsrUidLimit }}</template>
@@ -728,6 +735,7 @@ const mkGoPolicyMetaKeys: string[] = [
 	'hsrRefreshIntervalMinutes',
 	'hsrUidLimit',
 	'genshinUidLimit',
+	'deliveryTargetsPresetLimit',
 	'canUseFxTwitterPreview',
 	'fxTwitterColdFetchesPerHour',
 	'fxTwitterColdFetchesPerDay',
@@ -852,6 +860,12 @@ const genshinUidLimit = computed({
 	set: (value: number) => { if (Number.isInteger(value) && value >= 0 && value <= 100) genshinUidLimitModel.value = value; },
 });
 const genshinUidLimitMeta = mkGoPolicyMeta('genshinUidLimit');
+const deliveryTargetsPresetLimitModel = mkGoPolicyValue('deliveryTargetsPresetLimit', 5);
+const deliveryTargetsPresetLimit = computed({
+	get: () => deliveryTargetsPresetLimitModel.value,
+	set: (value: number) => { if (Number.isInteger(value) && value >= 0 && value <= 100) deliveryTargetsPresetLimitModel.value = value; },
+});
+const deliveryTargetsPresetLimitMeta = mkGoPolicyMeta('deliveryTargetsPresetLimit');
 const hsrUidLimit = computed({
 	get: () => hsrUidLimitModel.value,
 	set: (value: number) => { if (Number.isInteger(value) && value >= 0 && value <= 100) hsrUidLimitModel.value = value; },
