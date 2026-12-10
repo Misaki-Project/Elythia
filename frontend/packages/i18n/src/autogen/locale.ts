@@ -15280,6 +15280,14 @@ export interface Locale extends ILocale {
          */
         "genshinUidLimit_caption": string;
         /**
+         * 配送先のプリセットの上限
+         */
+        "deliveryTargetsPresetLimit": string;
+        /**
+         * 配送先を絞るプラグインで保存できるプリセットの数です（既定5件、0〜100、0で新規保存禁止）。上限を下げても作成済みのプリセットは削除しません。古い順に上限の件数までを選べます。
+         */
+        "deliveryTargetsPresetLimit_caption": string;
+        /**
          * スターレイルのUID連携上限
          */
         "hsrUidLimit": string;
