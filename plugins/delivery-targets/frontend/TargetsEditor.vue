@@ -15,7 +15,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<MkSelect v-model="presetId" :items="presetItems" small :class="$style.grow" data-testid="delivery-targets-preset">
 				<template #prefix><i class="ti ti-bookmarks"></i></template>
 			</MkSelect>
-			<button class="_button" :class="$style.iconButton" :disabled="atLimit" :title="messages.presetSave" :aria-label="messages.presetSave" data-testid="delivery-targets-preset-save" @click="startSave()"><i class="ti ti-device-floppy"></i></button>
+			<button class="_button" :class="$style.iconButton" :disabled="!canSave" :title="messages.presetSave" :aria-label="messages.presetSave" data-testid="delivery-targets-preset-save" @click="startSave()"><i class="ti ti-device-floppy"></i></button>
 			<button class="_button" :class="[$style.iconButton, $style.danger]" :disabled="selectedPreset == null" :title="messages.presetDelete" :aria-label="messages.presetDelete" data-testid="delivery-targets-preset-delete" @click="removePreset()"><i class="ti ti-trash"></i></button>
 		</div>
 		<div v-if="saving" :class="$style.row">
@@ -182,6 +182,9 @@ const overLimit = computed(() => presets.value != null && presets.value.presets.
 
 const selectedPreset = computed(() => presets.value?.presets.find(p => p.id === presetId.value) ?? null);
 
+// 上限に達していても、選んだプリセットの上書きはできる (件数が増えないため)。
+const canSave = computed(() => !atLimit.value || selectedPreset.value != null);
+
 const presetItems = computed(() => {
 	const list = presets.value?.presets ?? [];
 	const items: ({ value: string; label: string } | { type: 'group'; label: string; items: { value: string; label: string }[] })[] = [
@@ -205,7 +208,7 @@ watch(presetId, () => {
 });
 
 function startSave() {
-	if (atLimit.value) return;
+	if (!canSave.value) return;
 	presetMessage.value = null;
 	presetName.value = selectedPreset.value?.name ?? '';
 	saving.value = true;

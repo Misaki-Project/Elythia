@@ -56,6 +56,14 @@ describe('delivery-targets editor presets', () => {
 		expect(view.queryByTestId('delivery-targets-preset-over-limit')).toBeNull();
 	});
 
+	test('at the limit, the selected preset can still be overwritten', async () => {
+		const view = await mount({ presets: [preset('1'), preset('2')], limit: 2 });
+		const select = view.container.querySelector('[data-testid=delivery-targets-preset]') as HTMLElement & { __vueParentComponent?: { emit: (ev: string, v: unknown) => void } };
+		select.__vueParentComponent!.emit('update:modelValue', '1');
+		await nextTick();
+		expect((view.getByTestId('delivery-targets-preset-save') as HTMLButtonElement).disabled).toBe(false);
+	});
+
 	test('over the limit, it also says that some cannot be selected', async () => {
 		const view = await mount({ presets: [preset('1'), preset('2', false)], limit: 1 });
 		expect((view.getByTestId('delivery-targets-preset-save') as HTMLButtonElement).disabled).toBe(true);
