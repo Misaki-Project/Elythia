@@ -29,7 +29,7 @@ const MaxHosts = 100
 // Plugin is the plugin definition the build-time generator registers.
 var Plugin = plugin.Definition{
 	Name:       Name,
-	Version:    "1.0.0",
+	Version:    "1.1.0",
 	APIVersion: plugin.APIVersion,
 	Migrations: []plugin.Migration{{
 		Version: 1,
@@ -40,6 +40,10 @@ var Plugin = plugin.Definition{
 	hosts      jsonb NOT NULL,
 	created_at timestamptz NOT NULL DEFAULT now()
 )`,
+	}, {
+		// 配送先のプリセット (#69)。
+		Version: 2,
+		SQL:     presetsMigrationSQL,
 	}},
 	NoteDelivery: noteDelivery,
 	Routes:       routes,
@@ -52,7 +56,8 @@ type Option struct {
 }
 
 // routes registers POST /available, which the frontend asks before showing
-// its button, and POST /follower-hosts (see followerHostsHandler).
+// its button, POST /follower-hosts (see followerHostsHandler), POST /notes
+// (see notesHandler) and the preset routes under /presets.
 //
 // 設定の enabled: false でバックエンドを止めても、frontend はビルドに含まれた
 // まま読み込まれる。そのままボタンを出すと、選んで投稿したときに notes/create
@@ -63,6 +68,13 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 		return map[string]bool{"available": true}, nil
 	})
 	r.POST("/follower-hosts", followerHostsHandler(ctx.API(), ctx.Logger(), newFollowerHostsCache()))
+	db := ctx.Storage().DB()
+	notes := &notesHandler{db: db, api: ctx.API(), logger: ctx.Logger(), names: newInstanceNames()}
+	r.POST("/notes", notes.handle)
+	presets := &presetStore{db: db}
+	r.POST("/presets/list", presets.listHandler)
+	r.POST("/presets/create", presets.createHandler)
+	r.POST("/presets/delete", presets.deleteHandler)
 	return nil
 }
 

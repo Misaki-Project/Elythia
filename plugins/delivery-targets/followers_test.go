@@ -253,3 +253,20 @@ func TestFollowerHostsCache_ExpiresAndStaysBounded(t *testing.T) {
 	_, ok = c.get(strconv.Itoa(maxCachedUsers - 1))
 	assert.True(t, ok)
 }
+
+func TestFollowerHosts_CarriesTheServerName(t *testing.T) {
+	api := &fakeFollowersAPI{
+		hosts:  []string{"a.example", "b.example", "c.example"},
+		states: map[string]any{"a.example": map[string]any{"name": " Server A "}, "b.example": map[string]any{"name": ""}},
+	}
+	got, err := callFollowerHosts(t, api, "me")
+	require.NoError(t, err)
+	byHost := map[string]*string{}
+	for _, h := range got.Hosts {
+		byHost[h.Host] = h.Name
+	}
+	require.NotNil(t, byHost["a.example"])
+	assert.Equal(t, "Server A", *byHost["a.example"])
+	assert.Nil(t, byHost["b.example"], "a blank name is no name")
+	assert.Nil(t, byHost["c.example"], "an unknown server has no name")
+}
