@@ -193,3 +193,36 @@ func TestInstanceName_HandlesUnknownAndBrokenBodies(t *testing.T) {
 		assert.Equal(t, tc.want, got, tc.body)
 	}
 }
+
+func TestNotes_SaysNothingAboutNotesTheCallerCannotSee(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		req    plugintest.Request
+		showAs string
+	}{
+		{"another user", plugintest.Request{UserID: "someone", Body: `{"noteIds":["n1","n2"]}`}, "someone"},
+		{"signed out", plugintest.Request{Body: `{"noteIds":["n1","n2"]}`}, ""},
+		{"moderator", plugintest.Request{UserID: "mod", Moderator: true, Body: `{"noteIds":["n1","n2"]}`}, "mod"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := namedAPI()
+			api.hidden = map[string]bool{"n1": true}
+			handlers := notesFixture(t, api)
+			got, err := callNotes(t, handlers, tc.req)
+			require.NoError(t, err)
+			assert.NotContains(t, got, "n1", "a hidden note is not answered")
+			assert.Contains(t, got, "n2")
+			assert.Equal(t, []string{tc.showAs, tc.showAs}, api.showAs, "visibility is asked as the caller")
+		})
+	}
+}
+
+func TestNotes_TheAuthorIsNotAskedForVisibility(t *testing.T) {
+	api := namedAPI()
+	api.hidden = map[string]bool{"n1": true}
+	handlers := notesFixture(t, api)
+	got, err := callNotes(t, handlers, plugintest.Request{UserID: "author", Body: `{"noteIds":["n1"]}`})
+	require.NoError(t, err)
+	assert.Equal(t, "include", got["n1"].Mode)
+	assert.Empty(t, api.showAs)
+}

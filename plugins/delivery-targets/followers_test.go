@@ -22,19 +22,28 @@ import (
 // and federation/show-instance from a map of host states.
 type fakeFollowersAPI struct {
 	// hosts lists each follower's host, newest first; "" is a local follower.
-	hosts      []string
-	states     map[string]any
-	stateErr   map[string]bool
-	followErr  error
+	hosts     []string
+	states    map[string]any
+	stateErr  map[string]bool
+	followErr error
+	// hidden lists the notes notes/show refuses (the caller cannot see them).
+	hidden map[string]bool
+	// showAs records the callers of notes/show ("" for anonymous).
+	showAs     []string
+	lastAs     string
 	calls      map[string]int
 	asUser     []string
 	pageParams []map[string]any
 }
 
-func (f *fakeFollowersAPI) Anonymous() plugin.Caller { return f }
+func (f *fakeFollowersAPI) Anonymous() plugin.Caller {
+	f.lastAs = ""
+	return f
+}
 
 func (f *fakeFollowersAPI) AsUser(id string) plugin.Caller {
 	f.asUser = append(f.asUser, id)
+	f.lastAs = id
 	return f
 }
 
@@ -68,6 +77,12 @@ func (f *fakeFollowersAPI) Call(_ context.Context, endpoint string, params any) 
 			page = []map[string]any{}
 		}
 		return json.Marshal(page)
+	case "notes/show":
+		f.showAs = append(f.showAs, f.lastAs)
+		if f.hidden[p["noteId"].(string)] {
+			return nil, &plugin.APIError{Endpoint: endpoint, Status: http.StatusBadRequest}
+		}
+		return json.RawMessage(`{}`), nil
 	case "federation/show-instance":
 		host := p["host"].(string)
 		if f.stateErr[host] {

@@ -148,7 +148,14 @@ func (h *notesHandler) handle(req plugin.Request) (any, error) {
 	moderator := req.IsModerator()
 	lookups := 0
 	for _, r := range rows {
-		if userID == "" || (!moderator && r.userID != userID) {
+		author := userID != "" && r.userID == userID
+		// 見えないノートについては何も答えない。答えると、IDを知っていれば、見えない
+		// ノートがあることと絞っていることが分かってしまう。作者は自分のノートを
+		// 必ず見られるので確かめない。
+		if !author && !h.visible(ctx, userID, r.noteID) {
+			continue
+		}
+		if userID == "" || (!moderator && !author) {
 			out[r.noteID] = NoteTargets{Restricted: true}
 			continue
 		}
@@ -170,6 +177,18 @@ func (h *notesHandler) handle(req plugin.Request) (any, error) {
 		out[r.noteID] = NoteTargets{Restricted: true, Mode: r.mode, Hosts: hosts}
 	}
 	return out, nil
+}
+
+// visible reports whether userID ("" for a signed-out caller) can see the
+// note, asking notes/show as that caller (可視性の判定は本体にしか無いため)。
+// 確かめられなかったときも見えないとする (答えない側に倒す)。
+func (h *notesHandler) visible(ctx context.Context, userID, noteID string) bool {
+	caller := h.api.Anonymous()
+	if userID != "" {
+		caller = h.api.AsUser(userID)
+	}
+	_, err := caller.Call(ctx, "notes/show", map[string]any{"noteId": noteID})
+	return err == nil
 }
 
 type noteRow struct {

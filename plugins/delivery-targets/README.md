@@ -55,6 +55,7 @@
 { "noteId1": { "restricted": true, "mode": "include", "hosts": [{ "host": "misskey.example", "name": "Misskey Example" }] }, "noteId2": { "restricted": true } }
 ```
 
+- 問い合わせた人が見られないノート (本体の`notes/show`をその人として呼んで確かめます。作者本人は確かめません) は、絞っていても結果に入れません。IDを知っていれば見えないノートの有無が分かる、ということにしないためです
 - `mode`と`hosts`は、ノートの作者本人とモデレーター以上にだけ入れます。他の利用者には`restricted`だけを返します (ローカル限定と同じく、絞っていること自体は隠しません)
 - frontendは、タイムラインに並んだローカルのノートのIDを50ミリ秒ぶんまとめて1回で問い合わせ、答えを覚えます
 - サーバー名は`federation/show-instance`から取り、1時間持ちます。1回の問い合わせで新しく引くのは50台までで、残りは名前なしで返します
