@@ -173,6 +173,12 @@ export const NOTE_BATCH_DELAY_MS = 50;
 // ノートの答えは変わらない (配送先はノートを作るときに決まる) ので、覚えておく。
 // null は「絞っていない」。
 const noteCache = new Map<string, Promise<NoteTargets | null>>();
+
+/**
+ * How many answers to keep. タイムラインを長く遡っても覚え続けないよう、超えたら
+ * 古いものから捨てる (捨てたノートは、次に描くときにもう一度訊く)。
+ */
+export const NOTE_CACHE_LIMIT = 2000;
 let pending = new Map<string, (v: NoteTargets | null) => void>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -213,9 +219,18 @@ async function flush(): Promise<void> {
 export function noteTargets(noteId: string): Promise<NoteTargets | null> {
 	if (call == null) return Promise.resolve(null);
 	const cached = noteCache.get(noteId);
-	if (cached != null) return cached;
+	if (cached != null) {
+		// 最近使ったものを後ろへ回す (Map は入れた順に並ぶので、先頭が一番古い)。
+		noteCache.delete(noteId);
+		noteCache.set(noteId, cached);
+		return cached;
+	}
 	const promise = new Promise<NoteTargets | null>(resolve => pending.set(noteId, resolve));
 	noteCache.set(noteId, promise);
+	while (noteCache.size > NOTE_CACHE_LIMIT) {
+		const oldest = noteCache.keys().next().value as string;
+		noteCache.delete(oldest);
+	}
 	flushTimer ??= setTimeout(() => { void flush(); }, NOTE_BATCH_DELAY_MS);
 	return promise;
 }

@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { _resetNoteTargetsForTest, deletePreset, followerCounts, followerHosts, initApi, isAvailable, listPresets, MAX_NOTE_IDS, noteTargets, NOTE_BATCH_DELAY_MS, savePreset, searchServers, SEARCH_LIMIT } from './host.js';
+import { _resetNoteTargetsForTest, deletePreset, followerCounts, followerHosts, initApi, isAvailable, listPresets, MAX_NOTE_IDS, NOTE_CACHE_LIMIT, noteTargets, NOTE_BATCH_DELAY_MS, savePreset, searchServers, SEARCH_LIMIT } from './host.js';
 
 type Api = Parameters<typeof isAvailable>[0];
 
@@ -188,6 +188,25 @@ describe('delivery-targets noteTargets', () => {
 		await vi.advanceTimersByTimeAsync(NOTE_BATCH_DELAY_MS);
 		await answers;
 		expect(sizes).toEqual([MAX_NOTE_IDS, 5]);
+	});
+
+	test('keeps at most NOTE_CACHE_LIMIT answers, dropping the least recently used', async () => {
+		vi.useFakeTimers();
+		const asked: string[][] = [];
+		initApi((async (_endpoint: string, p: { noteIds: string[] }) => { asked.push(p.noteIds); return {}; }) as Api);
+		const first = Promise.all(Array.from({ length: NOTE_CACHE_LIMIT }, (_, i) => noteTargets(`n${i}`)));
+		await vi.advanceTimersByTimeAsync(NOTE_BATCH_DELAY_MS);
+		await first;
+		asked.length = 0;
+		// n0 を使い直してから1件足すと、捨てられるのは次に古い n1。
+		await noteTargets('n0');
+		const added = noteTargets('extra');
+		await vi.advanceTimersByTimeAsync(NOTE_BATCH_DELAY_MS);
+		await added;
+		const again = Promise.all([noteTargets('n0'), noteTargets('n1')]);
+		await vi.advanceTimersByTimeAsync(NOTE_BATCH_DELAY_MS);
+		await again;
+		expect(asked).toEqual([['extra'], ['n1']]);
 	});
 
 	test('asks again after a failed request', async () => {
