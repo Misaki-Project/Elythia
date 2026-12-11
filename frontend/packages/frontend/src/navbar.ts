@@ -235,5 +235,7 @@ for (const p of publicPluginPages) {
 		title: p.navTitle,
 		icon: p.navIcon ?? 'ti ti-puzzle',
 		to: p.fullPath,
+		// 本体の項目と同じく、ログインが要るページはログイン中だけ出す。
+		...(p.loginRequired ? { show: computed(() => $i != null) } : {}),
 	};
 }
