@@ -81,6 +81,11 @@ func TestPortMigrationRetiresOnlyNonReadyLegacyFallback(t *testing.T) {
 	old := Plugin
 	old.Migrations = old.Migrations[:5]
 	plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).Routes(old)
+	// 旧版の行を今のstoreで作るので、取得の前に読む停止の表だけを一時的に置く。
+	// migration 7 が作り直せるよう、旧版の行を作り終えたら落とす。
+	if _, err := db.Exec(Plugin.Migrations[6].SQL); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	now := time.Now().UTC()
 	s := newStore(db, testConfig())
@@ -99,6 +104,9 @@ func TestPortMigrationRetiresOnlyNonReadyLegacyFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+	if _, err := db.Exec(`DROP TABLE fetch_pause`); err != nil {
+		t.Fatal(err)
 	}
 	plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).Routes(Plugin)
 	for i, state := range []string{"ready", "unavailable", "pending"} {
