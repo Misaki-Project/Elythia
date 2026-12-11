@@ -29,6 +29,13 @@ var defaults = map[string]any{
 	"canUseFxTwitterPreview":        true,
 	"fxTwitterColdFetchesPerHour":   100,
 	"fxTwitterColdFetchesPerDay":    600,
+	// 同梱プラグイン x-mirror (擬似X) の機能ごとの可否と、利用者ごとの購読数。
+	// 値を読むのは x-mirror だけ。既定は全員に開き、絞りたい運営者が role で止める。
+	"canUseXMirrorTimeline":    true,
+	"canViewXMirrorPost":       true,
+	"canViewXMirrorProfile":    true,
+	"canSubscribeXMirror":      true,
+	"xMirrorSubscriptionLimit": 20,
 	// 絵文字の登録申請 (#2934)。**default true** — 登録は必ずモデレーターの
 	// 承認を通るので、申請そのものを既定で塞ぐ必要が無い。canCreateChannel と
 	// 同じく、絞りたい運営者が role で false にする。
@@ -298,6 +305,18 @@ func valueValid(key string, native, value any) bool {
 				return v >= 1 && v <= 10000
 			case float64:
 				return v >= 1 && v <= 10000 && math.Trunc(v) == v
+			default:
+				return false
+			}
+		}
+		if key == "xMirrorSubscriptionLimit" {
+			switch v := value.(type) {
+			case int:
+				return v >= 0 && v <= 1000
+			case int64:
+				return v >= 0 && v <= 1000
+			case float64:
+				return v >= 0 && v <= 1000 && math.Trunc(v) == v
 			default:
 				return false
 			}
