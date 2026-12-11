@@ -4,7 +4,9 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import { addHosts, emptyOption, isSet, MAX_HOSTS, normalizeHost, removeHost, setHost, toOption } from './option.js';
+import { addHosts, describeTargets, emptyOption, isSet, MAX_HOSTS, normalizeHost, removeHost, setHost, summarize, toOption } from './option.js';
+import { messages } from './messages.js';
+import { followerCounts } from './host.js';
 
 describe('delivery-targets option', () => {
 	test('isSet sends only lists with servers, in either mode', () => {
@@ -51,5 +53,54 @@ describe('delivery-targets option', () => {
 		expect(setHost(on, 'a.example', true).hosts).toEqual(['a.example']);
 		expect(setHost(on, 'A.Example', false).hosts).toEqual([]);
 		expect(setHost(on, 'a b', false)).toBe(on);
+	});
+
+	test('summarize describes only a set value', () => {
+		expect(summarize(null)).toBeNull();
+		expect(summarize({ mode: 'exclude', hosts: [] })).toBeNull();
+		expect(summarize({ mode: 'include', hosts: ['a.example', 'b.example'] })).toBe(messages.summary(true, 2, null));
+		expect(summarize({ mode: 'exclude', hosts: ['a.example'] })).toBe(messages.summary(false, 1, null));
+		expect(messages.summary(true, 2, null)).not.toBe(messages.summary(false, 2, null));
+	});
+
+	test('summarize adds the followers once the list of their servers is read', () => {
+		followerCounts.value = new Map([['a.example', 3], ['b.example', 4]]);
+		try {
+			// 一覧に無いサーバーは0人と数える。
+			expect(summarize({ mode: 'include', hosts: ['a.example', 'b.example', 'z.example'] })).toBe(messages.summary(true, 3, 7));
+			expect(messages.summary(true, 3, 7)).not.toBe(messages.summary(true, 3, null));
+		} finally {
+			followerCounts.value = null;
+		}
+	});
+
+	test('describeTargets says that nothing is narrowed with no server, in either mode', () => {
+		expect(describeTargets(null)).toBe(messages.footerAll);
+		expect(describeTargets({ mode: 'exclude', hosts: [] })).toBe(messages.footerAll);
+		expect(describeTargets({ mode: 'include', hosts: [] })).toBe(messages.footerAll);
+	});
+
+	test('describeTargets counts the servers and followers on two lines', () => {
+		followerCounts.value = new Map([['a.example', 3], ['b.example', 4]]);
+		try {
+			expect(describeTargets({ mode: 'include', hosts: ['a.example', 'b.example'] })).toBe(messages.footer(true, 2, 7));
+			expect(describeTargets({ mode: 'exclude', hosts: ['a.example'] })).toBe(messages.footer(false, 1, 3));
+			expect(messages.footer(true, 2, 7).split('\n')).toHaveLength(2);
+			expect(messages.footer(true, 2, 7)).not.toBe(messages.footer(false, 2, 7));
+		} finally {
+			followerCounts.value = null;
+		}
+	});
+
+	test('the followers are left out when none are affected', () => {
+		followerCounts.value = new Map([['a.example', 3]]);
+		try {
+			expect(describeTargets({ mode: 'exclude', hosts: ['z.example'] })).toBe(messages.footer(false, 1, 0));
+			expect(messages.footer(false, 1, 0)).toBe(messages.footer(false, 1, null));
+			expect(messages.footer(false, 1, 0)).not.toBe(messages.footer(false, 1, 3));
+			expect(messages.summary(false, 1, 0)).toBe(messages.summary(false, 1, null));
+		} finally {
+			followerCounts.value = null;
+		}
 	});
 });

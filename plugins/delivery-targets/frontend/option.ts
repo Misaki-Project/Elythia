@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import { messages } from './messages.js';
+import { followerCounts } from './host.js';
+
 /** The value sent as notes/create pluginOptions["delivery-targets"]. */
 export type DeliveryTargetsOption = {
 	mode: 'include' | 'exclude';
@@ -74,4 +77,31 @@ export function setHost(option: DeliveryTargetsOption, host: string, selected: b
 	if (selected) return addHosts(option, host);
 	const normalized = normalizeHost(host);
 	return normalized == null ? option : removeHost(option, normalized);
+}
+
+/** The post form line for a set value (null when nothing is narrowed). */
+export function summarize(value: unknown): string | null {
+	if (!isSet(value)) return null;
+	const option = toOption(value);
+	return messages.summary(option.mode === 'include', option.hosts.length, followersOf(option.hosts));
+}
+
+/**
+ * Counts the followers on hosts. 人数は、フォロワーのいるサーバーの一覧を読んだ後
+ * だけ出す (読む前は null)。一覧に無いサーバーは0人と数える。0人なら文言は
+ * 人数を出さない。
+ */
+function followersOf(hosts: string[]): number | null {
+	const counts = followerCounts.value;
+	return counts == null ? null : hosts.reduce((sum, h) => sum + (counts.get(h) ?? 0), 0);
+}
+
+/**
+ * The text next to the dialog's clear button. 未設定 (サーバーを1つも選んで
+ * いない) なら、どちらのモードでも絞らないので、すべてのサーバーで連合できると出す。
+ */
+export function describeTargets(value: unknown): string {
+	const option = toOption(value);
+	if (option.hosts.length === 0) return messages.footerAll;
+	return messages.footer(option.mode === 'include', option.hosts.length, followersOf(option.hosts));
 }

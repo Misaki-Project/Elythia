@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,6 +36,8 @@ const (
 type FollowerHost struct {
 	Host  string `json:"host"`
 	Count int    `json:"count"`
+	// Name is the server's name, when the server is known and has one.
+	Name *string `json:"name"`
 }
 
 // FollowerHosts is the response of POST /follower-hosts.
@@ -180,9 +183,19 @@ func listFollowerHosts(ctx context.Context, caller plugin.Caller, userID string)
 }
 
 type instanceState struct {
-	IsNotResponding bool `json:"isNotResponding"`
-	IsSuspended     bool `json:"isSuspended"`
-	IsBlocked       bool `json:"isBlocked"`
+	IsNotResponding bool    `json:"isNotResponding"`
+	IsSuspended     bool    `json:"isSuspended"`
+	IsBlocked       bool    `json:"isBlocked"`
+	Name            *string `json:"name"`
+}
+
+// name returns the server's name, or nil when it has none.
+func (s instanceState) name() *string {
+	if s.Name == nil || strings.TrimSpace(*s.Name) == "" {
+		return nil
+	}
+	n := strings.TrimSpace(*s.Name)
+	return &n
 }
 
 // unreachable reports whether a server should be left out of the choices.
@@ -217,6 +230,9 @@ func dropUnreachable(ctx context.Context, caller plugin.Caller, logger *slog.Log
 		}
 		if st != nil && st.unreachable() {
 			continue
+		}
+		if st != nil {
+			h.Name = st.name()
 		}
 		out = append(out, h)
 	}
