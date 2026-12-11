@@ -35,7 +35,10 @@ x-mirror のように FxTwitter から取る別のプラグインへ、global �
 
 - `POST /internal/lend` は status の取得 1 件分の枠を返します。優先度は `interactive` (詳細画面など) / `poll` (定期の取得) / `recheck` (削除の確認) で、貸せるのは global 枠から `lendReservePerHour` (既定 100) を除いた分のそれぞれ 100% / 80% / 50% までです。予約分はこのプラグイン自身のプレビューにだけ使います。`externalFetchEnabled` が false なら `disabled` で断ります
 - `POST /internal/pause` は全体の停止中かだけを返し、枠を消費しません
+- `POST /internal/usage` は、今の1時間に呼び出し元へ貸した数と、停止中ならいつまでとどのプラグインの報告かを返します。枠を消費しません。借り手の管理画面に出すためのものです
 - `POST /internal/report-429` は、借り手が FxTwitter から 429 を受けたことを知らせます。取りに行く先の制限はサーバーの IP 単位なので、どの経路の 429 でも、このプラグイン自身の取得を含めて全体を止めます。止める長さは `pauseAfter429Minutes` (既定 15 分、1〜1440) と借り手が受けた `Retry-After` の長い方で、既に長い停止が入っていれば縮めません。このプラグイン自身の取得が 429 を受けたときも同じく止めます
+
+管理画面 (`/admin/plugin/fxtwitter-preview`) の「今の1時間の取得」に、サーバー全体の使用数と上限、借り手ごとに貸した数、停止中ならいつまでとどのプラグインの報告かを出します (`/admin/status` の `usage`)。
 
 ## 監査と migration
 

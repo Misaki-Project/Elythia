@@ -7,9 +7,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/elythia-network/elythia/plugin"
@@ -51,8 +53,12 @@ func lendCap(globalPerHour, reserve int, priority lendPriority) int {
 	return lendable * lendShare[priority] / 100
 }
 
+// lentScope is the cold_fetch_budget scope that counts what borrower was lent
+// in an hour. 上限には使わず、管理画面に出す内訳のためだけに数える。
+func lentScope(borrower string) string { return "lent:" + borrower }
+
 // Lend grants one status fetch to another plugin from the shared hourly budget.
-func (s *store) Lend(ctx context.Context, priority lendPriority, now time.Time) (lendDecision, error) {
+func (s *store) Lend(ctx context.Context, borrower string, priority lendPriority, now time.Time) (lendDecision, error) {
 	if _, ok := lendShare[priority]; !ok {
 		return lendDecision{}, errors.New("invalid lend priority")
 	}
@@ -86,6 +92,9 @@ func (s *store) Lend(ctx context.Context, priority lendPriority, now time.Time) 
 	if !ok {
 		next := hourBucket.Add(time.Hour)
 		return lendDecision{Reason: "budget", RetryAt: &next}, nil
+	}
+	if _, err := incrementBudget(ctx, tx, lentScope(borrower), hourBucket, math.MaxInt32); err != nil {
+		return lendDecision{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return lendDecision{}, err
@@ -130,6 +139,67 @@ func pausedUntilTx(ctx context.Context, tx *sql.Tx, now time.Time) (time.Time, b
 	return until, until.After(now), nil
 }
 
+// fetchUsage is what the admin pages show about the current hour.
+type fetchUsage struct {
+	HourStart     time.Time      `json:"hourStart"`
+	GlobalUsed    int            `json:"globalUsed"`
+	GlobalPerHour int            `json:"globalPerHour"`
+	Reserve       int            `json:"reservePerHour"`
+	Lent          map[string]int `json:"lent"`
+	Pause         *fetchPause    `json:"pause,omitempty"`
+}
+
+type fetchPause struct {
+	Until      time.Time `json:"until"`
+	ReportedBy string    `json:"reportedBy"`
+}
+
+// Usage reads the current hour's fetch counts and the pause.
+//
+// GlobalUsed はプレビュー自身の取得と貸し出しの合計。Lent はそのうち借り手ごとに
+// 貸した数。停止は、まだ明けていないときだけ返す。
+func (s *store) Usage(ctx context.Context, now time.Time) (fetchUsage, error) {
+	settings, err := s.ReadRateLimitSettings(ctx)
+	if err != nil {
+		return fetchUsage{}, err
+	}
+	bucket := now.UTC().Truncate(time.Hour)
+	out := fetchUsage{HourStart: bucket, GlobalPerHour: settings.GlobalPerHour, Reserve: s.cfg.LendReservePerHour, Lent: map[string]int{}}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT scope, count FROM cold_fetch_budget
+		WHERE bucket_start = $1 AND (scope = 'global' OR scope LIKE 'lent:%')
+	`, bucket)
+	if err != nil {
+		return fetchUsage{}, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	for rows.Next() {
+		var scope string
+		var count int
+		if err := rows.Scan(&scope, &count); err != nil {
+			return fetchUsage{}, err
+		}
+		if scope == "global" {
+			out.GlobalUsed = count
+		} else {
+			out.Lent[strings.TrimPrefix(scope, "lent:")] = count
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fetchUsage{}, err
+	}
+	var p fetchPause
+	err = s.db.QueryRowContext(ctx, `SELECT paused_until, reported_by FROM fetch_pause WHERE singleton AND paused_until > $1`, now.UTC()).Scan(&p.Until, &p.ReportedBy)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return fetchUsage{}, err
+	default:
+		out.Pause = &p
+	}
+	return out, nil
+}
+
 func (c config) lendsTo(name string) bool {
 	return slices.Contains(c.LendBorrowers, name)
 }
@@ -162,7 +232,8 @@ func registerLendRoutes(r plugin.Router, s *store, cfg config) {
 		if !cfg.ExternalFetchEnabled {
 			return lendDecision{Reason: "disabled"}, nil
 		}
-		return s.Lend(req.Context(), body.Priority, time.Now())
+		name, _ := plugin.InternalCaller(req)
+		return s.Lend(req.Context(), name, body.Priority, time.Now())
 	})
 
 	// 停止中かだけを返す。枠を消費しないので、x-mirrorがフィードを取りに行く
@@ -179,6 +250,23 @@ func registerLendRoutes(r plugin.Router, s *store, cfg config) {
 			return map[string]any{"paused": false}, nil
 		}
 		return map[string]any{"paused": true, "pausedUntil": until.UTC()}, nil
+	})
+
+	// 借り手の管理画面に出すための、今の1時間に自分が借りた数と停止。枠は消費しない。
+	r.POST("/internal/usage", func(req plugin.Request) (any, error) {
+		name, err := borrower(req)
+		if err != nil {
+			return nil, err
+		}
+		usage, err := s.Usage(req.Context(), time.Now())
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]any{"hourStart": usage.HourStart, "borrowed": usage.Lent[name]}
+		if usage.Pause != nil {
+			out["pause"] = usage.Pause
+		}
+		return out, nil
 	})
 
 	r.POST("/internal/report-429", func(req plugin.Request) (any, error) {

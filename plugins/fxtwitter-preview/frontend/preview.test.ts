@@ -894,6 +894,38 @@ test('moderator page accurately labels normalized body and retention semantics',
 	expect(view.queryByText('正規化済みテキスト (normalized_text_v1)')).toBeTruthy();
 });
 
+test('Fx admin shows this hour\'s fetches, what was lent and the pause to moderators', async () => {
+	api.mockImplementation(async path => {
+		if (path.endsWith('/admin/status')) {
+			return {
+				canManageRateLimits: false,
+				usage: { hourStart: '2026-12-11T12:00:00Z', globalUsed: 12, globalPerHour: 300, reservePerHour: 100, lent: { other: 2, 'x-mirror': 7 }, pause: { until: '2026-12-11T12:30:00Z', reportedBy: 'x-mirror' } },
+			};
+		}
+		return [];
+	});
+	const view = render(AdminPage, { global: globals });
+	await waitFor(() => expect(view.container.querySelector('[data-testid="fx-usage"]')).toBeTruthy());
+	const text = must(view.container.querySelector('[data-testid="fx-usage"]')).textContent;
+	expect(text).toContain('12 / 300 回');
+	expect(text).toContain('100 回を取っておき');
+	expect(text.indexOf('x-mirror に 7 回')).toBeLessThan(text.indexOf('other に 2 回'));
+	expect(text).toContain('x-mirror の報告で');
+	expect(text).not.toContain('取得は止まっていません');
+});
+
+test('Fx admin says when nothing was lent and fetching runs', async () => {
+	api.mockImplementation(async path => {
+		if (path.endsWith('/admin/status')) return { canManageRateLimits: false, usage: { hourStart: '', globalUsed: 0, globalPerHour: 300, reservePerHour: 100, lent: {} } };
+		return [];
+	});
+	const view = render(AdminPage, { global: globals });
+	await waitFor(() => expect(view.container.querySelector('[data-testid="fx-usage"]')).toBeTruthy());
+	const text = must(view.container.querySelector('[data-testid="fx-usage"]')).textContent;
+	expect(text).toContain('他のプラグインへは貸していません');
+	expect(text).toContain('取得は止まっていません');
+});
+
 test('Fx admin settings leave role policy editing to admin/roles', async () => {
 	api.mockImplementation(async path => {
 		if (path.endsWith('/admin/status')) return { canManageRateLimits: true };
