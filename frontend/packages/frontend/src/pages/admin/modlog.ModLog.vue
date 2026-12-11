@@ -44,7 +44,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 					'deleteChatRoom',
 				].includes(log.type)
 			}"
-		>{{ i18n.ts._moderationLogTypes[log.type] }}</b>
+		>{{ (log.type as string) === 'pluginAction' ? (pluginLog.action || i18n.ts._moderationLogTypes.pluginAction) : i18n.ts._moderationLogTypes[log.type] }}</b>
 		<span v-if="log.type === 'updateUserNote'">: @{{ log.info.userUsername }}{{ log.info.userHost ? '@' + log.info.userHost : '' }}</span>
 		<span v-else-if="log.type === 'suspend'">: @{{ log.info.userUsername }}{{ log.info.userHost ? '@' + log.info.userHost : '' }}</span>
 		<span v-else-if="log.type === 'unsuspend'">: @{{ log.info.userUsername }}{{ log.info.userHost ? '@' + log.info.userHost : '' }}</span>
@@ -58,6 +58,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 		-->
 		<span v-else-if="(log.type as string) === 'resetEmojiApplicationQuota'">: {{ mkgoTargetAcct(log.info) }}</span>
 		<!-- mk-go 独自 (#3067)。どのホストとの関係を片付けたかを見出しに出す。 -->
+		<!--
+			Elythia 独自: プラグインのモデレーターの操作。見出しは本体の行と同じ「操作: 対象」にし、
+			操作はプラグインが宣言した表示名を出す。プラグイン名と理由は開いた中に出す
+			(見出しに並べると、スマホの幅で対象が切れて見えなくなる)。
+		-->
+		<span v-else-if="(log.type as string) === 'pluginAction'"><template v-if="pluginLog.target">: {{ pluginLog.target }}</template></span>
 		<span v-else-if="(log.type as string) === 'cleanGoneInstance'">: {{ (log.info as { host?: string }).host }}</span>
 		<!-- Elythia 独自: 配送のブレーカーを手で閉じたホストと、審査した登録の申請。 -->
 		<span v-else-if="(log.type as string) === 'closeDeliveryBreaker'">: {{ (log.info as { host?: string }).host }}</span>
@@ -110,6 +116,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<i v-else-if="log.type === 'resetPassword'" class="ti ti-key"></i>
 		<i v-else-if="(log.type as string) === 'resetEmojiApplicationQuota'" class="ti ti-icons"></i>
 		<i v-else-if="(log.type as string) === 'cleanGoneInstance'" class="ti ti-unlink"></i>
+		<i v-else-if="(log.type as string) === 'pluginAction'" class="ti ti-puzzle"></i>
 		<i v-else-if="(log.type as string) === 'closeDeliveryBreaker'" class="ti ti-player-play"></i>
 		<i v-else-if="(log.type as string) === 'approveSignupApplication'" class="ti ti-user-check"></i>
 		<i v-else-if="(log.type as string) === 'rejectSignupApplication'" class="ti ti-user-x"></i>
@@ -272,6 +279,21 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</div>
 		</template>
 
+		<template v-else-if="(log.type as string) === 'pluginAction'">
+			<div>{{ i18n.ts._pluginModerationLog.plugin }}: {{ pluginLog.plugin }}</div>
+			<div v-if="pluginLog.target">{{ i18n.ts.target }}: {{ pluginLog.target }}</div>
+			<div v-if="pluginLog.preview">
+				{{ i18n.ts._pluginModerationLog.content }}:
+				<span v-if="pluginLog.preview.text">{{ pluginLog.preview.text }}<template v-if="pluginLog.preview.truncated">…</template></span>
+				<span v-else :class="$style.pluginNoText">{{ i18n.ts._pluginModerationLog.noText }}</span>
+				<template v-if="pluginLog.preview.mediaCount">({{ i18n.tsx._pluginModerationLog.mediaCount({ n: pluginLog.preview.mediaCount }) }})</template>
+			</div>
+			<div v-if="pluginLog.reason">{{ i18n.ts._pluginModerationLog.reason }}: {{ pluginLog.reason }}</div>
+			<div v-if="'before' in pluginLog.details || 'after' in pluginLog.details" :class="$style.diff">
+				<CodeDiff :context="5" :hideHeader="true" :oldString="JSON5.stringify(pluginLog.details.before, null, '\t')" :newString="JSON5.stringify(pluginLog.details.after, null, '\t')" language="javascript" maxHeight="300px"/>
+			</div>
+		</template>
+
 		<details>
 			<summary>raw</summary>
 			<pre>{{ JSON5.stringify(log, null, '\t') }}</pre>
@@ -287,13 +309,15 @@ const roleLevelAuditRequests = new Map<string, Promise<RoleLevelAuditEntry[]>>()
 </script>
 
 <script lang="ts" setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import * as Misskey from 'misskey-js';
 import { CodeDiff } from 'v-code-diff';
 import JSON5 from 'json5';
 import { i18n } from '@/i18n.js';
 import MkFolder from '@/components/MkFolder.vue';
 import { roleLevelApi } from '@/utility/role-level-api.js';
+import { describePluginModerationLog } from '@/plugin-api.js';
+import { serverPlugins } from '@/server-plugins.generated.js';
 
 const props = defineProps<{
 	log: Misskey.entities.ModerationLog;
@@ -334,6 +358,9 @@ void loadRoleLevelAudit();
  * **misskey-js の union には mk-go 固有の値が無い**ので、`log.type` を絞っても
  * `log.info` は narrowing されない。対象者だけを取り出すための cast。
  */
+// pluginAction の行の見出し。表示名は、そのプラグインの frontend が宣言したもの。
+const pluginLog = computed(() => describePluginModerationLog(serverPlugins, props.log.info));
+
 function mkgoTargetAcct(info: unknown): string {
 	const i = info as { userUsername?: string; userHost?: string | null };
 	if (i.userUsername == null) return '';
@@ -361,6 +388,10 @@ function roleLogSnapshot(info: unknown, side: 'before' | 'after'): string {
 </script>
 
 <style lang="scss" module>
+.pluginNoText {
+	opacity: 0.7;
+}
+
 .diff {
 	background: #fff;
 	color: #000;

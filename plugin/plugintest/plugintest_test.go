@@ -613,3 +613,22 @@ func TestHarness_WithHTTPClient(t *testing.T) {
 	defer res.Body.Close() //nolint:errcheck // テスト
 	assert.Equal(t, http.StatusOK, res.StatusCode)
 }
+
+func TestHarness_RecordsModerationLogs(t *testing.T) {
+	h := plugintest.New(t).WithName("demo")
+	ctx := h.Context()
+	if err := plugin.LogModeration(ctx, context.Background(), plugin.ModerationLogEntry{ModeratorID: "m", Action: "hidePost", Target: "123"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := plugin.LogModeration(ctx, context.Background(), plugin.ModerationLogEntry{Action: "hidePost"}); err == nil {
+		t.Fatal("an entry without a moderator was accepted")
+	}
+	// プラグインがメソッドを直接呼んでも、不正なエントリは記録しない。
+	if err := ctx.(plugin.ModerationLogContext).LogModeration(context.Background(), plugin.ModerationLogEntry{ModeratorID: "m", Action: "bad action"}); err == nil {
+		t.Fatal("an invalid action was accepted")
+	}
+	got := h.ModerationLogs()
+	if len(got) != 1 || got[0].Action != "hidePost" || got[0].Target != "123" {
+		t.Fatalf("logs = %+v", got)
+	}
+}

@@ -24,6 +24,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/chart"
 	"github.com/elythia-network/elythia/internal/core/event"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
+	coremodlog "github.com/elythia-network/elythia/internal/core/moderationlog"
 	"github.com/elythia-network/elythia/internal/core/notedelivery"
 	"github.com/elythia-network/elythia/internal/core/pluginaccount"
 	"github.com/elythia-network/elythia/internal/core/pluginsecret"
@@ -121,6 +122,9 @@ type Server struct {
 	// 有効な plugin provider の登録は起動時だけ行い、enabled の変更には
 	// 再起動を要求する。
 	roleService *corerole.Service
+	// pluginModLog はプラグインがモデレーターの操作を書くモデレーションログ。
+	// setupPlugins より前に入れる。nil なら plugin.LogModeration は使えない。
+	pluginModLog *coremodlog.Service
 
 	// pluginSetupErr はプラグイン登録の失敗を New まで運ぶ (#2478)。
 	// setupRoutes は巨大で戻り値を持たないため、signature を変えずに
