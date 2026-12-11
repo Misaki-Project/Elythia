@@ -7,7 +7,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 <PageWithHeader>
 	<div class="_spacer" style="--MI_SPACER-w: 640px;">
 		<div class="_gaps">
-			<section :class="$style.panel">
+			<!-- ほかの画面と同じく、ロールで止められていれば最初からそう伝え、フォームを出さない。 -->
+			<section v-if="me != null && !me.policy.subscribe" :class="$style.panel" data-testid="x-subscribe-denied">
+				<p :class="$style.hint">あなたのロールでは、Xのアカウントを購読できません。購読中のアカウントは、下からやめられます。</p>
+			</section>
+			<section v-else :class="$style.panel">
 				<form :class="$style.form" @submit.prevent="add()">
 					<span :class="$style.at">@</span>
 					<input v-model="handle" :class="$style.input" placeholder="Xのユーザー名" maxlength="16" autocomplete="off"/>
@@ -47,10 +51,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { onMounted, ref } from 'vue';
 import { api, XMirrorApiError } from './api.js';
-import type { Subscription } from './api.js';
+import type { Policy, Subscription } from './api.js';
 import { MkLoading, PageWithHeader, definePage } from '@/plugin-api.js';
 
-type Me = { subscriptions: Subscription[]; maxSubscriptions: number; mode: 'approval' | 'open'; externalFetchEnabled: boolean };
+type Me = { subscriptions: Subscription[]; maxSubscriptions: number; mode: 'approval' | 'open'; externalFetchEnabled: boolean; policy: Policy };
 
 const statusLabel: Record<Subscription['status'], string> = { pending: '承認待ち', approved: '購読中', rejected: '取得できません' };
 const errorLabel: Record<string, string> = {

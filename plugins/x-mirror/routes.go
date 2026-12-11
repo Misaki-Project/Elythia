@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"time"
@@ -63,6 +64,7 @@ func publicPost(p post, state string) *postDTO {
 	out.Photos = make([]photo, len(p.Photos))
 	for i, ph := range p.Photos {
 		ph.URL = mediaPath(p.ID, "photo", i)
+		ph.Thumb = mediaPath(p.ID, "thumb", i)
 		out.Photos[i] = ph
 	}
 	if p.VideoThumb != "" {
@@ -341,6 +343,9 @@ func (srv *server) show(req plugin.Request) (any, error) {
 	ctx := req.Context()
 	now := time.Now()
 	stored, err := srv.loadOrFetch(ctx, id, now)
+	if errors.Is(err, errFetchUnavailable) {
+		return nil, plugin.NewCodedStatusError(http.StatusServiceUnavailable, "fetching from X is paused for now", "FETCH_UNAVAILABLE")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -362,6 +367,10 @@ func (srv *server) show(req plugin.Request) (any, error) {
 	parent := stored.Post.ReplyToID
 	for depth := 0; parent != "" && depth < maxChainDepth; depth++ {
 		p, err := srv.loadOrFetch(ctx, parent, now)
+		if errors.Is(err, errFetchUnavailable) {
+			// 返信先を取れないだけなら、本体のポストは出す。
+			break
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -573,6 +582,20 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 	return map[string]any{"noteId": created.CreatedNote.ID, "kind": kind}, nil
 }
 
+// smallImage returns the small rendition of a pbs.twimg.com image (name=small)。
+// 一覧の小さい表示で原寸(数百KB〜1MB)を運ばないため。形式(format)などほかの
+// 指定は残す。読めないURLは空にする(proxyImage が 404 で返す)。
+func smallImage(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || allowedImage(raw) == "" {
+		return ""
+	}
+	q := u.Query()
+	q.Set("name", "small")
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 var allowedImageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true, "image/gif": true}
 
 // media proxies only URLs already stored for the post. 任意のURLを受け取らない
@@ -599,6 +622,8 @@ func (srv *server) media(req plugin.Request) (any, error) {
 		target = stored.Post.Author.AvatarURL
 	case kind == "photo" && index < len(stored.Post.Photos):
 		target = stored.Post.Photos[index].URL
+	case kind == "thumb" && index < len(stored.Post.Photos):
+		target = smallImage(stored.Post.Photos[index].URL)
 	case kind == "video" && index == 0:
 		target = stored.Post.VideoThumb
 	}

@@ -11,7 +11,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<div v-else-if="detail" class="_gaps">
 			<div class="_panel" :class="$style.thread">
 				<XNote v-for="a in detail.ancestors" :key="a.id" :post="a" hideReplyTo :class="$style.ancestor"/>
-				<XNote :key="detail.post.id" :post="detail.post" detailed :hideReplyTo="detail.ancestors.length > 0"/>
+				<XNote :key="detail.post.id" :post="detail.post" detailed :hideReplyTo="detail.ancestors.length > 0" @renoted="onRenoted"/>
 				<!-- 上の段で Elythia での反応と X での反応を分け、下の段は本体のノート詳細と同じタブにする。 -->
 				<div :class="$style.sides" role="tablist">
 					<button
@@ -106,7 +106,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
 import XNote from './XNote.vue';
-import { api, callCore, deniedByRole, shortCount } from './api.js';
+import { api, callCore, deniedByRole, shortCount, XMirrorApiError } from './api.js';
 import type { XPost } from './api.js';
 import { MkA, MkAvatar, MkLoading, MkNote, MkTime, MkUserName, PageWithHeader, definePage } from '@/plugin-api.js';
 
@@ -282,9 +282,27 @@ watch(() => props.postId, async id => {
 		};
 		void loadQuotes(detail.value.localQuotes, res.post.url);
 	} catch (err) {
-		error.value = deniedByRole(err) ? 'あなたのロールでは、Xのポストの詳細を見られません' : 'ポストを読み込めませんでした';
+		error.value = detailError(err);
 	}
 }, { immediate: true });
+
+// 自分で作ったリノート・引用を、読み込み直さなくても「ポストへの反応」「リノート」に出す。
+function onRenoted(created: { noteId: string; kind: 'renote' | 'quote' }): void {
+	const d = detail.value;
+	if (d == null || d.localQuotes.some(q => q.noteId === created.noteId)) return;
+	d.localQuotes = [{ noteId: created.noteId, userId: '', kind: created.kind, createdAt: new Date().toISOString() }, ...d.localQuotes];
+	void loadQuotes(d.localQuotes, d.post.url);
+}
+
+function detailError(err: unknown): string {
+	if (deniedByRole(err)) return 'あなたのロールでは、Xのポストの詳細を見られません';
+	if (err instanceof XMirrorApiError && err.code === 'FETCH_UNAVAILABLE') {
+		// 429 で止まっている間や、取得の枠が尽きた間。削除されたポストとは分けて伝える。
+		return 'いまはXからの取得を一時的に止めています。しばらくしてから開いてください';
+	}
+	if (err instanceof XMirrorApiError && err.code === 'NO_SUCH_POST') return 'このポストは見つかりませんでした。削除されたか、非公開になった可能性があります';
+	return 'ポストを読み込めませんでした';
+}
 
 definePage(() => ({
 	// 非表示・削除済みのポストは作者の名前が空で返るので、名前を出さない。

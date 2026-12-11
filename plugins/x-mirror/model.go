@@ -49,6 +49,8 @@ type photo struct {
 	Width  int    `json:"width,omitempty"`
 	Height int    `json:"height,omitempty"`
 	Alt    string `json:"alt,omitempty"`
+	// Thumb is set only in responses (一覧で使う縮小版の経路)。保存はしない。
+	Thumb string `json:"thumbUrl,omitempty"`
 }
 
 type counts struct {

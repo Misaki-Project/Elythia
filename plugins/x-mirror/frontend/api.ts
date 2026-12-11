@@ -6,7 +6,7 @@
 import type { PluginHost } from '@/plugin-api.js';
 
 export type XAuthor = { id: string; name: string; screenName: string; avatarUrl?: string };
-export type XPhoto = { url: string; width?: number; height?: number; alt?: string };
+export type XPhoto = { url: string; thumbUrl?: string; width?: number; height?: number; alt?: string };
 export type LocalReactions = { counts: Record<string, number>; mine?: string; quotes: number };
 
 export type XPost = {

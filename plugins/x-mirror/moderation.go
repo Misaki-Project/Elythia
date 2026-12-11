@@ -68,8 +68,20 @@ func (s *store) Block(ctx context.Context, handle, reason, actor string, purge b
 	if purge {
 		// リアクションと、Elythia での引用の記録は外部キーで一緒に消える
 		// (引用したノート自体は Elythia のノートなので残る)。
+		//
+		// モデレーターがポストごとに隠した行だけは、行を残して中身(本文・画像・
+		// アイコン・作者名)を消す。行ごと消すと、再開した後に取り直したとき
+		// visible で入り直し、隠したことが失われる(SavePost は state を変えない)。
 		for _, q := range []string{
-			`DELETE FROM xm_post WHERE handle = $1`,
+			`DELETE FROM xm_post WHERE handle = $1 AND NOT (state = 'hidden' AND hidden_reason = 'moderator')`,
+			`UPDATE xm_post SET payload = jsonb_build_object(
+				'id', post_id,
+				'url', payload->'url',
+				'createdAt', payload->'createdAt',
+				'author', jsonb_build_object('id', COALESCE(payload->'author'->'id', '""'::jsonb), 'name', '', 'screenName', payload->'author'->'screenName'),
+				'text', '', 'photos', '[]'::jsonb, 'hasVideo', false, 'sensitive', false,
+				'counts', jsonb_build_object('likes', 0, 'reposts', 0, 'replies', 0, 'quotes', 0)
+			) WHERE handle = $1 AND state = 'hidden' AND hidden_reason = 'moderator'`,
 			`DELETE FROM xm_profile WHERE handle = $1`,
 			`DELETE FROM xm_profile_feed WHERE handle = $1`,
 		} {

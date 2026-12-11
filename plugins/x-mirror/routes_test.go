@@ -267,7 +267,7 @@ func TestDetailFetchesMissingParentsOnlyWhenEnabled(t *testing.T) {
 	}
 	e.x.status[statusEndpoint+"4444"] = http.StatusTooManyRequests
 	_, err := e.do(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"4444"}`})
-	wantStatus(t, err, http.StatusNotFound)
+	wantStatus(t, err, http.StatusServiceUnavailable) // 429 は一時的なこととして返す
 	if len(e.api.reports) != 1 {
 		t.Fatalf("429 was not reported: %v", e.api.reports)
 	}
@@ -379,6 +379,16 @@ func TestMediaProxyServesOnlyStoredImages(t *testing.T) {
 	if _, err := get("1001", "avatar", "0"); err != nil {
 		t.Fatal(err)
 	}
+	// 一覧の縮小版は、同じ画像の name=small を取りに行く。範囲の外は 404。
+	stored, _ := e.store.Post(context.Background(), "1001")
+	if _, err := get("1001", "thumb", "0"); err != nil {
+		t.Fatal(err)
+	}
+	if want := smallImage(stored.Post.Photos[0].URL); e.x.count(want) != 1 || !strings.Contains(want, "name=small") {
+		t.Fatalf("thumb requested %v, want %s", e.x.requests, want)
+	}
+	_, err = get("1001", "thumb", "1")
+	wantStatus(t, err, http.StatusNotFound)
 	e.x.status["https://pbs.twimg.com/media/v.jpg"] = http.StatusNotFound
 	_, err = get("1001", "video", "0")
 	wantStatus(t, err, http.StatusBadGateway)
@@ -585,5 +595,72 @@ func TestRelatedRoute(t *testing.T) {
 	modQuotes.Moderator = true
 	if _, err := e.do(t, "POST /related", modQuotes); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestShowTellsAPauseFromAMissingPost(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
+	u1 := func(body string) plugintest.Request { return plugintest.Request{UserID: "u1", Body: body} }
+	wantCode := func(t *testing.T, err error, status int, code string) {
+		t.Helper()
+		se, got := plugin.ExtractStatusError(err)
+		if se == nil || se.Status != status || got != code {
+			t.Fatalf("error = %v (code %q), want %d %s", err, got, status, code)
+		}
+	}
+
+	// 止まっている間・枠が尽きた間・429 を受けたときは、一時的なこととして 503 で返す。
+	e.api.paused = true
+	_, err := e.do(t, "POST /show", u1(`{"postId":"5555"}`))
+	wantCode(t, err, http.StatusServiceUnavailable, "FETCH_UNAVAILABLE")
+	e.api.paused = false
+	e.api.grants = 0
+	_, err = e.do(t, "POST /show", u1(`{"postId":"5555"}`))
+	wantCode(t, err, http.StatusServiceUnavailable, "FETCH_UNAVAILABLE")
+	e.api.grants = -1
+	e.x.status[statusEndpoint+"5556"] = http.StatusTooManyRequests
+	_, err = e.do(t, "POST /show", u1(`{"postId":"5556"}`))
+	wantCode(t, err, http.StatusServiceUnavailable, "FETCH_UNAVAILABLE")
+
+	// 取りに行けて見つからなければ、これまでどおり 404。
+	e.api.paused = false
+	_, err = e.do(t, "POST /show", u1(`{"postId":"5557"}`))
+	wantCode(t, err, http.StatusNotFound, "NO_SUCH_POST")
+
+	// 返信先だけが取れないときは、本体のポストを出す。
+	now := time.Now()
+	reply := testPost("alice", "5560", now)
+	reply.ReplyToID = "5559"
+	if err := e.store.SavePost(context.Background(), "alice", reply, false, now); err != nil {
+		t.Fatal(err)
+	}
+	e.api.grants = 0
+	got := e.call(t, "POST /show", u1(`{"postId":"5560"}`))
+	if p, _ := got["post"].(map[string]any); p["id"] != "5560" {
+		t.Fatalf("show = %v", got)
+	}
+	if a, _ := got["ancestors"].([]any); len(a) != 0 {
+		t.Fatalf("ancestors = %v", got["ancestors"])
+	}
+}
+
+func TestSmallImageKeepsTheImageAndAsksForTheSmallSize(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://pbs.twimg.com/media/a.jpg":                  "https://pbs.twimg.com/media/a.jpg?name=small",
+		"https://pbs.twimg.com/media/a.jpg?name=orig":        "https://pbs.twimg.com/media/a.jpg?name=small",
+		"https://pbs.twimg.com/media/a?format=png&name=orig": "https://pbs.twimg.com/media/a?format=png&name=small",
+		"https://evil.example/a.jpg?name=orig":               "",
+		"https://pbs.twimg.com/media/a b.jpg":                "",
+	} {
+		if got := smallImage(raw); got != want {
+			t.Errorf("smallImage(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	// 応答では一覧用の経路を足すが、保存する中身には持たない。
+	p := testPost("alice", "78", time.Now())
+	p.Photos = []photo{{URL: "https://pbs.twimg.com/media/a.jpg"}}
+	got := publicPost(p, "visible")
+	if got.Photos[0].Thumb != "/api/plugin/x-mirror/media/78/thumb/0" || got.Photos[0].URL != "/api/plugin/x-mirror/media/78/photo/0" || p.Photos[0].Thumb != "" {
+		t.Fatalf("photos = %+v (stored %+v)", got.Photos, p.Photos)
 	}
 }

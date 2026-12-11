@@ -52,7 +52,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 			<div v-if="!inner" :class="$style.xCounts" title="X上の数">
 				<span><i class="ti ti-arrow-back-up"></i> {{ short(post.counts.replies) }}</span>
-				<span><i class="ti ti-repeat"></i> {{ short(post.counts.reposts) }}</span>
+				<span><i class="ti ti-repeat"></i> {{ short(repostCount) }}</span>
 				<span><i class="ti ti-heart"></i> {{ short(post.counts.likes) }}</span>
 				<span :class="$style.xLabel">X上の数</span>
 			</div>
@@ -135,7 +135,12 @@ import { MkA, MkTime } from '@/plugin-api.js';
 
 // hideQuoteOf: 引用先がこのIDのときは埋め込みを出さない(詳細画面で、引用元の一覧に並べるとき)。
 const props = defineProps<{ post: XPost; inner?: boolean; detailed?: boolean; hideReplyTo?: boolean; hideQuoteOf?: string }>();
+// 作ったリノート・引用を知らせる。詳細の画面は、これを受けて反応の一覧にその場で足す。
+const emit = defineEmits<{ renoted: [created: { noteId: string; kind: 'renote' | 'quote' }] }>();
 
+// Xのリポストの数は、fxtwitter-preview のカードと同じくリポストと引用を足して出す
+// (同じポストで、カードとこの画面の数がずれないように)。
+const repostCount = computed(() => Math.max(0, props.post.counts.reposts) + Math.max(0, props.post.counts.quotes));
 const reactions = ref<LocalReactions>(props.post.reactions ?? { counts: {}, quotes: 0 });
 const picking = ref(false);
 const menuOpen = ref(false);
@@ -166,10 +171,18 @@ const VISIBLE_PHOTOS = 6;
 // 続きの読み込みは1回だけにする(続けて押されても二重に取りに行かない)。
 // immediate の watch から触るので、watch より前に宣言する。
 let rest: Promise<void> | null = null;
+// 拡大用の原寸。一覧では開いたときに初めて読み、1回だけ取りに行く。
+let originals: Promise<(Blob | null)[]> | null = null;
+
+// 一覧では縮小版(name=small)を並べ、詳細では原寸を並べる。拡大して見るときは
+// どちらでも原寸を使う(openPhoto)。
+function gridUrl(p: XPost['photos'][number]): string {
+	return props.detailed ? p.url : (p.thumbUrl ?? p.url);
+}
 
 async function loadPhotos(from: number, to: number): Promise<void> {
 	const targets = props.post.photos.slice(from, to);
-	const got = await Promise.all(targets.map(p => fetchMediaBlob(p.url, controller.signal)));
+	const got = await Promise.all(targets.map(p => fetchMediaBlob(gridUrl(p), controller.signal)));
 	const nextBlobs = [...blobs.value];
 	const nextUrls = [...urls.value];
 	got.forEach((blob, i) => {
@@ -183,6 +196,7 @@ async function loadPhotos(from: number, to: number): Promise<void> {
 watch(() => props.post.photos.map(p => p.url).join('\n'), async () => {
 	release();
 	rest = null;
+	originals = null;
 	blobs.value = [];
 	urls.value = [];
 	loading.value = true;
@@ -205,11 +219,18 @@ const images = computed<FxRenderedImage[]>(() => props.post.photos.map((p, index
 })));
 
 async function openPhoto(index: number): Promise<void> {
-	if (blobs.value.length < props.post.photos.length) {
-		rest ??= loadPhotos(blobs.value.length, props.post.photos.length);
-		await rest;
+	let full: (Blob | null)[];
+	if (props.detailed) {
+		if (blobs.value.length < props.post.photos.length) {
+			rest ??= loadPhotos(blobs.value.length, props.post.photos.length);
+			await rest;
+		}
+		full = blobs.value;
+	} else {
+		originals ??= Promise.all(props.post.photos.map(p => fetchMediaBlob(p.url, controller.signal)));
+		full = await originals;
 	}
-	const items = blobs.value.flatMap((blob, i) => (blob != null ? [{ id: String(i), type: 'image' as const, blob, width: props.post.photos[i].width ?? null, height: props.post.photos[i].height ?? null }] : []));
+	const items = full.flatMap((blob, i) => (blob != null ? [{ id: String(i), type: 'image' as const, blob, width: props.post.photos[i].width ?? null, height: props.post.photos[i].height ?? null }] : []));
 	void openMedia(items, String(index));
 }
 
@@ -238,7 +259,8 @@ async function renote(text?: string): Promise<void> {
 	busy.value = true;
 	error.value = null;
 	try {
-		await api('renote', { postId: props.post.id, text: text?.trim() ?? '' });
+		const created = await api<{ noteId: string; kind: 'renote' | 'quote' }>('renote', { postId: props.post.id, text: text?.trim() ?? '' });
+		emit('renoted', created);
 		reactions.value = { ...reactions.value, quotes: reactions.value.quotes + 1 };
 		done.value = text ? '引用しました' : 'リノートしました';
 		quoteText.value = '';

@@ -358,3 +358,42 @@ func TestMediaCountCountsPhotosAndTheVideo(t *testing.T) {
 		t.Errorf("video only = %d", got)
 	}
 }
+
+func TestModeratorHiddenPostStaysHiddenThroughPurgeAndUnblock(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
+	seedTimeline(t, e)
+	ctx := context.Background()
+	mod := func(body string) plugintest.Request {
+		return plugintest.Request{UserID: "mod", Moderator: true, Body: body}
+	}
+	full, err := e.store.Post(ctx, "1001")
+	if err != nil || full == nil {
+		t.Fatalf("seed = %+v, %v", full, err)
+	}
+	e.call(t, "POST /admin/posts/visibility", mod(`{"postId":"1001","hidden":true}`))
+	e.call(t, "POST /admin/blocks/add", mod(`{"handle":"alice","purge":true}`))
+
+	// 行は残り、中身だけが消える。
+	got, err := e.store.Post(ctx, "1001")
+	if err != nil || got == nil || got.State != "hidden" {
+		t.Fatalf("hidden post after purge = %+v, %v", got, err)
+	}
+	if got.Post.Text != "" || len(got.Post.Photos) != 0 || got.Post.Author.Name != "" || got.Post.Author.AvatarURL != "" ||
+		got.Post.ID != "1001" || got.Post.Author.ScreenName != full.Post.Author.ScreenName || got.Post.URL != full.Post.URL {
+		t.Fatalf("hidden post kept its content after purge: %+v", got.Post)
+	}
+
+	// 再開して取り直しても、隠したままになる。
+	e.call(t, "POST /admin/blocks/remove", mod(`{"handle":"alice"}`))
+	if err := e.store.SavePost(ctx, "alice", full.Post, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = e.store.Post(ctx, "1001")
+	if got == nil || got.State != "hidden" || got.Post.Text != full.Post.Text {
+		t.Fatalf("refetched post = %+v", got)
+	}
+	shown := e.call(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"1001"}`})
+	if p, _ := shown["post"].(map[string]any); p["text"] != nil && p["text"] != "" {
+		t.Fatalf("a user sees the hidden post: %v", shown)
+	}
+}

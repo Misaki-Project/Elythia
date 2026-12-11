@@ -10,6 +10,10 @@ import (
 var (
 	errPaused         = errors.New("fetching is paused")
 	errBudgetExceeded = errors.New("fetch budget exceeded")
+	// errFetchUnavailable means the post could not be fetched now but may be
+	// later (止まっている・枠が無い)。削除されたポストと区別して、画面で一時的な
+	// ことを伝える。
+	errFetchUnavailable = errors.New("fetching is unavailable right now")
 )
 
 type poller struct {
@@ -240,13 +244,16 @@ func (p *poller) FetchForDetail(ctx context.Context, id string, now time.Time) (
 		return nil, nil
 	}
 	decision, err := p.lender.Borrow(ctx, "interactive")
-	if err != nil || !decision.Granted {
+	if err != nil {
 		return nil, err
+	}
+	if !decision.Granted {
+		return nil, errFetchUnavailable
 	}
 	got, quote, err := p.client.Status(ctx, id)
 	if err != nil {
 		if stop := p.handle429(ctx, err); stop != nil {
-			return nil, nil
+			return nil, errFetchUnavailable
 		}
 		if errorClass(err) == "not_found" {
 			return nil, nil
