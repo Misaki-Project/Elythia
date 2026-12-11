@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,7 +50,7 @@ func grantCount(t *testing.T, s *store, priority lendPriority, now time.Time, at
 	t.Helper()
 	granted := 0
 	for range attempts {
-		decision, err := s.Lend(context.Background(), priority, now)
+		decision, err := s.Lend(context.Background(), "x-mirror", priority, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,7 +93,7 @@ func TestLendStopsLowerPrioritiesFirstAndLeavesTheReserve(t *testing.T) {
 
 func TestLendRejectsUnknownPriority(t *testing.T) {
 	s := lendStore(t, 10, 0)
-	if _, err := s.Lend(context.Background(), "urgent", time.Now()); err == nil {
+	if _, err := s.Lend(context.Background(), "x-mirror", "urgent", time.Now()); err == nil {
 		t.Fatal("unknown priority was accepted")
 	}
 }
@@ -100,7 +101,7 @@ func TestLendRejectsUnknownPriority(t *testing.T) {
 func TestLendWithoutLendableBudgetDoesNotTouchTheCounter(t *testing.T) {
 	s := lendStore(t, 5, 5)
 	now := time.Now().UTC()
-	decision, err := s.Lend(context.Background(), lendInteractive, now)
+	decision, err := s.Lend(context.Background(), "x-mirror", lendInteractive, now)
 	if err != nil || decision.Granted || decision.Reason != "budget" {
 		t.Fatalf("decision = %#v, %v", decision, err)
 	}
@@ -122,7 +123,7 @@ func TestPauseStopsBorrowersAndThePreviewAndNeverShrinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	decision, err := s.Lend(context.Background(), lendInteractive, now.Add(10*time.Minute))
+	decision, err := s.Lend(context.Background(), "x-mirror", lendInteractive, now.Add(10*time.Minute))
 	if err != nil || decision.Granted || decision.Reason != "paused" || decision.RetryAt == nil || !decision.RetryAt.Equal(long) {
 		t.Fatalf("paused decision = %#v, %v", decision, err)
 	}
@@ -138,7 +139,7 @@ func TestPauseStopsBorrowersAndThePreviewAndNeverShrinks(t *testing.T) {
 	}
 
 	after := long.Add(time.Second)
-	if decision, err := s.Lend(context.Background(), lendInteractive, after); err != nil || !decision.Granted {
+	if decision, err := s.Lend(context.Background(), "x-mirror", lendInteractive, after); err != nil || !decision.Granted {
 		t.Fatalf("decision after the pause = %#v, %v", decision, err)
 	}
 	if l, err := s.AcquireFetch(context.Background(), "3234567892", "viewer", after); err != nil || l == nil {
@@ -249,7 +250,7 @@ func TestFetchJobPausesEveryoneOnUpstream429(t *testing.T) {
 	if err := h.Jobs(Plugin).Run(t, "fetch-post", mustJSON(t, l)); err != nil {
 		t.Fatal(err)
 	}
-	decision, err := s.Lend(context.Background(), lendInteractive, time.Now().Add(19*time.Minute))
+	decision, err := s.Lend(context.Background(), "x-mirror", lendInteractive, time.Now().Add(19*time.Minute))
 	if err != nil || decision.Reason != "paused" {
 		t.Fatalf("decision after 429 = %#v, %v", decision, err)
 	}
@@ -307,5 +308,73 @@ func TestPauseRouteReportsWithoutConsumingBudget(t *testing.T) {
 	var used int
 	if err := s.db.QueryRow(`SELECT count(*) FROM cold_fetch_budget`).Scan(&used); err != nil || used != 0 {
 		t.Fatalf("budget rows = %d, %v", used, err)
+	}
+}
+
+func TestUsageShowsThisHourAndWhoBorrowed(t *testing.T) {
+	s := lendStore(t, 100, 10)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 11, 12, 30, 0, 0, time.UTC)
+	// 前の1時間の分は数えない。
+	if d, err := s.Lend(ctx, "x-mirror", lendPoll, now.Add(-time.Hour)); err != nil || !d.Granted {
+		t.Fatalf("lend = %#v, %v", d, err)
+	}
+	for range 2 {
+		if d, err := s.Lend(ctx, "x-mirror", lendInteractive, now); err != nil || !d.Granted {
+			t.Fatalf("lend = %#v, %v", d, err)
+		}
+	}
+	if d, err := s.Lend(ctx, "other", lendPoll, now); err != nil || !d.Granted {
+		t.Fatalf("lend = %#v, %v", d, err)
+	}
+	if l, err := s.AcquireFetch(ctx, "4234567890", "viewer", now); err != nil || l == nil {
+		t.Fatalf("preview acquire = %#v, %v", l, err)
+	}
+	got, err := s.Usage(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GlobalUsed != 4 || got.GlobalPerHour != 100 || got.Reserve != 10 || !got.HourStart.Equal(now.Truncate(time.Hour)) ||
+		len(got.Lent) != 2 || got.Lent["x-mirror"] != 2 || got.Lent["other"] != 1 || got.Pause != nil {
+		t.Fatalf("usage = %+v", got)
+	}
+
+	// 停止は、明けるまでの間だけ、報告したプラグインと一緒に出す。
+	if err := s.Pause(ctx, "x-mirror", now.Add(10*time.Minute), now); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Usage(ctx, now)
+	if got.Pause == nil || got.Pause.ReportedBy != "x-mirror" || !got.Pause.Until.Equal(now.Add(10*time.Minute)) {
+		t.Fatalf("pause = %+v", got.Pause)
+	}
+	if got, _ := s.Usage(ctx, now.Add(11*time.Minute)); got.Pause != nil {
+		t.Fatalf("an ended pause is shown: %+v", got.Pause)
+	}
+}
+
+func TestUsageRouteShowsOnlyTheCallersBorrowing(t *testing.T) {
+	routes, s := lendHarness(t, map[string]any{"externalFetchEnabled": true, "lendBorrowers": []string{"x-mirror", "other"}})
+	_, err := routes.Call(t, "POST /internal/usage", plugintest.Request{InternalCaller: "stranger"})
+	requireStatus(t, err, http.StatusForbidden)
+	ctx := context.Background()
+	now := time.Now()
+	for _, name := range []string{"x-mirror", "x-mirror", "other"} {
+		if d, err := s.Lend(ctx, name, lendPoll, now); err != nil || !d.Granted {
+			t.Fatalf("lend = %#v, %v", d, err)
+		}
+	}
+	got, err := routes.Call(t, "POST /internal/usage", plugintest.Request{InternalCaller: "x-mirror"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, ok := got.(map[string]any); !ok || m["borrowed"] != 2 || m["pause"] != nil {
+		t.Fatalf("usage = %#v", got)
+	}
+	if err := s.Pause(ctx, "other", now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = routes.Call(t, "POST /internal/usage", plugintest.Request{InternalCaller: "x-mirror"})
+	if m, _ := got.(map[string]any); m["pause"] == nil || !strings.Contains(mustJSON(t, m["pause"]), `"reportedBy":"other"`) {
+		t.Fatalf("usage while paused = %#v", got)
 	}
 }

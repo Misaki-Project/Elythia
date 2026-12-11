@@ -154,6 +154,16 @@ export function unavailableMessage(reason?: UnavailableReason): string {
 	}
 }
 
+/** The current hour's fetch counts (admin/status). lent は借り手ごとの貸した数。 */
+export type FetchUsage = {
+	hourStart: string;
+	globalUsed: number;
+	globalPerHour: number;
+	reservePerHour: number;
+	lent: Record<string, number>;
+	pause?: { until: string; reportedBy: string };
+};
+
 export type RateLimitSettings = {
 	revision: number;
 	globalPerHour: number;
