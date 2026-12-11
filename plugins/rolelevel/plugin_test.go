@@ -65,6 +65,7 @@ func TestLegacyMigrationPolicyAllowlistMatchesCatalog(t *testing.T) {
 		// Migration 6の後に追加したpolicyは旧データに存在しない。
 		// 新policyのために適用済みmigrationを書き換えない。
 		if key == "genshinRefreshIntervalMinutes" || key == "hsrRefreshIntervalMinutes" || key == "hsrUidLimit" || key == "genshinUidLimit" ||
+			key == "deliveryTargetsPresetLimit" ||
 			key == "canUseFxTwitterPreview" || key == "fxTwitterColdFetchesPerHour" || key == "fxTwitterColdFetchesPerDay" {
 			if strings.Contains(legacySQL, "'"+key+"'") {
 				t.Fatal("新policyが適用済みlegacy migrationへ混入しています")

@@ -19,7 +19,7 @@ describe('HSR role policy wiring', () => {
 		const editor = read('packages/frontend/src/pages/admin/roles.policy-editor.vue');
 		const ranges = read('packages/frontend/src/pages/admin/roles.policy-level-ranges.vue');
 		const roles = read('packages/frontend/src/pages/admin/roles.editor.vue');
-		for (const key of ['hsrUidLimit', 'hsrRefreshIntervalMinutes', 'genshinUidLimit']) {
+		for (const key of ['hsrUidLimit', 'hsrRefreshIntervalMinutes', 'genshinUidLimit', 'deliveryTargetsPresetLimit']) {
 			expect(editor).toContain(`policyKey="${key}"`);
 			expect(ranges).toContain(`'${key}'`);
 			expect(roles).toContain(`'${key}'`);
@@ -27,6 +27,7 @@ describe('HSR role policy wiring', () => {
 		}
 		expect(editor).toContain("mkGoPolicyValue('hsrUidLimit', 1)");
 		expect(editor).toContain("mkGoPolicyValue('genshinUidLimit', 1)");
+		expect(editor).toContain("mkGoPolicyValue('deliveryTargetsPresetLimit', 5)");
 		expect(editor).toContain("mkGoPolicyValue('hsrRefreshIntervalMinutes', 10)");
 		expect(editor).toContain('Number.isInteger(value) && value >= 0 && value <= 100');
 	});

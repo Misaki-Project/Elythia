@@ -170,6 +170,7 @@ const mkGoRolePolicyKeys: string[] = [
 	'hsrRefreshIntervalMinutes',
 	'hsrUidLimit',
 	'genshinUidLimit',
+	'deliveryTargetsPresetLimit',
 	'canUseFxTwitterPreview',
 	'fxTwitterColdFetchesPerHour',
 	'fxTwitterColdFetchesPerDay',

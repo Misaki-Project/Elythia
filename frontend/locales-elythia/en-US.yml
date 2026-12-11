@@ -667,6 +667,8 @@ _mkgoRolePolicy:
   fxTwitterColdFetchesPerDay_caption: "Maximum new fetches for uncached posts per day (default 600; range 1–100000)."
   genshinUidLimit: "Genshin Impact UID link limit"
   genshinUidLimit_caption: "Maximum number of verified local UIDs (default 1; 0 blocks new links). Lowering the limit does not unlink existing UIDs."
+  deliveryTargetsPresetLimit: "Delivery target preset limit"
+  deliveryTargetsPresetLimit_caption: "Number of presets a user can save in the delivery targets plugin (default 5, 0-100; 0 blocks new presets). Lowering the limit does not delete existing presets; the oldest ones up to the limit stay selectable."
   hsrUidLimit: "Honkai: Star Rail UID link limit"
   hsrUidLimit_caption: "Maximum number of verified local UIDs (default 1; 0 blocks new links). Lowering the limit does not unlink existing UIDs."
   hsrRefreshIntervalMinutes: "Honkai: Star Rail automatic refresh interval (minutes)"

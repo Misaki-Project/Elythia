@@ -7,6 +7,7 @@ meta:objectStoragePort	object-storage.vue に入力欄が無く、admin/meta で
 policy:genshinRefreshIntervalMinutes	Misakiのポリシー。値を読むのは外部プラグインの原神 (misaki-image.yml が固定SHAで組み込む) だけで、Playwright のスタックには入らない。値の範囲は internal/effectivepolicy の TestGenshinRefreshIntervalBounds が確かめる
 policy:genshinUidLimit	genshinRefreshIntervalMinutes と同じく、外部プラグインの原神だけが読む。値の範囲は TestHSRPolicyBounds が確かめる
 policy:hsrRefreshIntervalMinutes	Misakiのポリシー。値を読むのは外部プラグインのHSR (misaki-image.yml が固定SHAで組み込む) だけで、Playwright のスタックには入らない。値の範囲は TestHSRPolicyBounds が確かめる
+policy:deliveryTargetsPresetLimit	Misakiのポリシー。値を読むのは同梱プラグインdelivery-targets (CheckedRolePolicies) だけで、Playwright のスタック (tests/federation/common/Dockerfile.mkgo) はプラグインを組み込まない。値の範囲は TestHSRPolicyBounds が確かめる
 policy:hsrUidLimit	hsrRefreshIntervalMinutes と同じく、外部プラグインのHSRだけが読む。値の範囲は TestHSRPolicyBounds が確かめる
 policy:canUseFxTwitterPreview	Misakiのポリシー。値を読むのは同梱プラグインfxtwitter-preview (CheckedRolePolicies) だけで、このプラグインは disabled: true なので Playwright のスタックには入らない。値は TestFxTwitterPolicyBounds が確かめる
 policy:fxTwitterColdFetchesPerHour	canUseFxTwitterPreview と同じく fxtwitter-preview だけが読む。範囲 (1〜10000) は TestFxTwitterPolicyBounds が確かめる
