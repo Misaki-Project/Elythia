@@ -109,6 +109,8 @@ plugins/*
 # 配送先の絞り込み (#48)。利用者が投稿ごとに選んだときだけ働くので既定で有効にする。
 !plugins/delivery-targets/
 !plugins/delivery-targets/**
+!plugins/x-mirror/
+!plugins/x-mirror/**
 go.work
 go.work.sum
 cmd/elythia/plugins_generated.go

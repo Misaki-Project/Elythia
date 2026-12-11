@@ -1,0 +1,179 @@
+package xmirror
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/elythia-network/elythia/plugin"
+)
+
+func profileMediaPath(handle, kind string) string {
+	return "/api/plugin/x-mirror/profile-media/" + handle + "/" + kind
+}
+
+// profileDTO is a profile as the frontend sees it. 画像は同一オリジンのプロキシを指す。
+func profileDTO(handle string, p profile) profile {
+	if p.AvatarURL != "" {
+		p.AvatarURL = profileMediaPath(handle, "avatar")
+	}
+	if p.BannerURL != "" {
+		p.BannerURL = profileMediaPath(handle, "banner")
+	}
+	return p
+}
+
+func bindProfileHandle(req plugin.Request, into any, handle *string) error {
+	if err := plugin.BindStrict(req, into); err != nil {
+		return badRequest("invalid profile request")
+	}
+	h, ok := normalizeHandle(*handle)
+	if !ok {
+		return badRequest("invalid handle")
+	}
+	*handle = h
+	return nil
+}
+
+// profile returns an X account's profile and the viewer's subscription to it.
+//
+// state は ok(取れた)・not_found(X上に無い)・unavailable(まだ一度も取れていない)。
+// 取れなかったときも前に取れた中身があれば返し、stale で知らせる。
+func (srv *server) profile(req plugin.Request) (any, error) {
+	if _, err := allow(req, canProfile, "X profiles"); err != nil {
+		return nil, err
+	}
+	var body struct {
+		Handle string `json:"handle"`
+	}
+	if err := bindProfileHandle(req, &body, &body.Handle); err != nil {
+		return nil, err
+	}
+	ctx := req.Context()
+	moderator := req.IsModerator()
+	blocked, err := srv.store.Blocked(ctx, body.Handle)
+	if err != nil {
+		return nil, err
+	}
+	if blocked != nil && !moderator {
+		// 取得を止めたアカウントは、中身を見せずに止めていることだけを伝える。
+		return map[string]any{"handle": body.Handle, "state": "blocked", "url": "https://x.com/" + body.Handle}, nil
+	}
+	if err := srv.poller.FetchProfile(ctx, body.Handle, time.Now()); err != nil {
+		return nil, err
+	}
+	stored, err := srv.store.Profile(ctx, body.Handle)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"handle": body.Handle, "state": "unavailable", "url": "https://x.com/" + body.Handle}
+	if stored != nil {
+		out["fetchedAt"] = stored.FetchedAt
+		out["stale"] = stored.LastError != ""
+		if stored.State == "not_found" {
+			out["state"] = "not_found"
+		} else if stored.Profile != nil {
+			out["state"] = "ok"
+			out["profile"] = profileDTO(body.Handle, *stored.Profile)
+		}
+	}
+	if blocked != nil {
+		out["blocked"] = blocked
+	}
+	subs, err := srv.store.Subscriptions(ctx, req.UserID())
+	if err != nil {
+		return nil, err
+	}
+	for _, sub := range subs {
+		if sub.Handle == body.Handle {
+			out["subscription"] = sub
+		}
+	}
+	return out, nil
+}
+
+const profilePageSize = 20
+
+// profilePosts lists one of the three lists of a profile page.
+//
+// 1ページ目を開いたときだけ FxTwitter から取りに行き、一覧は手元に保存した分から
+// 読む(購読や返信の取得で入ったポストも混ざる)。complete は、最後の取得が
+// 成功したかどうか。
+func (srv *server) profilePosts(req plugin.Request) (any, error) {
+	if _, err := allow(req, canProfile, "X profiles"); err != nil {
+		return nil, err
+	}
+	var body struct {
+		Handle  string      `json:"handle"`
+		Feed    profileFeed `json:"feed"`
+		UntilID string      `json:"untilId"`
+	}
+	if err := bindProfileHandle(req, &body, &body.Handle); err != nil {
+		return nil, err
+	}
+	if !body.Feed.valid() || (body.UntilID != "" && !statusIDPattern.MatchString(body.UntilID)) {
+		return nil, badRequest("invalid profile request")
+	}
+	ctx := req.Context()
+	moderator := req.IsModerator()
+	if !moderator {
+		blocked, err := srv.store.Blocked(ctx, body.Handle)
+		if err != nil {
+			return nil, err
+		}
+		if blocked != nil {
+			return map[string]any{"posts": []*postDTO{}, "complete": true, "blocked": true}, nil
+		}
+	}
+	if body.UntilID == "" {
+		if err := srv.poller.FetchProfileFeed(ctx, body.Handle, body.Feed, time.Now()); err != nil {
+			return nil, err
+		}
+	}
+	found, err := srv.store.ProfilePosts(ctx, body.Handle, body.Feed, body.UntilID, moderator, profilePageSize)
+	if err != nil {
+		return nil, err
+	}
+	posts := make([]*postDTO, 0, len(found))
+	for _, sp := range found {
+		dto := publicPost(sp.Post, sp.State)
+		if err := srv.attachQuote(ctx, dto, moderator); err != nil {
+			return nil, err
+		}
+		posts = append(posts, dto)
+	}
+	if err := srv.withLocal(ctx, req.UserID(), posts); err != nil {
+		return nil, err
+	}
+	st, err := srv.store.ProfileFeedState(ctx, body.Handle, body.Feed)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"posts": posts, "complete": st != nil && st.LastError == ""}, nil
+}
+
+// profileMedia serves a stored profile's avatar or banner.
+func (srv *server) profileMedia(req plugin.Request) (any, error) {
+	if _, err := allow(req, canProfile, "X profiles"); err != nil {
+		return nil, err
+	}
+	handle, ok := normalizeHandle(req.Param("handle"))
+	kind := req.Param("kind")
+	if !ok || (kind != "avatar" && kind != "banner") {
+		return nil, badRequest("invalid media")
+	}
+	stored, err := srv.store.Profile(req.Context(), handle)
+	if err != nil {
+		return nil, err
+	}
+	target := ""
+	if stored != nil && stored.Profile != nil {
+		target = stored.Profile.AvatarURL
+		if kind == "banner" {
+			target = stored.Profile.BannerURL
+		}
+	}
+	if target == "" {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "media not found", "NO_SUCH_MEDIA")
+	}
+	return srv.proxyImage(req.Context(), target)
+}

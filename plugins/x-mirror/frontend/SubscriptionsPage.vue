@@ -1,0 +1,211 @@
+<!--
+SPDX-FileCopyrightText: Elythia-Network
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+<template>
+<PageWithHeader>
+	<div class="_spacer" style="--MI_SPACER-w: 640px;">
+		<div class="_gaps">
+			<section :class="$style.panel">
+				<form :class="$style.form" @submit.prevent="add()">
+					<span :class="$style.at">@</span>
+					<input v-model="handle" :class="$style.input" placeholder="Xのユーザー名" maxlength="16" autocomplete="off"/>
+					<button class="_button" :class="$style.add" :disabled="busy || handle.trim() === ''" type="submit">購読する</button>
+				</form>
+				<p :class="$style.hint">
+					<template v-if="me?.mode === 'approval'">新しいアカウントは、管理者が承認してから取得が始まります。</template>
+					<template v-else>購読するとすぐに取得が始まります。</template>
+					購読できるのは {{ me?.maxSubscriptions ?? '-' }} アカウントまでです。
+				</p>
+				<p v-if="error" :class="$style.error">{{ error }}</p>
+			</section>
+
+			<MkLoading v-if="me == null"/>
+			<section v-else :class="$style.panel">
+				<div v-if="me.subscriptions.length === 0" :class="$style.muted">購読しているアカウントはありません。</div>
+				<ul :class="$style.list">
+					<li v-for="s in me.subscriptions" :key="s.handle" :class="$style.row">
+						<div :class="$style.who">
+							<span :class="$style.name">{{ s.displayName || s.handle }}</span>
+							<span :class="$style.muted">@{{ s.handle }}</span>
+						</div>
+						<span :class="[$style.badge, $style[s.status]]">{{ statusLabel[s.status] }}</span>
+						<button class="_button" :class="$style.remove" title="購読をやめる" @click="remove(s.handle)"><i class="ti ti-x"></i></button>
+					</li>
+				</ul>
+			</section>
+		</div>
+	</div>
+</PageWithHeader>
+</template>
+
+<script lang="ts" setup>
+import { onMounted, ref } from 'vue';
+import { api, XMirrorApiError } from './api.js';
+import type { Subscription } from './api.js';
+import { MkLoading, PageWithHeader, definePage } from '@/plugin-api.js';
+
+type Me = { subscriptions: Subscription[]; maxSubscriptions: number; mode: 'approval' | 'open'; externalFetchEnabled: boolean };
+
+const statusLabel: Record<Subscription['status'], string> = { pending: '承認待ち', approved: '購読中', rejected: '取得できません' };
+const errorLabel: Record<string, string> = {
+	SUBSCRIPTION_LIMIT: '購読できる数の上限に達しています。',
+	ACCOUNT_LIMIT: 'サーバー全体で購読できるアカウントの上限に達しています。',
+	ACCOUNT_REJECTED: 'このアカウントは購読できません。',
+	INVALID_REQUEST: 'ユーザー名の形式が正しくありません。',
+	ACCOUNT_BLOCKED: 'このアカウントは、モデレーターが取得を止めています。',
+	NOT_ALLOWED_BY_ROLE: 'あなたのロールでは、Xアカウントを購読できません。',
+};
+
+const me = ref<Me | null>(null);
+const handle = ref('');
+const busy = ref(false);
+const error = ref<string | null>(null);
+
+async function reload(): Promise<void> {
+	me.value = await api<Me>('me');
+}
+
+async function add(): Promise<void> {
+	busy.value = true;
+	error.value = null;
+	try {
+		await api('subscribe', { handle: handle.value.trim() });
+		handle.value = '';
+		await reload();
+	} catch (err) {
+		const code = err instanceof XMirrorApiError ? err.code : '';
+		error.value = errorLabel[code] ?? '購読できませんでした。';
+	} finally {
+		busy.value = false;
+	}
+}
+
+async function remove(h: string): Promise<void> {
+	await api('unsubscribe', { handle: h });
+	await reload();
+}
+
+onMounted(() => { void reload(); });
+
+definePage(() => ({ title: 'Xの購読', icon: 'ti ti-brand-x' }));
+</script>
+
+<style lang="scss" module>
+.panel {
+	padding: 14px 16px;
+	border-radius: var(--MI-radius, 12px);
+	background: var(--MI_THEME-panel);
+}
+
+.form {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.at {
+	opacity: 0.6;
+}
+
+.input {
+	flex: 1;
+	min-width: 0;
+	padding: 8px 10px;
+	border: solid 1px var(--MI_THEME-divider);
+	border-radius: 8px;
+	background: var(--MI_THEME-bg);
+	color: var(--MI_THEME-fg);
+	font: inherit;
+}
+
+.add {
+	padding: 8px 16px;
+	border-radius: 999px;
+	background: var(--MI_THEME-accent);
+	color: var(--MI_THEME-fgOnAccent);
+
+	&:disabled {
+		opacity: 0.5;
+	}
+}
+
+.hint {
+	margin: 8px 0 0;
+	font-size: 0.85em;
+	color: var(--MI_THEME-fgTransparentWeak);
+}
+
+.error {
+	margin: 6px 0 0;
+	font-size: 0.85em;
+	color: var(--MI_THEME-error);
+}
+
+.list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 0;
+
+	& + & {
+		border-top: solid 1px var(--MI_THEME-divider);
+	}
+}
+
+.who {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	gap: 6px;
+	align-items: baseline;
+}
+
+.name {
+	font-weight: bold;
+}
+
+.muted {
+	color: var(--MI_THEME-fgTransparentWeak);
+	font-size: 0.9em;
+}
+
+.badge {
+	padding: 2px 10px;
+	border-radius: 999px;
+	font-size: 0.8em;
+}
+
+.approved {
+	background: var(--MI_THEME-accentedBg);
+	color: var(--MI_THEME-accent);
+}
+
+.pending {
+	background: var(--MI_THEME-warnBg, rgba(255, 180, 0, 0.15));
+	color: var(--MI_THEME-warn);
+}
+
+.rejected {
+	background: var(--MI_THEME-buttonBg);
+	color: var(--MI_THEME-error);
+}
+
+.remove {
+	padding: 6px;
+	border-radius: 6px;
+	opacity: 0.6;
+
+	&:hover {
+		opacity: 1;
+		background: var(--MI_THEME-buttonHoverBg);
+	}
+}
+</style>

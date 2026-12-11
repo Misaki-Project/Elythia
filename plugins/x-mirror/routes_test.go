@@ -1,0 +1,585 @@
+package xmirror
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/elythia-network/elythia/plugin"
+	"github.com/elythia-network/elythia/plugin/plugintest"
+)
+
+type routeEnv struct {
+	h      *plugintest.Harness
+	routes plugintest.Handlers
+	store  *store
+	x      *fakeX
+	api    *fakeAPI
+}
+
+func newRouteEnv(t *testing.T, config map[string]any) routeEnv {
+	t.Helper()
+	db := migratedDB(t)
+	x := newFakeX()
+	api := &fakeAPI{grants: -1}
+	h := plugintest.New(t).WithName("x-mirror").WithDB(db).WithAPI(api).WithHTTPClient(x.client()).WithConfig(config)
+	return routeEnv{routes: h.Routes(Plugin), store: newStore(db), x: x, api: api, h: h}
+}
+
+// allowAll is the policy set of a role that may use everything in x-mirror.
+func allowAll() map[string]any {
+	return map[string]any{policyTimeline: true, policyPost: true, policyProfile: true, policySubscribe: true, policySubscriptionLimit: 2}
+}
+
+// do calls a route. ログインしたリクエストにポリシーが無ければ、全部を許すロールとして呼ぶ。
+func (e routeEnv) do(t *testing.T, route string, req plugintest.Request) (any, error) {
+	t.Helper()
+	if req.UserID != "" && req.CheckedRolePolicies == nil && req.CheckedRolePolicyError == nil {
+		req.CheckedRolePolicies = allowAll()
+	}
+	return e.routes.Call(t, route, req)
+}
+
+func (e routeEnv) call(t *testing.T, route string, req plugintest.Request) map[string]any {
+	t.Helper()
+	got, err := e.do(t, route, req)
+	if err != nil {
+		t.Fatalf("%s: %v", route, err)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]any{}
+	if string(raw) != "null" {
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("%s: %s", route, raw)
+		}
+	}
+	return out
+}
+
+func wantStatus(t *testing.T, err error, status int) {
+	t.Helper()
+	var se *plugin.StatusError
+	if !errors.As(err, &se) || se.Status != status {
+		t.Fatalf("error = %v, want status %d", err, status)
+	}
+}
+
+func TestRoutesRequireLogin(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{})
+	for _, route := range []string{"POST /activity", "POST /me", "POST /subscribe", "POST /unsubscribe", "POST /timeline", "POST /show", "POST /react", "POST /unreact", "POST /reactions", "POST /related", "POST /renote", "GET /media/:postId/:kind/:index"} {
+		_, err := e.do(t, route, plugintest.Request{Body: `{}`})
+		wantStatus(t, err, http.StatusUnauthorized)
+	}
+	for _, route := range []string{"POST /admin/settings", "POST /admin/accounts", "POST /admin/review", "POST /admin/posts/visibility", "POST /admin/blocks", "POST /admin/blocks/add", "POST /admin/blocks/remove"} {
+		_, err := e.do(t, route, plugintest.Request{UserID: "u1", Body: `{}`})
+		wantStatus(t, err, http.StatusForbidden)
+	}
+	_, err := e.do(t, "POST /admin/settings/update", plugintest.Request{UserID: "m", Moderator: true, Body: `{}`})
+	wantStatus(t, err, http.StatusForbidden)
+}
+
+func TestSubscriptionRoutes(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{})
+	user := plugintest.Request{UserID: "u1"}
+	req := func(body string) plugintest.Request { r := user; r.Body = body; return r }
+
+	got := e.call(t, "POST /subscribe", req(`{"handle":"@Alice"}`))
+	if got["handle"] != "alice" || got["status"] != "pending" {
+		t.Fatalf("subscribe = %v", got)
+	}
+	for _, bad := range []string{`{"handle":"has space"}`, `{"handle":"a234567890123456"}`, `{}x`} {
+		_, err := e.do(t, "POST /subscribe", req(bad))
+		wantStatus(t, err, http.StatusBadRequest)
+		_, err = e.do(t, "POST /unsubscribe", req(bad))
+		wantStatus(t, err, http.StatusBadRequest)
+	}
+	me := e.call(t, "POST /me", user)
+	if subs := me["subscriptions"].([]any); len(subs) != 1 || me["mode"] != "approval" || me["externalFetchEnabled"] != false {
+		t.Fatalf("me = %v", me)
+	}
+
+	admin := plugintest.Request{UserID: "admin", Administrator: true}
+	cfg := defaultSettings()
+	cfg.MaxAccounts = 2
+	raw, _ := json.Marshal(cfg)
+	admin.Body = string(raw)
+	if got := e.call(t, "POST /admin/settings/update", admin); got["maxAccounts"] != float64(2) {
+		t.Fatalf("update = %v", got)
+	}
+	// 利用者ごとの上限はロールのポリシーで決まる(u1 は1つ購読済み)。
+	limited := req(`{"handle":"bob"}`)
+	limited.CheckedRolePolicies = allowAll()
+	limited.CheckedRolePolicies[policySubscriptionLimit] = 1
+	_, err := e.do(t, "POST /subscribe", limited)
+	wantStatus(t, err, http.StatusConflict)
+	if me := e.call(t, "POST /me", limited); me["maxSubscriptions"] != float64(1) {
+		t.Fatalf("me limit = %v", me["maxSubscriptions"])
+	}
+	if _, err := e.do(t, "POST /subscribe", plugintest.Request{UserID: "u2", Body: `{"handle":"bob"}`}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.do(t, "POST /subscribe", plugintest.Request{UserID: "u3", Body: `{"handle":"carol"}`})
+	wantStatus(t, err, http.StatusConflict)
+
+	mod := plugintest.Request{UserID: "mod", Moderator: true}
+	mod.Body = `{"status":"pending"}`
+	if accounts := e.call(t, "POST /admin/accounts", mod)["accounts"].([]any); len(accounts) != 2 {
+		t.Fatalf("pending = %v", accounts)
+	}
+	mod.Body = `{"status":"weird"}`
+	_, err = e.do(t, "POST /admin/accounts", mod)
+	wantStatus(t, err, http.StatusBadRequest)
+	mod.Body = `{"handle":"bob","approve":false}`
+	e.call(t, "POST /admin/review", mod)
+	_, err = e.do(t, "POST /subscribe", plugintest.Request{UserID: "u4", Body: `{"handle":"bob"}`})
+	wantStatus(t, err, http.StatusForbidden)
+	mod.Body = `{"handle":"nobody","approve":true}`
+	_, err = e.do(t, "POST /admin/review", mod)
+	wantStatus(t, err, http.StatusNotFound)
+	mod.Body = `{"handle":"bad handle","approve":true}`
+	_, err = e.do(t, "POST /admin/review", mod)
+	wantStatus(t, err, http.StatusBadRequest)
+
+	e.call(t, "POST /unsubscribe", req(`{"handle":"alice"}`))
+	if subs := e.call(t, "POST /me", user)["subscriptions"].([]any); len(subs) != 0 {
+		t.Fatalf("after unsubscribe = %v", subs)
+	}
+
+	admin.Body = `{"mode":"nope"}`
+	_, err = e.do(t, "POST /admin/settings/update", admin)
+	wantStatus(t, err, http.StatusBadRequest)
+	if got := e.call(t, "POST /admin/settings", mod); got["mode"] != "approval" {
+		t.Fatalf("settings = %v", got)
+	}
+}
+
+func seedTimeline(t *testing.T, e routeEnv) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	approvedAccount(t, e.store, "alice", nil, "u1")
+	approvedAccount(t, e.store, "bob", nil, "u2")
+	root := testPost("bob", "900", now.Add(-time.Hour))
+	quoted := testPost("carol", "800", now.Add(-2*time.Hour))
+	quoted.Photos = []photo{{URL: "https://pbs.twimg.com/media/q.jpg"}}
+	reply := testPost("alice", "1001", now)
+	reply.ReplyToID, reply.ReplyToHandle, reply.QuoteID = "900", "bob", "800"
+	reply.Photos = []photo{{URL: "https://pbs.twimg.com/media/a.jpg"}}
+	reply.VideoThumb = "https://pbs.twimg.com/media/v.jpg"
+	for _, p := range []struct {
+		handle string
+		post   post
+		tl     bool
+	}{{"bob", root, true}, {"carol", quoted, false}, {"alice", reply, true}} {
+		if err := e.store.SavePost(ctx, p.handle, p.post, p.tl, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTimelineAndDetailRoutes(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{})
+	seedTimeline(t, e)
+	u1 := plugintest.Request{UserID: "u1", Body: `{"scope":"subscribed"}`}
+	posts := e.call(t, "POST /timeline", u1)["posts"].([]any)
+	if len(posts) != 1 {
+		t.Fatalf("subscribed = %v", posts)
+	}
+	first := posts[0].(map[string]any)
+	if first["id"] != "1001" || !strings.HasPrefix(first["author"].(map[string]any)["avatarUrl"].(string), "/api/plugin/x-mirror/media/1001/avatar/0") ||
+		first["photos"].([]any)[0].(map[string]any)["url"] != "/api/plugin/x-mirror/media/1001/photo/0" ||
+		first["videoThumb"] != "/api/plugin/x-mirror/media/1001/video/0" || first["quote"].(map[string]any)["id"] != "800" {
+		t.Fatalf("timeline post = %v", first)
+	}
+	u1.Body = `{"scope":"all","limit":500}`
+	if all := e.call(t, "POST /timeline", u1)["posts"].([]any); len(all) != 2 {
+		t.Fatalf("all = %v", all)
+	}
+	for _, bad := range []string{`{"scope":"home"}`, `{"scope":"all","untilId":"x"}`, `{"scope":"all","extra":1}`} {
+		u1.Body = bad
+		_, err := e.do(t, "POST /timeline", u1)
+		wantStatus(t, err, http.StatusBadRequest)
+	}
+
+	u1.Body = `{"postId":"1001"}`
+	detail := e.call(t, "POST /show", u1)
+	ancestors := detail["ancestors"].([]any)
+	if len(ancestors) != 1 || ancestors[0].(map[string]any)["id"] != "900" || detail["xThread"] != nil {
+		t.Fatalf("detail = %v", detail)
+	}
+	u1.Body = `{"postId":"900"}`
+	root := e.call(t, "POST /show", u1)
+	if ancestors, ok := root["ancestors"].([]any); !ok || len(ancestors) != 0 {
+		t.Fatalf("ancestors of a root post = %#v, want an empty array", root["ancestors"])
+	}
+	u1.Body = `{"postId":"555"}`
+	_, err := e.do(t, "POST /show", u1)
+	wantStatus(t, err, http.StatusNotFound)
+	u1.Body = `{"postId":"abc"}`
+	_, err = e.do(t, "POST /show", u1)
+	wantStatus(t, err, http.StatusBadRequest)
+}
+
+func TestDetailFetchesMissingParentsOnlyWhenEnabled(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
+	ctx := context.Background()
+	now := time.Now()
+	approvedAccount(t, e.store, "alice", nil, "u1")
+	reply := testPost("alice", "1001", now)
+	reply.ReplyToID = "700"
+	if err := e.store.SavePost(ctx, "alice", reply, true, now); err != nil {
+		t.Fatal(err)
+	}
+	e.x.statuses["700"] = statusJSON(t, statusMap("dave", "700", "parent", replyTo("erin", "600"), quoting(statusMap("frank", "650", "q"))))
+	// 600 は404なので、そこでさかのぼるのをやめる。
+	detail := e.call(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"1001"}`})
+	ancestors := detail["ancestors"].([]any)
+	if len(ancestors) != 1 || ancestors[0].(map[string]any)["id"] != "700" {
+		t.Fatalf("ancestors = %v", ancestors)
+	}
+	if len(e.api.borrowed) != 2 || e.api.borrowed[0] != "interactive" {
+		t.Fatalf("borrowed = %v", e.api.borrowed)
+	}
+	if q, _ := e.store.Post(ctx, "650"); q == nil {
+		t.Fatal("quote of the parent was not kept")
+	}
+	// 2回目は手元から出すので取りに行かない。
+	before := e.x.count(statusEndpoint)
+	e.call(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"1001"}`})
+	if e.x.count(statusEndpoint) != before+1 { // 600 だけ再挑戦する
+		t.Fatalf("status requests = %d -> %d", before, e.x.count(statusEndpoint))
+	}
+	// 手元に無いポストそのものも、詳細を開いたときは取りに行く。
+	e.x.statuses["4321"] = statusJSON(t, statusMap("gina", "4321", "direct"))
+	if got := e.call(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"4321"}`}); got["post"].(map[string]any)["id"] != "4321" {
+		t.Fatalf("direct = %v", got)
+	}
+	e.x.status[statusEndpoint+"4444"] = http.StatusTooManyRequests
+	_, err := e.do(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"4444"}`})
+	wantStatus(t, err, http.StatusNotFound)
+	if len(e.api.reports) != 1 {
+		t.Fatalf("429 was not reported: %v", e.api.reports)
+	}
+	e.x.status[statusEndpoint+"4445"] = http.StatusInternalServerError
+	if _, err := e.do(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"4445"}`}); err == nil {
+		t.Fatal("upstream failure was hidden")
+	}
+}
+
+func TestDeletedPostsAreVisibleOnlyToModerators(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
+	seedTimeline(t, e)
+	if _, err := e.store.db.Exec(`UPDATE xm_post SET state = 'deleted', deleted_at = now() WHERE post_id IN ('900', '800')`); err != nil {
+		t.Fatal(err)
+	}
+	user := plugintest.Request{UserID: "u1", Body: `{"postId":"900"}`}
+	got := e.call(t, "POST /show", user)["post"].(map[string]any)
+	if got["state"] != "deleted" || got["text"] != "" {
+		t.Fatalf("user view = %v", got)
+	}
+	user.Body = `{"postId":"1001"}`
+	detail := e.call(t, "POST /show", user)
+	parent := detail["ancestors"].([]any)[0].(map[string]any)
+	quote := detail["post"].(map[string]any)["quote"].(map[string]any)
+	if parent["state"] != "deleted" || parent["text"] != "" || quote["state"] != "deleted" || quote["text"] != "" {
+		t.Fatalf("placeholders = %v / %v", parent, quote)
+	}
+	mod := plugintest.Request{UserID: "mod", Moderator: true, Body: `{"postId":"900"}`}
+	if got := e.call(t, "POST /show", mod)["post"].(map[string]any); got["text"] != "post 900" {
+		t.Fatalf("moderator view = %v", got)
+	}
+	mod.Body = `{"postId":"1001"}`
+	if q := e.call(t, "POST /show", mod)["post"].(map[string]any)["quote"].(map[string]any); q["text"] != "post 800" {
+		t.Fatalf("moderator quote = %v", q)
+	}
+	_, err := e.do(t, "GET /media/:postId/:kind/:index", plugintest.Request{UserID: "u1", Params: map[string]string{"postId": "800", "kind": "photo", "index": "0"}})
+	wantStatus(t, err, http.StatusNotFound)
+	if _, err := e.do(t, "GET /media/:postId/:kind/:index", plugintest.Request{UserID: "mod", Moderator: true, Params: map[string]string{"postId": "800", "kind": "photo", "index": "0"}}); err != nil {
+		t.Fatalf("moderator media = %v", err)
+	}
+}
+
+func TestReactionAndRenoteRoutes(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{})
+	seedTimeline(t, e)
+	u1 := plugintest.Request{UserID: "u1"}
+	with := func(body string) plugintest.Request { r := u1; r.Body = body; return r }
+
+	e.call(t, "POST /react", with(`{"postId":"1001","reaction":"👍"}`))
+	for _, bad := range []string{`{"postId":"1001","reaction":"like"}`, `{"postId":"1001","reaction":""}`, `{"postId":"1001","reaction":"👍 "}`, `{"postId":"x","reaction":"👍"}`} {
+		_, err := e.do(t, "POST /react", with(bad))
+		wantStatus(t, err, http.StatusBadRequest)
+	}
+	_, err := e.do(t, "POST /react", with(`{"postId":"555","reaction":"👍"}`))
+	wantStatus(t, err, http.StatusNotFound)
+	post := e.call(t, "POST /timeline", with(`{"scope":"subscribed"}`))["posts"].([]any)[0].(map[string]any)
+	if r := post["reactions"].(map[string]any); r["mine"] != "👍" {
+		t.Fatalf("reactions = %v", r)
+	}
+	e.call(t, "POST /unreact", with(`{"postId":"1001"}`))
+	_, err = e.do(t, "POST /unreact", with(`{"postId":"x"}`))
+	wantStatus(t, err, http.StatusBadRequest)
+
+	got := e.call(t, "POST /renote", with(`{"postId":"1001"}`))
+	if got["kind"] != "renote" || e.api.notes[0]["text"] != "https://x.com/alice/status/1001" || e.api.notes[0]["visibility"] != "public" || e.api.noteUsers[0] != "u1" {
+		t.Fatalf("renote = %v / %v", got, e.api.notes)
+	}
+	got = e.call(t, "POST /renote", with(`{"postId":"1001","text":"これ","visibility":"home"}`))
+	if got["kind"] != "quote" || e.api.notes[1]["text"] != "これ\n\nhttps://x.com/alice/status/1001" || e.api.notes[1]["visibility"] != "home" {
+		t.Fatalf("quote = %v / %v", got, e.api.notes)
+	}
+	detail := e.call(t, "POST /show", with(`{"postId":"1001"}`))
+	if quotes := detail["localQuotes"].([]any); len(quotes) != 2 {
+		t.Fatalf("local quotes = %v", quotes)
+	}
+	for _, bad := range []string{`{"postId":"1001","visibility":"specified"}`, `{"postId":"x"}`} {
+		_, err := e.do(t, "POST /renote", with(bad))
+		wantStatus(t, err, http.StatusBadRequest)
+	}
+	_, err = e.do(t, "POST /renote", with(`{"postId":"555"}`))
+	wantStatus(t, err, http.StatusNotFound)
+	_, err = e.do(t, "POST /renote", with(`{"postId":"1001","text":"fail"}`))
+	if err == nil {
+		t.Fatal("note failure was hidden")
+	}
+}
+
+func TestMediaProxyServesOnlyStoredImages(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
+	seedTimeline(t, e)
+	get := func(id, kind, index string) (any, error) {
+		return e.do(t, "GET /media/:postId/:kind/:index", plugintest.Request{UserID: "u1", Params: map[string]string{"postId": id, "kind": kind, "index": index}})
+	}
+	got, err := get("1001", "photo", "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blob, ok := got.(plugin.Blob); !ok || blob.ContentType != "image/png" || string(blob.Body) != "png-bytes" {
+		t.Fatalf("blob = %#v", got)
+	}
+	for _, c := range [][3]string{{"1001", "photo", "1"}, {"1001", "banner", "0"}, {"555", "photo", "0"}, {"900", "photo", "0"}} {
+		_, err := get(c[0], c[1], c[2])
+		wantStatus(t, err, http.StatusNotFound)
+	}
+	for _, c := range [][3]string{{"x", "photo", "0"}, {"1001", "photo", "-1"}, {"1001", "photo", "a"}} {
+		_, err := get(c[0], c[1], c[2])
+		wantStatus(t, err, http.StatusBadRequest)
+	}
+	if _, err := get("1001", "avatar", "0"); err != nil {
+		t.Fatal(err)
+	}
+	e.x.status["https://pbs.twimg.com/media/v.jpg"] = http.StatusNotFound
+	_, err = get("1001", "video", "0")
+	wantStatus(t, err, http.StatusBadGateway)
+
+	disabled := newRouteEnv(t, map[string]any{})
+	seedTimeline(t, disabled)
+	_, err = disabled.do(t, "GET /media/:postId/:kind/:index", plugintest.Request{UserID: "u1", Params: map[string]string{"postId": "1001", "kind": "photo", "index": "0"}})
+	wantStatus(t, err, http.StatusNotFound)
+	if len(disabled.x.requests) != 0 {
+		t.Fatalf("disabled proxy made requests: %v", disabled.x.requests)
+	}
+}
+
+func TestActivityRouteMarksReturningUsers(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{})
+	got := e.call(t, "POST /activity", plugintest.Request{UserID: "u1"})
+	if got["returning"] != true {
+		t.Fatalf("first activity = %v", got)
+	}
+	if got := e.call(t, "POST /activity", plugintest.Request{UserID: "u1"}); got["returning"] != false {
+		t.Fatalf("second activity = %v", got)
+	}
+}
+
+func TestValidReaction(t *testing.T) {
+	for _, ok := range []string{"👍", "🎉", ":blob_cat:", "❤️", "🇯🇵"} {
+		if !validReaction(ok) {
+			t.Errorf("%q rejected", ok)
+		}
+	}
+	for _, bad := range []string{"", "a", "👍a", ":bad name:", "👍👍👍👍👍👍👍👍👍", "​\n"} {
+		if validReaction(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestLoadConfigValidation(t *testing.T) {
+	for name, raw := range map[string]map[string]any{
+		"http feed":         {"feedURLTemplate": "http://example.test/{handle}"},
+		"no placeholder":    {"feedURLTemplate": "https://example.test/feed"},
+		"zero feed budget":  {"feedPerHour": 0},
+		"negative tree":     {"treePerHour": -1},
+		"huge timeout":      {"requestTimeoutSeconds": 31},
+		"tiny response":     {"maxResponseBytes": 10},
+		"tiny media":        {"mediaMaxBytes": 1},
+		"zero accounts":     {"pollAccountsPerRun": 0},
+		"too many per poll": {"newPostsPerPoll": 51},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := loadConfig(plugintest.New(t).WithConfig(raw).Context()); err == nil {
+				t.Fatalf("%v was accepted", raw)
+			}
+		})
+	}
+	cfg, err := loadConfig(plugintest.New(t).WithConfig(map[string]any{}).Context())
+	if err != nil || cfg.ExternalFetchEnabled || cfg.FeedURLTemplate != defaultFeedURLTemplate || cfg.Lender != "fxtwitter-preview" {
+		t.Fatalf("defaults = %+v, %v", cfg, err)
+	}
+}
+
+func TestPollJobIsScheduled(t *testing.T) {
+	db := migratedDB(t)
+	h := plugintest.New(t).WithName("x-mirror").WithDB(db).WithAPI(&fakeAPI{grants: -1}).WithConfig(map[string]any{})
+	if err := h.Jobs(Plugin).Run(t, "poll", "null"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReactionUsersRoute(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{})
+	seedTimeline(t, e)
+	req := func(user, body string, moderator bool) plugintest.Request {
+		return plugintest.Request{UserID: user, Body: body, Moderator: moderator}
+	}
+	e.call(t, "POST /react", req("u1", `{"postId":"1001","reaction":"👍"}`, false))
+	e.call(t, "POST /react", req("u2", `{"postId":"1001","reaction":"🎉"}`, false))
+	e.call(t, "POST /react", req("u3", `{"postId":"1001","reaction":"👍"}`, false))
+
+	list := func(body string, moderator bool) []reactionUser {
+		t.Helper()
+		got, err := e.do(t, "POST /reactions", req("u1", body, moderator))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.([]reactionUser)
+	}
+	users := func(rs []reactionUser) []string {
+		out := []string{}
+		for _, r := range rs {
+			out = append(out, r.UserID+":"+r.Reaction)
+		}
+		return out
+	}
+	if got := users(list(`{"postId":"1001","reaction":"👍"}`, false)); len(got) != 2 || got[0] != "u3:👍" || got[1] != "u1:👍" {
+		t.Fatalf("filtered = %v", got)
+	}
+	if got := users(list(`{"postId":"1001"}`, false)); len(got) != 3 {
+		t.Fatalf("all = %v", got)
+	}
+	if got := users(list(`{"postId":"1001","limit":1}`, false)); len(got) != 1 || got[0] != "u3:👍" {
+		t.Fatalf("limited = %v", got)
+	}
+	if got := list(`{"postId":"900"}`, false); got == nil || len(got) != 0 {
+		t.Fatalf("no reactions must be an empty array, got %#v", got)
+	}
+	for _, bad := range []string{`{"postId":"x"}`, `{"postId":"1001","reaction":"like"}`, `{"postId":"1001","limit":-1}`, `{"postId":"1001","limit":101}`, `{"postId":"1001","extra":1}`} {
+		_, err := e.do(t, "POST /reactions", req("u1", bad, false))
+		wantStatus(t, err, http.StatusBadRequest)
+	}
+	_, err := e.do(t, "POST /reactions", req("u1", `{"postId":"555"}`, false))
+	wantStatus(t, err, http.StatusNotFound)
+	_, err = e.do(t, "POST /reactions", req("", `{"postId":"1001"}`, false))
+	if err == nil {
+		t.Fatal("anonymous access was allowed")
+	}
+
+	if _, err := e.store.db.Exec(`UPDATE xm_post SET state = 'deleted' WHERE post_id = '1001'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.do(t, "POST /reactions", req("u1", `{"postId":"1001"}`, false))
+	wantStatus(t, err, http.StatusNotFound)
+	if got := list(`{"postId":"1001"}`, true); len(got) != 3 {
+		t.Fatalf("moderator view = %v", got)
+	}
+}
+
+func TestRelatedRoute(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
+	seedTimeline(t, e)
+	ctx := context.Background()
+	now := time.Now()
+	e.x.convs["1001"] = conversationJSON(t,
+		// 2002 の方が新しいが、いいねの多い 2001 を先に出す。
+		statusMap("bob", "2001", "many likes", replyTo("alice", "1001"), likes(50)),
+		statusMap("carol", "2002", "few likes", replyTo("alice", "1001"), likes(1)),
+	)
+	quoting1001 := testPost("dave", "2100", now)
+	quoting1001.QuoteID = "1001"
+	if err := e.store.SavePost(ctx, "dave", quoting1001, false, now); err != nil {
+		t.Fatal(err)
+	}
+	u1 := plugintest.Request{UserID: "u1"}
+	with := func(body string) plugintest.Request { r := u1; r.Body = body; return r }
+	ids := func(got map[string]any) []string {
+		out := []string{}
+		for _, p := range got["posts"].([]any) {
+			out = append(out, p.(map[string]any)["id"].(string))
+		}
+		return out
+	}
+
+	e.call(t, "POST /react", with(`{"postId":"1001","reaction":"👍"}`))
+	got := e.call(t, "POST /related", with(`{"postId":"1001","kind":"replies"}`))
+	if r := ids(got); len(r) != 2 || r[0] != "2001" || r[1] != "2002" || got["complete"] != true || got["fetchedAt"] == nil || got["url"] != "https://x.com/alice/status/1001" {
+		t.Fatalf("replies = %v / %v", r, got)
+	}
+	// 返信にもリアクションできる(本体のポストと同じ扱い)。
+	e.call(t, "POST /react", with(`{"postId":"2001","reaction":"🎉"}`))
+	got = e.call(t, "POST /related", with(`{"postId":"1001","kind":"replies"}`))
+	first := got["posts"].([]any)[0].(map[string]any)
+	if first["reactions"].(map[string]any)["mine"] != "🎉" {
+		t.Fatalf("reply reactions = %v", first["reactions"])
+	}
+	if n := e.x.count(conversationEndpoint); n != 1 {
+		t.Fatalf("conversation fetched %d times", n)
+	}
+
+	got = e.call(t, "POST /related", with(`{"postId":"1001","kind":"quotes"}`))
+	if q := ids(got); len(q) != 1 || q[0] != "2100" || got["complete"] != false {
+		t.Fatalf("quotes = %v / %v", q, got)
+	}
+
+	// 取れなかったときは、手元にある返信(1001 は 900 への返信)を「一部」として返す。
+	got = e.call(t, "POST /related", with(`{"postId":"900","kind":"replies"}`))
+	if r := ids(got); len(r) != 1 || r[0] != "1001" || got["complete"] != false || got["fetchedAt"] == nil {
+		t.Fatalf("failed fetch = %v", got)
+	}
+
+	for _, bad := range []string{`{"postId":"x","kind":"replies"}`, `{"postId":"1001","kind":"likes"}`, `{"postId":"1001"}`, `{"postId":"1001","kind":"replies","extra":1}`} {
+		_, err := e.do(t, "POST /related", with(bad))
+		wantStatus(t, err, http.StatusBadRequest)
+	}
+	_, err := e.do(t, "POST /related", with(`{"postId":"555","kind":"replies"}`))
+	wantStatus(t, err, http.StatusNotFound)
+
+	if _, err := e.store.db.Exec(`UPDATE xm_post SET state = 'deleted' WHERE post_id = '2002'`); err != nil {
+		t.Fatal(err)
+	}
+	if r := ids(e.call(t, "POST /related", with(`{"postId":"1001","kind":"replies"}`))); len(r) != 1 || r[0] != "2001" {
+		t.Fatalf("deleted reply shown: %v", r)
+	}
+	mod := with(`{"postId":"1001","kind":"replies"}`)
+	mod.Moderator = true
+	if r := ids(e.call(t, "POST /related", mod)); len(r) != 2 {
+		t.Fatalf("moderator view = %v", r)
+	}
+	if _, err := e.store.db.Exec(`UPDATE xm_post SET state = 'deleted' WHERE post_id = '1001'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.do(t, "POST /related", with(`{"postId":"1001","kind":"quotes"}`))
+	wantStatus(t, err, http.StatusNotFound)
+	modQuotes := with(`{"postId":"1001","kind":"quotes"}`)
+	modQuotes.Moderator = true
+	if _, err := e.do(t, "POST /related", modQuotes); err != nil {
+		t.Fatal(err)
+	}
+}

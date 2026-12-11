@@ -1,0 +1,720 @@
+package xmirror
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"regexp"
+	"strconv"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/elythia-network/elythia/plugin"
+)
+
+const (
+	maxChainDepth = 5
+	pageLimit     = 40
+)
+
+var customEmojiPattern = regexp.MustCompile(`^:[A-Za-z0-9_+-]{1,64}:$`)
+
+// validReaction accepts a custom emoji (:name:) or a short run of non-ASCII
+// characters (Unicode絵文字)。本体のリアクションとは別に、この表にだけ残す。
+func validReaction(r string) bool {
+	if customEmojiPattern.MatchString(r) {
+		return true
+	}
+	if r == "" || utf8.RuneCountInString(r) > 8 || !utf8.ValidString(r) {
+		return false
+	}
+	for _, c := range r {
+		if c < 0x80 || unicode.IsSpace(c) || unicode.IsControl(c) {
+			return false
+		}
+	}
+	return true
+}
+
+type postDTO struct {
+	post
+	State     string          `json:"state"`
+	Quote     *postDTO        `json:"quote,omitempty"`
+	Reactions *localReactions `json:"reactions,omitempty"`
+}
+
+func mediaPath(postID, kind string, index int) string {
+	return fmt.Sprintf("/api/plugin/x-mirror/media/%s/%s/%d", postID, kind, index)
+}
+
+// publicPost rewrites media to the same-origin proxy. 利用者のブラウザから
+// Xへ直接リクエストを出させない。
+func publicPost(p post, state string) *postDTO {
+	out := &postDTO{post: p, State: state}
+	if p.Author.AvatarURL != "" {
+		out.Author.AvatarURL = mediaPath(p.ID, "avatar", 0)
+	}
+	out.Photos = make([]photo, len(p.Photos))
+	for i, ph := range p.Photos {
+		ph.URL = mediaPath(p.ID, "photo", i)
+		out.Photos[i] = ph
+	}
+	if p.VideoThumb != "" {
+		out.VideoThumb = mediaPath(p.ID, "video", 0)
+	}
+	return out
+}
+
+type server struct {
+	store  *store
+	poller *poller
+	cfg    config
+	api    plugin.API
+	http   *http.Client
+	log    *slog.Logger
+	pctx   plugin.Context
+}
+
+func requireUser(req plugin.Request) error {
+	if req.UserID() == "" {
+		return plugin.NewCodedStatusError(http.StatusUnauthorized, "login required", "LOGIN_REQUIRED")
+	}
+	return nil
+}
+
+func badRequest(msg string) error {
+	return plugin.NewCodedStatusError(http.StatusBadRequest, msg, "INVALID_REQUEST")
+}
+
+func requireModerator(req plugin.Request) error {
+	if !req.IsModerator() {
+		return plugin.NewCodedStatusError(http.StatusForbidden, "moderator only", "FORBIDDEN")
+	}
+	return nil
+}
+
+func routes(ctx plugin.Context, r plugin.Router) error {
+	cfg, err := loadConfig(ctx)
+	if err != nil {
+		return err
+	}
+	s := newStore(ctx.Storage().DB())
+	srv := &server{
+		store: s, cfg: cfg, api: ctx.API(), http: ctx.HTTP(), log: ctx.Logger(), pctx: ctx,
+		poller: &poller{store: s, client: newFxClient(ctx.HTTP(), cfg), lender: lender{api: ctx.API(), name: cfg.Lender}, cfg: cfg, log: ctx.Logger()},
+	}
+	srv.register(r)
+	return nil
+}
+
+func (srv *server) register(r plugin.Router) {
+	r.POST("/activity", srv.activity)
+	r.POST("/me", srv.me)
+	r.POST("/subscribe", srv.subscribe)
+	r.POST("/unsubscribe", srv.unsubscribe)
+	r.POST("/timeline", srv.timeline)
+	r.POST("/show", srv.show)
+	r.POST("/react", srv.react)
+	r.POST("/unreact", srv.unreact)
+	r.POST("/reactions", srv.reactions)
+	r.POST("/related", srv.related)
+	r.POST("/profile", srv.profile)
+	r.POST("/profile/posts", srv.profilePosts)
+	r.GET("/profile-media/:handle/:kind", srv.profileMedia)
+	r.POST("/renote", srv.renote)
+	r.GET("/media/:postId/:kind/:index", srv.media)
+	r.POST("/admin/settings", srv.adminSettings)
+	r.POST("/admin/settings/update", srv.adminUpdateSettings)
+	r.POST("/admin/accounts", srv.adminAccounts)
+	r.POST("/admin/review", srv.adminReview)
+	r.POST("/admin/posts/visibility", srv.adminPostVisibility)
+	r.POST("/admin/blocks", srv.adminBlocks)
+	r.POST("/admin/blocks/add", srv.adminBlock)
+	r.POST("/admin/blocks/remove", srv.adminUnblock)
+}
+
+func (srv *server) activity(req plugin.Request) (any, error) {
+	if _, err := allow(req, canAny, "x-mirror"); err != nil {
+		return nil, err
+	}
+	cfg, err := srv.store.Settings(req.Context())
+	if err != nil {
+		return nil, err
+	}
+	returning, err := srv.store.TouchActivity(req.Context(), req.UserID(), cfg, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"returning": returning}, nil
+}
+
+func (srv *server) me(req plugin.Request) (any, error) {
+	if err := requireUser(req); err != nil {
+		return nil, err
+	}
+	cfg, err := srv.store.Settings(req.Context())
+	if err != nil {
+		return nil, err
+	}
+	subs, err := srv.store.Subscriptions(req.Context(), req.UserID())
+	if err != nil {
+		return nil, err
+	}
+	policy, err := readPolicy(req)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"subscriptions":        subs,
+		"maxSubscriptions":     policy.SubscriptionLimit,
+		"policy":               policy,
+		"moderator":            req.IsModerator(),
+		"mode":                 cfg.Mode,
+		"externalFetchEnabled": srv.cfg.ExternalFetchEnabled,
+	}, nil
+}
+
+type handleBody struct {
+	Handle string `json:"handle"`
+}
+
+func (srv *server) subscribe(req plugin.Request) (any, error) {
+	policy, err := allow(req, canSubscribe, "subscribing to X accounts")
+	if err != nil {
+		return nil, err
+	}
+	var body handleBody
+	if err := plugin.BindStrict(req, &body); err != nil {
+		return nil, badRequest("invalid handle")
+	}
+	handle, ok := normalizeHandle(body.Handle)
+	if !ok {
+		return nil, badRequest("invalid handle")
+	}
+	if blocked, err := srv.store.Blocked(req.Context(), handle); err != nil {
+		return nil, err
+	} else if blocked != nil {
+		return nil, plugin.NewCodedStatusError(http.StatusForbidden, "account is blocked by a moderator", "ACCOUNT_BLOCKED")
+	}
+	cfg, err := srv.store.Settings(req.Context())
+	if err != nil {
+		return nil, err
+	}
+	sub, err := srv.store.Subscribe(req.Context(), req.UserID(), handle, cfg, policy.SubscriptionLimit, time.Now())
+	switch {
+	case errors.Is(err, errSubscriptionLimit):
+		return nil, plugin.NewCodedStatusError(http.StatusConflict, "subscription limit reached", "SUBSCRIPTION_LIMIT")
+	case errors.Is(err, errAccountLimit):
+		return nil, plugin.NewCodedStatusError(http.StatusConflict, "account limit reached", "ACCOUNT_LIMIT")
+	case errors.Is(err, errAccountRejected):
+		return nil, plugin.NewCodedStatusError(http.StatusForbidden, "account is not allowed", "ACCOUNT_REJECTED")
+	case err != nil:
+		return nil, err
+	}
+	return sub, nil
+}
+
+func (srv *server) unsubscribe(req plugin.Request) (any, error) {
+	if err := requireUser(req); err != nil {
+		return nil, err
+	}
+	var body handleBody
+	if err := plugin.BindStrict(req, &body); err != nil {
+		return nil, badRequest("invalid handle")
+	}
+	handle, ok := normalizeHandle(body.Handle)
+	if !ok {
+		return nil, badRequest("invalid handle")
+	}
+	return nil, srv.store.Unsubscribe(req.Context(), req.UserID(), handle)
+}
+
+func (srv *server) withLocal(ctx context.Context, userID string, posts []*postDTO) error {
+	ids := make([]string, 0, len(posts))
+	for _, p := range posts {
+		ids = append(ids, p.ID)
+	}
+	reactions, err := srv.store.Reactions(ctx, userID, ids)
+	if err != nil {
+		return err
+	}
+	for _, p := range posts {
+		p.Reactions = reactions[p.ID]
+	}
+	return nil
+}
+
+// attachQuote embeds a stored quoted post. 引用の引用は埋め込まない。
+func (srv *server) attachQuote(ctx context.Context, dto *postDTO, viewerIsModerator bool) error {
+	if dto.QuoteID == "" {
+		return nil
+	}
+	quoted, err := srv.store.Post(ctx, dto.QuoteID)
+	if err != nil || quoted == nil {
+		return err
+	}
+	if quoted.State != "visible" && !viewerIsModerator {
+		dto.Quote = &postDTO{post: post{ID: quoted.Post.ID}, State: quoted.State}
+		return nil
+	}
+	dto.Quote = publicPost(quoted.Post, quoted.State)
+	return nil
+}
+
+func (srv *server) timeline(req plugin.Request) (any, error) {
+	if _, err := allow(req, canTimeline, "the X timeline"); err != nil {
+		return nil, err
+	}
+	var body struct {
+		Scope   string `json:"scope"`
+		UntilID string `json:"untilId"`
+		Limit   int    `json:"limit"`
+	}
+	if err := plugin.BindStrict(req, &body); err != nil {
+		return nil, badRequest("invalid timeline request")
+	}
+	if body.Scope != "subscribed" && body.Scope != "all" {
+		return nil, badRequest("scope must be subscribed or all")
+	}
+	if body.UntilID != "" && !statusIDPattern.MatchString(body.UntilID) {
+		return nil, badRequest("invalid untilId")
+	}
+	if body.Limit <= 0 || body.Limit > pageLimit {
+		body.Limit = 20
+	}
+	posts, err := srv.store.Timeline(req.Context(), timelineQuery{UserID: req.UserID(), Subscribed: body.Scope == "subscribed", UntilID: body.UntilID, Limit: body.Limit})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*postDTO, 0, len(posts))
+	for _, p := range posts {
+		dto := publicPost(p, "visible")
+		if err := srv.attachQuote(req.Context(), dto, req.IsModerator()); err != nil {
+			return nil, err
+		}
+		out = append(out, dto)
+	}
+	if err := srv.withLocal(req.Context(), req.UserID(), out); err != nil {
+		return nil, err
+	}
+	return map[string]any{"posts": out}, nil
+}
+
+type postIDBody struct {
+	PostID string `json:"postId"`
+}
+
+func bindPostID(req plugin.Request) (string, error) {
+	var body postIDBody
+	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) {
+		return "", badRequest("invalid postId")
+	}
+	return body.PostID, nil
+}
+
+func (srv *server) loadOrFetch(ctx context.Context, id string, now time.Time) (*storedPost, error) {
+	stored, err := srv.store.Post(ctx, id)
+	if err != nil || stored != nil {
+		return stored, err
+	}
+	fetched, err := srv.poller.FetchForDetail(ctx, id, now)
+	if err != nil || fetched == nil {
+		return nil, err
+	}
+	return &storedPost{Post: *fetched, State: "visible"}, nil
+}
+
+func (srv *server) show(req plugin.Request) (any, error) {
+	if _, err := allow(req, canPost, "X post details"); err != nil {
+		return nil, err
+	}
+	id, err := bindPostID(req)
+	if err != nil {
+		return nil, err
+	}
+	ctx := req.Context()
+	now := time.Now()
+	stored, err := srv.loadOrFetch(ctx, id, now)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "post not found", "NO_SUCH_POST")
+	}
+	moderator := req.IsModerator()
+	if stored.State != "visible" && !moderator {
+		return map[string]any{"post": &postDTO{post: post{ID: id}, State: stored.State}}, nil
+	}
+	main := publicPost(stored.Post, stored.State)
+	if err := srv.attachQuote(ctx, main, moderator); err != nil {
+		return nil, err
+	}
+
+	// 返信先をさかのぼる。手元に無ければ、詳細を開いたときだけ取りに行く。
+	// 返信先が無くても null ではなく空の配列で返す(frontend は配列として読む)。
+	chain := []*postDTO{}
+	parent := stored.Post.ReplyToID
+	for depth := 0; parent != "" && depth < maxChainDepth; depth++ {
+		p, err := srv.loadOrFetch(ctx, parent, now)
+		if err != nil {
+			return nil, err
+		}
+		if p == nil {
+			break
+		}
+		if p.State != "visible" && !moderator {
+			chain = append([]*postDTO{{post: post{ID: parent}, State: p.State}}, chain...)
+			break
+		}
+		dto := publicPost(p.Post, p.State)
+		chain = append([]*postDTO{dto}, chain...)
+		parent = p.Post.ReplyToID
+	}
+	all := append([]*postDTO{main}, chain...)
+	if err := srv.withLocal(ctx, req.UserID(), all); err != nil {
+		return nil, err
+	}
+	quotes, err := srv.store.LocalQuotes(ctx, id, 20)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"post":        main,
+		"ancestors":   chain,
+		"localQuotes": quotes,
+	}, nil
+}
+
+func (srv *server) react(req plugin.Request) (any, error) {
+	if _, err := allow(req, canAny, "x-mirror"); err != nil {
+		return nil, err
+	}
+	var body struct {
+		PostID   string `json:"postId"`
+		Reaction string `json:"reaction"`
+	}
+	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) || !validReaction(body.Reaction) {
+		return nil, badRequest("invalid reaction")
+	}
+	err := srv.store.React(req.Context(), req.UserID(), body.PostID, body.Reaction, time.Now())
+	if errors.Is(err, errNotFound) {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "post not found", "NO_SUCH_POST")
+	}
+	return nil, err
+}
+
+func (srv *server) unreact(req plugin.Request) (any, error) {
+	if _, err := allow(req, canAny, "x-mirror"); err != nil {
+		return nil, err
+	}
+	id, err := bindPostID(req)
+	if err != nil {
+		return nil, err
+	}
+	return nil, srv.store.Unreact(req.Context(), req.UserID(), id)
+}
+
+const (
+	defaultReactionUsers = 30
+	maxReactionUsers     = 100
+)
+
+// reactions lists who reacted to a post. 消えたポストは、管理者以外には無いものとして扱う。
+func (srv *server) reactions(req plugin.Request) (any, error) {
+	if _, err := allow(req, canPost, "X post details"); err != nil {
+		return nil, err
+	}
+	var body struct {
+		PostID   string `json:"postId"`
+		Reaction string `json:"reaction"`
+		Limit    int    `json:"limit"`
+	}
+	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) ||
+		(body.Reaction != "" && !validReaction(body.Reaction)) || body.Limit < 0 || body.Limit > maxReactionUsers {
+		return nil, badRequest("invalid reactions query")
+	}
+	if body.Limit == 0 {
+		body.Limit = defaultReactionUsers
+	}
+	stored, err := srv.store.Post(req.Context(), body.PostID)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil || (stored.State != "visible" && !req.IsModerator()) {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "post not found", "NO_SUCH_POST")
+	}
+	return srv.store.ReactionUsers(req.Context(), body.PostID, body.Reaction, body.Limit)
+}
+
+const maxRelatedPosts = 40
+
+// related lists the X-side replies or quotes of a post.
+//
+// 返信は FxTwitter の /2/conversation から取りに行く。引用の一覧は FxTwitter 側で
+// 取れない(X の検索を使うため無効になっている)ので、手元に取り込んだポストのうち
+// このポストを引用しているものだけを出す。complete はその区別を frontend に伝える。
+func (srv *server) related(req plugin.Request) (any, error) {
+	if _, err := allow(req, canPost, "X post details"); err != nil {
+		return nil, err
+	}
+	var body struct {
+		PostID string      `json:"postId"`
+		Kind   relatedKind `json:"kind"`
+	}
+	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) ||
+		(body.Kind != relatedReplies && body.Kind != relatedQuotes) {
+		return nil, badRequest("invalid related query")
+	}
+	ctx := req.Context()
+	moderator := req.IsModerator()
+	stored, err := srv.store.Post(ctx, body.PostID)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil || (stored.State != "visible" && !moderator) {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "post not found", "NO_SUCH_POST")
+	}
+	now := time.Now()
+	if body.Kind == relatedReplies {
+		if err := srv.poller.FetchConversation(ctx, body.PostID, now); err != nil {
+			return nil, err
+		}
+	}
+	found, err := srv.store.Related(ctx, body.PostID, body.Kind, moderator, maxRelatedPosts)
+	if err != nil {
+		return nil, err
+	}
+	posts := make([]*postDTO, 0, len(found))
+	for _, sp := range found {
+		dto := publicPost(sp.Post, sp.State)
+		if err := srv.attachQuote(ctx, dto, moderator); err != nil {
+			return nil, err
+		}
+		posts = append(posts, dto)
+	}
+	if err := srv.withLocal(ctx, req.UserID(), posts); err != nil {
+		return nil, err
+	}
+	out := map[string]any{"posts": posts, "complete": body.Kind == relatedReplies, "url": stored.Post.URL}
+	if body.Kind == relatedReplies {
+		last, err := srv.store.Conversation(ctx, body.PostID)
+		if err != nil {
+			return nil, err
+		}
+		// 最後の取得が成功していなければ、手元にある分は一部でしかない。
+		out["complete"] = last != nil && last.LastError == ""
+		if last != nil {
+			out["fetchedAt"] = last.FetchedAt
+		}
+	}
+	return out, nil
+}
+
+var allowedVisibility = map[string]bool{"public": true, "home": true, "followers": true}
+
+// renote posts a local note carrying the X URL. 擬似ノートそのものは連合させず、
+// リモートからはリンク付きのノートに見える。
+func (srv *server) renote(req plugin.Request) (any, error) {
+	if _, err := allow(req, canAny, "x-mirror"); err != nil {
+		return nil, err
+	}
+	var body struct {
+		PostID     string `json:"postId"`
+		Text       string `json:"text"`
+		Visibility string `json:"visibility"`
+	}
+	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) {
+		return nil, badRequest("invalid renote")
+	}
+	if body.Visibility == "" {
+		body.Visibility = "public"
+	}
+	if !allowedVisibility[body.Visibility] || len(body.Text) > 3000 || !utf8.ValidString(body.Text) {
+		return nil, badRequest("invalid renote")
+	}
+	stored, err := srv.store.Post(req.Context(), body.PostID)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil || stored.State != "visible" {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "post not found", "NO_SUCH_POST")
+	}
+	text := stored.Post.URL
+	kind := "renote"
+	if body.Text != "" {
+		text = body.Text + "\n\n" + stored.Post.URL
+		kind = "quote"
+	}
+	raw, err := srv.api.AsUser(req.UserID()).Call(req.Context(), "notes/create", map[string]any{"text": text, "visibility": body.Visibility})
+	if err != nil {
+		var apiErr *plugin.APIError
+		if errors.As(err, &apiErr) && apiErr.Status < 500 {
+			return nil, plugin.NewCodedStatusError(apiErr.Status, "could not post the note", "NOTE_CREATE_FAILED")
+		}
+		return nil, err
+	}
+	var created struct {
+		CreatedNote struct {
+			ID string `json:"id"`
+		} `json:"createdNote"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil || created.CreatedNote.ID == "" {
+		return nil, errors.New("notes/create returned no note")
+	}
+	if err := srv.store.RecordLocalQuote(req.Context(), created.CreatedNote.ID, body.PostID, req.UserID(), kind, time.Now()); err != nil {
+		return nil, err
+	}
+	return map[string]any{"noteId": created.CreatedNote.ID, "kind": kind}, nil
+}
+
+var allowedImageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true, "image/gif": true}
+
+// media proxies only URLs already stored for the post. 任意のURLを受け取らない
+// ので、外への取得先は保存時に検査した pbs.twimg.com に限られる。
+func (srv *server) media(req plugin.Request) (any, error) {
+	if _, err := allow(req, canAny, "x-mirror"); err != nil {
+		return nil, err
+	}
+	id := req.Param("postId")
+	index, err := strconv.Atoi(req.Param("index"))
+	if !statusIDPattern.MatchString(id) || err != nil || index < 0 {
+		return nil, badRequest("invalid media")
+	}
+	stored, err := srv.store.Post(req.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil || (stored.State != "visible" && !req.IsModerator()) {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "media not found", "NO_SUCH_MEDIA")
+	}
+	var target string
+	switch kind := req.Param("kind"); {
+	case kind == "avatar" && index == 0:
+		target = stored.Post.Author.AvatarURL
+	case kind == "photo" && index < len(stored.Post.Photos):
+		target = stored.Post.Photos[index].URL
+	case kind == "video" && index == 0:
+		target = stored.Post.VideoThumb
+	}
+	return srv.proxyImage(req.Context(), target)
+}
+
+// proxyImage fetches one image from pbs.twimg.com and returns it as is.
+// 取りに行く先は allowedImage で pbs.twimg.com の https に限る。
+func (srv *server) proxyImage(ctx context.Context, target string) (any, error) {
+	if allowedImage(target) == "" || !srv.cfg.ExternalFetchEnabled {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "media not found", "NO_SUCH_MEDIA")
+	}
+	ctx, cancel := context.WithTimeout(ctx, srv.cfg.RequestTimeout)
+	defer cancel()
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	client := *srv.http
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client.Do(httpReq)
+	if err != nil {
+		return nil, plugin.NewCodedStatusError(http.StatusBadGateway, "media unavailable", "MEDIA_UNAVAILABLE")
+	}
+	defer res.Body.Close() //nolint:errcheck // 応答を読み終えたら閉じるだけ
+	mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if res.StatusCode != http.StatusOK || !allowedImageTypes[mediaType] {
+		return nil, plugin.NewCodedStatusError(http.StatusBadGateway, "media unavailable", "MEDIA_UNAVAILABLE")
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, int64(srv.cfg.MediaMaxBytes)+1))
+	if err != nil || len(data) > srv.cfg.MediaMaxBytes {
+		return nil, plugin.NewCodedStatusError(http.StatusBadGateway, "media unavailable", "MEDIA_UNAVAILABLE")
+	}
+	return plugin.Blob{ContentType: mediaType, Body: data, CacheControl: "private, max-age=86400"}, nil
+}
+
+func (srv *server) adminSettings(req plugin.Request) (any, error) {
+	if err := requireModerator(req); err != nil {
+		return nil, err
+	}
+	return srv.store.Settings(req.Context())
+}
+
+func (srv *server) adminUpdateSettings(req plugin.Request) (any, error) {
+	if !req.IsAdministrator() {
+		return nil, plugin.NewCodedStatusError(http.StatusForbidden, "administrator only", "FORBIDDEN")
+	}
+	var body settings
+	if err := plugin.BindStrict(req, &body); err != nil {
+		return nil, badRequest("invalid settings")
+	}
+	before, err := srv.store.Settings(req.Context())
+	if err != nil {
+		return nil, err
+	}
+	out, err := srv.store.UpdateSettings(req.Context(), req.UserID(), body, time.Now())
+	if err != nil {
+		if body.validate() != nil {
+			return nil, badRequest(err.Error())
+		}
+		return nil, err
+	}
+	// 何をどう変えたかを残す(更新の時刻と人は、行そのものに残る)。
+	before.UpdatedAt, before.UpdatedBy = time.Time{}, ""
+	after := out
+	after.UpdatedAt, after.UpdatedBy = time.Time{}, ""
+	srv.modlog(req, "updateSettings", "", "", map[string]any{"before": before, "after": after})
+	return out, nil
+}
+
+func (srv *server) adminAccounts(req plugin.Request) (any, error) {
+	if err := requireModerator(req); err != nil {
+		return nil, err
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := plugin.BindStrict(req, &body); err != nil {
+		return nil, badRequest("invalid status")
+	}
+	if body.Status != "" && body.Status != "pending" && body.Status != "approved" && body.Status != "rejected" {
+		return nil, badRequest("invalid status")
+	}
+	accounts, err := srv.store.Accounts(req.Context(), body.Status)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"accounts": accounts}, nil
+}
+
+func (srv *server) adminReview(req plugin.Request) (any, error) {
+	if err := requireModerator(req); err != nil {
+		return nil, err
+	}
+	var body struct {
+		Handle  string `json:"handle"`
+		Approve bool   `json:"approve"`
+	}
+	if err := plugin.BindStrict(req, &body); err != nil {
+		return nil, badRequest("invalid review")
+	}
+	handle, ok := normalizeHandle(body.Handle)
+	if !ok {
+		return nil, badRequest("invalid handle")
+	}
+	err := srv.store.Review(req.Context(), req.UserID(), handle, body.Approve, time.Now())
+	if errors.Is(err, errNotFound) {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "account not found", "NO_SUCH_ACCOUNT")
+	}
+	if err != nil {
+		return nil, err
+	}
+	action := "rejectAccount"
+	if body.Approve {
+		action = "approveAccount"
+	}
+	srv.modlog(req, action, "@"+handle, "", nil)
+	return nil, nil
+}

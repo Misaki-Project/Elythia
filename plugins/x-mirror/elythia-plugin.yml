@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: Elythia-Network
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: x-mirror
+apiVersion: 1
+# fxtwitter-previewの取得枠を借りて動く。両方をビルドに含め、previewの
+# lendBorrowersにx-mirrorを足してから有効にする。
+disabled: true

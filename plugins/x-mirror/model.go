@@ -1,0 +1,66 @@
+package xmirror
+
+import (
+	"regexp"
+	"strings"
+	"time"
+)
+
+var (
+	handlePattern   = regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`)
+	statusIDPattern = regexp.MustCompile(`^[0-9]{2,20}$`)
+)
+
+func normalizeHandle(raw string) (string, bool) {
+	handle := strings.TrimPrefix(strings.TrimSpace(raw), "@")
+	if !handlePattern.MatchString(handle) {
+		return "", false
+	}
+	return strings.ToLower(handle), true
+}
+
+// post is what x-mirror keeps for one X post. Fx の応答をそのまま保存せず、
+// 表示に使う項目だけに絞る(取得元の形が変わっても保存済みの行は読める)。
+type post struct {
+	ID            string    `json:"id"`
+	URL           string    `json:"url"`
+	Text          string    `json:"text"`
+	CreatedAt     time.Time `json:"createdAt"`
+	Author        author    `json:"author"`
+	Photos        []photo   `json:"photos"`
+	HasVideo      bool      `json:"hasVideo"`
+	VideoThumb    string    `json:"videoThumb,omitempty"`
+	ReplyToID     string    `json:"replyToId,omitempty"`
+	ReplyToHandle string    `json:"replyToHandle,omitempty"`
+	QuoteID       string    `json:"quoteId,omitempty"`
+	Counts        counts    `json:"counts"`
+	Sensitive     bool      `json:"sensitive"`
+}
+
+type author struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	ScreenName string `json:"screenName"`
+	AvatarURL  string `json:"avatarUrl,omitempty"`
+}
+
+type photo struct {
+	URL    string `json:"url"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+	Alt    string `json:"alt,omitempty"`
+}
+
+type counts struct {
+	Likes   int64 `json:"likes"`
+	Reposts int64 `json:"reposts"`
+	Replies int64 `json:"replies"`
+	Quotes  int64 `json:"quotes"`
+}
+
+func statusURL(handle, id string) string {
+	if handle == "" {
+		handle = "i"
+	}
+	return "https://x.com/" + handle + "/status/" + id
+}

@@ -1,0 +1,656 @@
+package xmirror
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"hash/fnv"
+	"sort"
+	"time"
+)
+
+var (
+	errSubscriptionLimit = errors.New("subscription limit reached")
+	errAccountLimit      = errors.New("account limit reached")
+	errAccountRejected   = errors.New("account was rejected")
+	errNotFound          = errors.New("not found")
+)
+
+type store struct{ db *sql.DB }
+
+func newStore(db *sql.DB) *store { return &store{db: db} }
+
+// --- 購読 ---
+
+type subscription struct {
+	Handle      string     `json:"handle"`
+	Status      string     `json:"status"`
+	DisplayName string     `json:"displayName,omitempty"`
+	LastPolled  *time.Time `json:"lastPolledAt,omitempty"`
+}
+
+// Subscribe adds handle to userID's subscriptions. 承認制では新しいアカウントは
+// pending で入り、管理者が承認するまで取得しない。limit は利用者ごとの上限で、
+// ロールのポリシー(xMirrorSubscriptionLimit)から渡す。
+func (s *store) Subscribe(ctx context.Context, userID, handle string, cfg settings, limit int, now time.Time) (subscription, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return subscription{}, err
+	}
+	defer tx.Rollback() //nolint:errcheck // Commit で確定しなかった分だけを戻す
+	// 同じ利用者の購読を直列にして、上限の数え漏れを防ぐ。
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('xm-sub:' || $1))`, userID); err != nil {
+		return subscription{}, err
+	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM xm_subscription WHERE user_id = $1 AND handle = $2)`, userID, handle).Scan(&exists); err != nil {
+		return subscription{}, err
+	}
+	if !exists {
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM xm_subscription WHERE user_id = $1`, userID).Scan(&count); err != nil {
+			return subscription{}, err
+		}
+		if count >= limit {
+			return subscription{}, errSubscriptionLimit
+		}
+	}
+	var status string
+	err = tx.QueryRowContext(ctx, `SELECT status FROM xm_account WHERE handle = $1 FOR UPDATE`, handle).Scan(&status)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('xm-accounts'))`); err != nil {
+			return subscription{}, err
+		}
+		var accounts int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM xm_account WHERE status <> 'rejected'`).Scan(&accounts); err != nil {
+			return subscription{}, err
+		}
+		if accounts >= cfg.MaxAccounts {
+			return subscription{}, errAccountLimit
+		}
+		status = "pending"
+		var reviewedAt *time.Time
+		reviewedBy := sql.NullString{}
+		if cfg.Mode == "open" {
+			status = "approved"
+			at := now.UTC()
+			reviewedAt = &at
+			reviewedBy = sql.NullString{String: "auto", Valid: true}
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO xm_account (handle, status, requested_by, created_at, reviewed_at, reviewed_by, catchup_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $4)
+		`, handle, status, userID, now.UTC(), reviewedAt, reviewedBy); err != nil {
+			return subscription{}, err
+		}
+	case err != nil:
+		return subscription{}, err
+	case status == "rejected":
+		return subscription{}, errAccountRejected
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO xm_subscription (user_id, handle, created_at) VALUES ($1, $2, $3)
+		ON CONFLICT DO NOTHING
+	`, userID, handle, now.UTC()); err != nil {
+		return subscription{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return subscription{}, err
+	}
+	return subscription{Handle: handle, Status: status}, nil
+}
+
+func (s *store) Unsubscribe(ctx context.Context, userID, handle string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM xm_subscription WHERE user_id = $1 AND handle = $2`, userID, handle)
+	return err
+}
+
+func (s *store) Subscriptions(ctx context.Context, userID string) ([]subscription, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT a.handle, a.status, COALESCE(a.display_name, ''), a.last_polled_at
+		FROM xm_subscription s JOIN xm_account a ON a.handle = s.handle
+		WHERE s.user_id = $1 ORDER BY s.created_at
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	out := []subscription{}
+	for rows.Next() {
+		var sub subscription
+		if err := rows.Scan(&sub.Handle, &sub.Status, &sub.DisplayName, &sub.LastPolled); err != nil {
+			return nil, err
+		}
+		out = append(out, sub)
+	}
+	return out, rows.Err()
+}
+
+// --- アカウントの審査 ---
+
+type accountRow struct {
+	Handle       string     `json:"handle"`
+	Status       string     `json:"status"`
+	DisplayName  string     `json:"displayName,omitempty"`
+	RequestedBy  string     `json:"requestedBy"`
+	Subscribers  int        `json:"subscribers"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	LastPolledAt *time.Time `json:"lastPolledAt,omitempty"`
+	GapDetected  *time.Time `json:"gapDetectedAt,omitempty"`
+	LastError    string     `json:"lastError,omitempty"`
+}
+
+func (s *store) Accounts(ctx context.Context, status string) ([]accountRow, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT a.handle, a.status, COALESCE(a.display_name, ''), a.requested_by,
+		       (SELECT count(*) FROM xm_subscription s WHERE s.handle = a.handle),
+		       a.created_at, a.last_polled_at, a.gap_detected_at, COALESCE(a.last_error, '')
+		FROM xm_account a
+		WHERE $1 = '' OR a.status = $1
+		ORDER BY a.created_at DESC LIMIT 500
+	`, status)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	out := []accountRow{}
+	for rows.Next() {
+		var a accountRow
+		if err := rows.Scan(&a.Handle, &a.Status, &a.DisplayName, &a.RequestedBy, &a.Subscribers,
+			&a.CreatedAt, &a.LastPolledAt, &a.GapDetected, &a.LastError); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *store) Review(ctx context.Context, actor, handle string, approve bool, now time.Time) error {
+	status := "rejected"
+	if approve {
+		status = "approved"
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE xm_account SET status = $2::text, reviewed_at = $3::timestamptz, reviewed_by = $4,
+			catchup_at = CASE WHEN $2::text = 'approved' THEN $3::timestamptz ELSE NULL END
+		WHERE handle = $1
+	`, handle, status, now.UTC(), actor)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return errNotFound
+	}
+	return nil
+}
+
+// --- 活動 ---
+
+// catchupMinGap keeps repeated logins from refetching the same account.
+const catchupMinGap = 10 * time.Minute
+
+// TouchActivity records userID as active. 活動していなかった利用者が戻って
+// きたら、その人の購読先をすぐ取りに行くよう印を付ける。
+func (s *store) TouchActivity(ctx context.Context, userID string, cfg settings, now time.Time) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback() //nolint:errcheck // Commit で確定しなかった分だけを戻す
+	var previous sql.NullTime
+	err = tx.QueryRowContext(ctx, `SELECT last_active_at FROM xm_activity WHERE user_id = $1 FOR UPDATE`, userID).Scan(&previous)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO xm_activity (user_id, last_active_at) VALUES ($1, $2)
+		ON CONFLICT (user_id) DO UPDATE SET last_active_at = GREATEST(xm_activity.last_active_at, EXCLUDED.last_active_at)
+	`, userID, now.UTC()); err != nil {
+		return false, err
+	}
+	online := time.Duration(cfg.OnlineWindowMinutes) * time.Minute
+	returning := !previous.Valid || now.Sub(previous.Time) > online
+	if returning {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE xm_account a SET catchup_at = $2
+			FROM xm_subscription s
+			WHERE s.handle = a.handle AND s.user_id = $1 AND a.status = 'approved'
+			  AND (a.last_polled_at IS NULL OR a.last_polled_at <= $3)
+		`, userID, now.UTC(), now.Add(-catchupMinGap).UTC()); err != nil {
+			return false, err
+		}
+	}
+	return returning, tx.Commit()
+}
+
+// --- 取得の予定 ---
+
+type dueAccount struct {
+	Handle         string
+	LastSeenPostID string
+	Reason         string
+}
+
+// jitter spreads accounts with the same interval over a few minutes.
+func jitter(handle string, interval time.Duration) time.Duration {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(handle))
+	spread := interval / 10
+	if spread <= 0 {
+		return 0
+	}
+	return time.Duration(h.Sum32()) % spread
+}
+
+// DueAccounts lists approved accounts whose next update has come.
+func (s *store) DueAccounts(ctx context.Context, cfg settings, now time.Time, limit int) ([]dueAccount, error) {
+	online := now.Add(-time.Duration(cfg.OnlineWindowMinutes) * time.Minute).UTC()
+	active := now.Add(-time.Duration(cfg.ActiveWindowHours) * time.Hour).UTC()
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT a.handle, COALESCE(a.last_seen_post_id, ''), a.last_polled_at, a.catchup_at,
+		       count(*) FILTER (WHERE act.last_active_at > $1),
+		       count(*) FILTER (WHERE act.last_active_at > $2)
+		FROM xm_account a
+		JOIN xm_subscription s ON s.handle = a.handle
+		LEFT JOIN xm_activity act ON act.user_id = s.user_id
+		WHERE a.status = 'approved'
+		  AND NOT EXISTS (SELECT 1 FROM xm_block b WHERE b.handle = a.handle)
+		GROUP BY a.handle
+	`, online, active)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	type candidate struct {
+		dueAccount
+		since time.Time
+	}
+	var due []candidate
+	for rows.Next() {
+		var c candidate
+		var lastPolled, catchup sql.NullTime
+		var a activity
+		if err := rows.Scan(&c.Handle, &c.LastSeenPostID, &lastPolled, &catchup, &a.Online, &a.Active); err != nil {
+			return nil, err
+		}
+		c.since = lastPolled.Time
+		if catchup.Valid && (!lastPolled.Valid || now.Sub(lastPolled.Time) >= catchupMinGap) {
+			c.Reason = "catchup"
+			due = append(due, c)
+			continue
+		}
+		interval, ok := pollInterval(cfg.Tiers, a)
+		if !ok {
+			continue
+		}
+		if !lastPolled.Valid || !now.Before(lastPolled.Time.Add(interval+jitter(c.Handle, interval))) {
+			c.Reason = "schedule"
+			due = append(due, c)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// 長く取りに行っていないものから。
+	sort.Slice(due, func(i, j int) bool { return due[i].since.Before(due[j].since) })
+	if len(due) > limit {
+		due = due[:limit]
+	}
+	out := make([]dueAccount, len(due))
+	for i := range due {
+		out[i] = due[i].dueAccount
+	}
+	return out, nil
+}
+
+// MarkPolled records the result of one update.
+func (s *store) MarkPolled(ctx context.Context, handle, lastSeen string, gap bool, profile *author, failure string, now time.Time) error {
+	var name, avatar sql.NullString
+	if profile != nil {
+		name = sql.NullString{String: profile.Name, Valid: profile.Name != ""}
+		avatar = sql.NullString{String: profile.AvatarURL, Valid: profile.AvatarURL != ""}
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE xm_account SET
+			last_polled_at = $2,
+			catchup_at = NULL,
+			last_seen_post_id = CASE WHEN $3::text = '' THEN last_seen_post_id ELSE $3::text END,
+			gap_detected_at = CASE WHEN $4::boolean THEN $2::timestamptz ELSE gap_detected_at END,
+			display_name = COALESCE($5, display_name),
+			avatar_url = COALESCE($6, avatar_url),
+			last_error = NULLIF($7::text, '')
+		WHERE handle = $1
+	`, handle, now.UTC(), lastSeen, gap, name, avatar, failure)
+	return err
+}
+
+// --- ポスト ---
+
+func (s *store) HasPost(ctx context.Context, id string) (bool, error) {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM xm_post WHERE post_id = $1)`, id).Scan(&exists)
+	return exists, err
+}
+
+// SavePost stores p under handle, the account whose timeline it belongs to
+// (リポストでは投稿者と違う). inTimeline is false for posts fetched only to show a
+// reply chain or a quote; 一度タイムラインに入ったものは外さない。
+func (s *store) SavePost(ctx context.Context, handle string, p post, inTimeline bool, now time.Time) error {
+	payload, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO xm_post (post_id, handle, payload, posted_at, fetched_at, reply_to_post_id, quote_post_id, in_timeline)
+		SELECT $1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8
+		-- 取得を止めたアカウントのポストは保存しない(取りに行った後で作者が分かる経路のため)。
+		WHERE NOT EXISTS (SELECT 1 FROM xm_block WHERE handle = $2)
+		ON CONFLICT (post_id) DO UPDATE SET
+			payload = EXCLUDED.payload,
+			fetched_at = EXCLUDED.fetched_at,
+			in_timeline = xm_post.in_timeline OR EXCLUDED.in_timeline
+	`, p.ID, handle, payload, p.CreatedAt.UTC(), now.UTC(), p.ReplyToID, p.QuoteID, inTimeline)
+	return err
+}
+
+func normalizedScreenName(name string) string {
+	if handle, ok := normalizeHandle(name); ok {
+		return handle
+	}
+	return ""
+}
+
+type storedPost struct {
+	Post      post
+	State     string
+	DeletedAt *time.Time
+}
+
+func (s *store) Post(ctx context.Context, id string) (*storedPost, error) {
+	var raw []byte
+	var out storedPost
+	err := s.db.QueryRowContext(ctx, `SELECT payload, state, deleted_at FROM xm_post WHERE post_id = $1`, id).Scan(&raw, &out.State, &out.DeletedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &out.Post); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+type timelineQuery struct {
+	UserID     string
+	Subscribed bool
+	UntilID    string
+	Limit      int
+}
+
+// Timeline lists timeline posts newest first. 削除済みはここでは出さない
+// (モデレーターは詳細画面で見られる)。
+func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]post, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT p.payload FROM xm_post p
+		JOIN xm_account a ON a.handle = p.handle AND a.status = 'approved'
+		WHERE p.in_timeline AND p.state = 'visible'
+		  AND (NOT $2 OR EXISTS (SELECT 1 FROM xm_subscription s WHERE s.user_id = $1 AND s.handle = p.handle))
+		  AND ($3 = '' OR (p.posted_at, p.post_id) < (SELECT posted_at, post_id FROM xm_post WHERE post_id = $3))
+		ORDER BY p.posted_at DESC, p.post_id DESC
+		LIMIT $4
+	`, q.UserID, q.Subscribed, q.UntilID, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	out := []post{}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var p post
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// --- Elythia内の反応 ---
+
+type localReactions struct {
+	Counts map[string]int `json:"counts"`
+	Mine   string         `json:"mine,omitempty"`
+	Quotes int            `json:"quotes"`
+}
+
+func (s *store) Reactions(ctx context.Context, userID string, ids []string) (map[string]*localReactions, error) {
+	out := make(map[string]*localReactions, len(ids))
+	for _, id := range ids {
+		out[id] = &localReactions{Counts: map[string]int{}}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT post_id, reaction, count(*), bool_or(user_id = $2)
+		FROM xm_reaction WHERE post_id = ANY($1) GROUP BY post_id, reaction
+	`, ids, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	for rows.Next() {
+		var id, reaction string
+		var count int
+		var mine bool
+		if err := rows.Scan(&id, &reaction, &count, &mine); err != nil {
+			return nil, err
+		}
+		out[id].Counts[reaction] = count
+		if mine {
+			out[id].Mine = reaction
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	quoteRows, err := s.db.QueryContext(ctx, `SELECT post_id, count(*) FROM xm_local_quote WHERE post_id = ANY($1) GROUP BY post_id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer quoteRows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	for quoteRows.Next() {
+		var id string
+		var count int
+		if err := quoteRows.Scan(&id, &count); err != nil {
+			return nil, err
+		}
+		out[id].Quotes = count
+	}
+	return out, quoteRows.Err()
+}
+
+func (s *store) React(ctx context.Context, userID, postID, reaction string, now time.Time) error {
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO xm_reaction (post_id, user_id, reaction, created_at)
+		SELECT $1, $2, $3, $4 WHERE EXISTS (SELECT 1 FROM xm_post WHERE post_id = $1 AND state = 'visible')
+		ON CONFLICT (post_id, user_id) DO UPDATE SET reaction = EXCLUDED.reaction, created_at = EXCLUDED.created_at
+	`, postID, userID, reaction, now.UTC())
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return errNotFound
+	}
+	return nil
+}
+
+// reactionUser is one local reaction, for the detail page's reaction tab.
+type reactionUser struct {
+	UserID    string    `json:"userId"`
+	Reaction  string    `json:"reaction"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// ReactionUsers lists who reacted to a post, newest first. reaction が空なら全種類を返す。
+func (s *store) ReactionUsers(ctx context.Context, postID, reaction string, limit int) ([]reactionUser, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT user_id, reaction, created_at FROM xm_reaction
+		WHERE post_id = $1 AND ($2::text = '' OR reaction = $2::text)
+		ORDER BY created_at DESC, user_id
+		LIMIT $3
+	`, postID, reaction, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	out := []reactionUser{}
+	for rows.Next() {
+		var r reactionUser
+		if err := rows.Scan(&r.UserID, &r.Reaction, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *store) Unreact(ctx context.Context, userID, postID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM xm_reaction WHERE post_id = $1 AND user_id = $2`, postID, userID)
+	return err
+}
+
+func (s *store) RecordLocalQuote(ctx context.Context, noteID, postID, userID, kind string, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO xm_local_quote (note_id, post_id, user_id, kind, created_at) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (note_id) DO NOTHING
+	`, noteID, postID, userID, kind, now.UTC())
+	return err
+}
+
+type localQuote struct {
+	NoteID    string    `json:"noteId"`
+	UserID    string    `json:"userId"`
+	Kind      string    `json:"kind"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func (s *store) LocalQuotes(ctx context.Context, postID string, limit int) ([]localQuote, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT note_id, user_id, kind, created_at FROM xm_local_quote
+		WHERE post_id = $1 ORDER BY created_at DESC LIMIT $2
+	`, postID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	out := []localQuote{}
+	for rows.Next() {
+		var q localQuote
+		if err := rows.Scan(&q.NoteID, &q.UserID, &q.Kind, &q.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, q)
+	}
+	return out, rows.Err()
+}
+
+// --- 自前の取得枠(フィードとツリー) ---
+
+// conversationState is the last fetch of a post's replies.
+type conversationState struct {
+	FetchedAt time.Time
+	LastError string
+}
+
+// Conversation reports the last fetch of the replies of a post (無ければ nil)。
+func (s *store) Conversation(ctx context.Context, postID string) (*conversationState, error) {
+	var st conversationState
+	var lastError sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT fetched_at, last_error FROM xm_conversation WHERE post_id = $1`, postID).Scan(&st.FetchedAt, &lastError)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	st.LastError = lastError.String
+	return &st, nil
+}
+
+// MarkConversation records a fetch of the replies (失敗も記録し、同じ間隔で取り直す)。
+func (s *store) MarkConversation(ctx context.Context, postID, errClass string, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO xm_conversation (post_id, fetched_at, last_error) VALUES ($1, $2, NULLIF($3, ''))
+		ON CONFLICT (post_id) DO UPDATE SET fetched_at = EXCLUDED.fetched_at, last_error = EXCLUDED.last_error
+	`, postID, now.UTC(), errClass)
+	return err
+}
+
+// relatedKind selects which X-side reactions to list.
+type relatedKind string
+
+const (
+	relatedReplies relatedKind = "replies"
+	relatedQuotes  relatedKind = "quotes"
+)
+
+// Related lists stored posts that reply to or quote a post. X上の「いいね」の
+// 多い順に並べる(X の返信欄の既定に近づける)。削除済みは withDeleted のときだけ含める。
+func (s *store) Related(ctx context.Context, postID string, kind relatedKind, withDeleted bool, limit int) ([]storedPost, error) {
+	column := "reply_to_post_id"
+	if kind == relatedQuotes {
+		column = "quote_post_id"
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT payload, state, deleted_at FROM xm_post
+		WHERE `+column+` = $1 AND ($2 OR state = 'visible')
+		ORDER BY COALESCE((payload->'counts'->>'likes')::bigint, 0) DESC, posted_at DESC, post_id
+		LIMIT $3
+	`, postID, withDeleted, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	out := []storedPost{}
+	for rows.Next() {
+		var raw []byte
+		var sp storedPost
+		if err := rows.Scan(&raw, &sp.State, &sp.DeletedAt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &sp.Post); err != nil {
+			return nil, err
+		}
+		out = append(out, sp)
+	}
+	return out, rows.Err()
+}
+
+func (s *store) TakeBudget(ctx context.Context, scope string, limit int, now time.Time) (bool, error) {
+	if limit <= 0 {
+		return false, nil
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, `
+		INSERT INTO xm_budget (scope, bucket_start, count) VALUES ($1, $2, 1)
+		ON CONFLICT (scope, bucket_start) DO UPDATE SET count = xm_budget.count + 1
+		WHERE xm_budget.count < $3
+		RETURNING count
+	`, scope, now.UTC().Truncate(time.Hour), limit).Scan(&count)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}

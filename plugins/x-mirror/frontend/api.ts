@@ -1,0 +1,173 @@
+/*
+ * SPDX-FileCopyrightText: Elythia-Network
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+import type { PluginHost } from '@/plugin-api.js';
+
+export type XAuthor = { id: string; name: string; screenName: string; avatarUrl?: string };
+export type XPhoto = { url: string; width?: number; height?: number; alt?: string };
+export type LocalReactions = { counts: Record<string, number>; mine?: string; quotes: number };
+
+export type XPost = {
+	id: string;
+	url: string;
+	text: string;
+	createdAt: string;
+	author: XAuthor;
+	photos: XPhoto[];
+	hasVideo: boolean;
+	videoThumb?: string;
+	replyToId?: string;
+	replyToHandle?: string;
+	quoteId?: string;
+	counts: { likes: number; reposts: number; replies: number; quotes: number };
+	sensitive: boolean;
+	state: 'visible' | 'deleted' | 'hidden';
+	quote?: XPost;
+	reactions?: LocalReactions;
+};
+
+// FxTwitter から取れた項目だけが入る。固定ポストと関連アカウントは取れないので無い。
+export type XProfile = {
+	id: string;
+	name: string;
+	screenName: string;
+	avatarUrl?: string;
+	bannerUrl?: string;
+	description: string;
+	location?: string; // eslint-disable-line id-denylist -- APIの項目名(所在地)で、window.location ではない
+	website?: { url: string; display: string };
+	protected: boolean;
+	followers: number;
+	following: number;
+	statuses: number;
+	mediaCount: number;
+	likes: number;
+	joinedAt?: string;
+	birthday?: { day?: number; month?: number; year?: number };
+	verification?: { verified: boolean; type?: string; verifiedAt?: string };
+	about?: { basedIn?: string; locationAccurate?: boolean; source?: string; usernameChanges?: number; lastRenamedAt?: string };
+};
+
+export type Subscription = { handle: string; status: 'pending' | 'approved' | 'rejected'; displayName?: string; lastPolledAt?: string };
+
+export type Tier = { minOnline: number; minActive: number; intervalMinutes: number };
+export type Settings = {
+	mode: 'approval' | 'open';
+	maxAccounts: number;
+	onlineWindowMinutes: number;
+	activeWindowHours: number;
+	tiers: Tier[];
+	updatedAt?: string;
+	updatedBy?: string;
+};
+
+let rawFetch: PluginHost['fetch'] | null = null;
+let openMediaImpl: PluginHost['openMedia'] | null = null;
+let coreApi: PluginHost['api'] | null = null;
+
+export function initApi(host: Pick<PluginHost, 'fetch' | 'openMedia' | 'api'>): void {
+	rawFetch = host.fetch;
+	coreApi = host.api;
+	openMediaImpl = host.openMedia;
+}
+
+export async function fetchMediaBlob(path: string, signal?: AbortSignal): Promise<Blob | null> {
+	if (rawFetch == null) return null;
+	try {
+		const res = await rawFetch(path, { signal });
+		return res.ok ? await res.blob() : null;
+	} catch {
+		return null;
+	}
+}
+
+export function openMedia(...args: Parameters<PluginHost['openMedia']>): Promise<void> {
+	return openMediaImpl?.(...args) ?? Promise.resolve();
+}
+
+export class XMirrorApiError extends Error {
+	constructor(readonly status: number, readonly code: string, message: string) {
+		super(message);
+	}
+}
+
+// host.api は本文にセッションのトークン(i)を入れるが、x-mirror のルートは知らない
+// 項目を拒む(BindStrict)。fxtwitter-preview と同じく host.fetch で送り、
+// トークンはヘッダーで渡す。
+export async function api<T>(endpoint: string, params: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
+	if (rawFetch == null) throw new Error('x-mirror api is not initialized');
+	const res = await rawFetch(`/api/plugin/x-mirror/${endpoint}`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(params),
+		signal,
+	});
+	if (res.status === 204) return undefined as T;
+	const body = await res.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
+	if (!res.ok) {
+		throw new XMirrorApiError(res.status, body?.error?.code ?? '', body?.error?.message ?? `status ${res.status}`);
+	}
+	return body as T;
+}
+
+// 画像は認証付きで取り、Blob のURLにして渡す(セッションはCookieではないため)。
+export async function fetchMediaURL(path: string, signal?: AbortSignal): Promise<string | null> {
+	if (rawFetch == null) return null;
+	try {
+		const res = await rawFetch(path, { signal });
+		if (!res.ok) return null;
+		return URL.createObjectURL(await res.blob());
+	} catch {
+		return null;
+	}
+}
+
+// X上の数を短く出す(1万以上は「2.5万」のように)。
+export function shortCount(n: number): string {
+	if (n >= 10000) return `${(n / 10000).toFixed(1)}万`;
+	return String(n);
+}
+
+export const quickReactions = ['👍', '❤️', '😆', '🤔', '😮', '🎉'];
+
+export type Policy = { timeline: boolean; post: boolean; profile: boolean; subscribe: boolean; subscriptionLimit: number };
+export type Block = { handle: string; reason: string; blockedBy: string; blockedAt: string };
+export type Viewer = { moderator: boolean; policy: Policy };
+
+// 閲覧者の情報(モデレーターか・ロールで何が使えるか)は、画面ごとに取り直さず1回だけ読む。
+// 失敗したときは次に呼ばれたときに読み直す。
+let viewerPromise: Promise<Viewer | null> | null = null;
+export function viewer(): Promise<Viewer | null> {
+	viewerPromise ??= api<Viewer>('me').catch(() => {
+		viewerPromise = null;
+		return null;
+	});
+	return viewerPromise;
+}
+
+// ロールのポリシーで断られたか(画面は「このロールでは使えません」と出す)。
+export function deniedByRole(err: unknown): boolean {
+	return err instanceof XMirrorApiError && err.code === 'NOT_ALLOWED_BY_ROLE';
+}
+
+export function profilePath(handle: string): string {
+	return `/plugin/x-mirror/user/${encodeURIComponent(handle)}`;
+}
+
+// 本文と自己紹介のURLだけをリンクにする(Xの本文は Elythia の MFM として読まない)。
+const urlPattern = /(https?:\/\/[^\s]+)/g;
+export function linkParts(text: string): { text: string; href: string | null }[] {
+	return text.split(urlPattern).filter(p => p !== '').map(p => (/^https?:\/\//.test(p) ? { text: p.replace(/^https?:\/\//, ''), href: p } : { text: p, href: null }));
+}
+
+export function postPath(id: string): string {
+	return `/plugin/x-mirror/post/${id}`;
+}
+
+// 本体の API(notes/show など)。こちらは本文に i を入れる従来の呼び方でよい。
+export function callCore<T>(endpoint: string, params: Record<string, unknown> = {}): Promise<T> {
+	if (coreApi == null) throw new Error('x-mirror api is not initialized');
+	return coreApi<T>(endpoint, params);
+}
