@@ -33,7 +33,7 @@ function routeDefsWithPlugins(): RouteDef[] {
 	// (/admin の子は catch-all より前にあるため、管理画面だけ動いてしまい
 	// 原因が見えにくかった)。
 	const pages = collectPages(serverPlugins, false).map(p => ({
-		path: p.fullPath, component: p.component, loginRequired: false,
+		path: p.fullPath, component: p.component, loginRequired: p.loginRequired ?? false,
 	}));
 	if (pages.length > 0) {
 		const catchAll = defs.findIndex(d => 'path' in d && d.path === '/:(*)');

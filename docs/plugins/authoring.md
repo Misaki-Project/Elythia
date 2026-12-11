@@ -901,6 +901,8 @@ export default definePlugin({
 
 管理画面は `/admin` の配下に入るので**モデレーター以上にしか表示されない**。
 
+`loginRequired: true` を付けた通常のページは、ログインしていないと開けない (#79)。本体のログインが要るページと同じく、開くとログインを求める表示に替わり、メニューの項目もログイン中だけ出す。省くと今までどおり誰でも開ける。
+
 > **画面を隠すのは UI の都合でしかない。** バックエンドは別途守ること。
 
 ```go
@@ -1758,7 +1760,7 @@ host.postForm.registerPasteTransform(id, transform, options?)
 host.postForm.registerNoteOption(option)
 host.note.registerHeaderBadge(badge)
 
-PluginPage: { path, component, navTitle?, navIcon?, admin? }
+PluginPage: { path, component, navTitle?, navIcon?, explore?, loginRequired?, admin? }
 
 型: SlotName / SlotUser / SlotContext / SlotMount / SlotComponent / SlotRenderer
     PluginPage / PageRegistration / PluginUser / PreviewInput / PreviewContext
