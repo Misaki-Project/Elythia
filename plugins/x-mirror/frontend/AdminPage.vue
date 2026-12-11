@@ -6,6 +6,26 @@ SPDX-License-Identifier: AGPL-3.0-only
 <template>
 <div class="_spacer" style="--MI_SPACER-w: 760px;">
 	<div class="_gaps">
+		<MkFolder v-if="fetchStatus" :defaultOpen="true" data-testid="x-fetch-status">
+			<template #label>今の1時間の取得</template>
+			<div class="_gaps_s">
+				<div v-if="!fetchStatus.externalFetchEnabled" :class="$style.muted">外への取得は止めてあります(externalFetchEnabled)。</div>
+				<div>新しいポストを見つける取得: <b>{{ fetchStatus.feed.used }}</b> / {{ fetchStatus.feed.perHour }} 回</div>
+				<div>返信とプロフィールの取得: <b>{{ fetchStatus.tree.used }}</b> / {{ fetchStatus.tree.perHour }} 回</div>
+				<div v-if="fetchStatus.lenderUnavailable" :class="$style.err">fxtwitter-preview に問い合わせられませんでした。借りた数と停止は分かりません。</div>
+				<template v-else>
+					<div>fxtwitter-preview から借りたポストの取得: <b>{{ fetchStatus.borrowed ?? 0 }}</b> 回</div>
+					<div v-if="fetchStatus.pause" :class="$style.err">
+						FxTwitter から 429 を受けたため、<MkTime :time="fetchStatus.pause.until" mode="absolute"/> まで、すべての取得を止めています({{ fetchStatus.pause.reportedBy }} の報告)。
+					</div>
+					<div v-else :class="$style.muted">取得は止まっていません。</div>
+				</template>
+				<div v-if="fetchStatus.timelineFallbackUntil" :class="$style.muted">
+					FxTwitter の既定のタイムラインが落ちているため、<MkTime :time="fetchStatus.timelineFallbackUntil" mode="absolute"/> まで、返信を含むタイムラインから取り込んでいます。
+				</div>
+			</div>
+		</MkFolder>
+
 		<MkFolder :defaultOpen="true">
 			<template #label>承認待ちのアカウント</template>
 			<template #suffix>{{ pending.length }}</template>
@@ -118,6 +138,16 @@ import { api } from './api.js';
 import type { Block, Settings } from './api.js';
 import { MkA, MkButton, MkFolder, MkInput, MkSelect, MkSwitch, MkTime } from '@/plugin-api.js';
 
+type FetchStatus = {
+	externalFetchEnabled: boolean;
+	feed: { used: number; perHour: number };
+	tree: { used: number; perHour: number };
+	borrowed?: number;
+	pause?: { until: string; reportedBy: string };
+	timelineFallbackUntil?: string;
+	lenderUnavailable?: boolean;
+};
+
 type Account = { handle: string; status: string; subscribers: number; lastPolledAt?: string; lastError?: string; gapDetectedAt?: string };
 
 const modeItems: { label: string; value: Settings['mode'] }[] = [
@@ -126,6 +156,7 @@ const modeItems: { label: string; value: Settings['mode'] }[] = [
 ];
 
 const settings = ref<Settings | null>(null);
+const fetchStatus = ref<FetchStatus | null>(null);
 const accounts = ref<Account[]>([]);
 const saving = ref(false);
 const message = ref<string | null>(null);
@@ -140,12 +171,14 @@ const blockPurge = ref(false);
 const blockMessage = ref<string | null>(null);
 
 async function reload(): Promise<void> {
-	const [s, a, b] = await Promise.all([
+	const [s, a, b, f] = await Promise.all([
 		api<Settings>('admin/settings'),
 		api<{ accounts: Account[] }>('admin/accounts', { status: '' }),
 		api<{ blocks: Block[] }>('admin/blocks'),
+		api<FetchStatus>('admin/fetch-status'),
 	]);
 	settings.value = s;
+	fetchStatus.value = f;
 	accounts.value = a.accounts;
 	blocks.value = b.blocks;
 }

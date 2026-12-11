@@ -41,6 +41,7 @@ FxTwitterの既定のタイムライン (`feed.xml` と `/2/profile/<ユーザ�
 - サーバー全体で購読するアカウントの上限 (既定200)
 - 更新の段階: 購読者のうち最近開いた人と最近使った人の数で、巡回の間隔を決める (既定は、10分以内に開いた人が3人以上なら30分ごと、1人以上なら60分ごと、24時間以内に使った人がいれば12時間ごと)
 - 取得を止めたXのアカウントの一覧
+- 今の1時間の取得: このプラグインの枠(フィード、返信とプロフィール)の使用数、fxtwitter-previewから借りた数、429で止まっているか、既定のタイムラインから切り替えているか
 
 利用者ごとの可否と購読数の上限は、ロールのポリシー (`canUseXMirrorTimeline` / `canViewXMirrorPost` / `canViewXMirrorProfile` / `canSubscribeXMirror` / `xMirrorSubscriptionLimit`) で決めます (#77)。
 

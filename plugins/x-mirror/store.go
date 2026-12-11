@@ -662,6 +662,26 @@ func (s *store) Related(ctx context.Context, postID string, kind relatedKind, wi
 	return out, rows.Err()
 }
 
+// BudgetUsed returns how much of each of x-mirror's own budgets was used in the
+// current hour (feed / tree)。
+func (s *store) BudgetUsed(ctx context.Context, now time.Time) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT scope, count FROM xm_budget WHERE bucket_start = $1`, now.UTC().Truncate(time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	out := map[string]int{}
+	for rows.Next() {
+		var scope string
+		var count int
+		if err := rows.Scan(&scope, &count); err != nil {
+			return nil, err
+		}
+		out[scope] = count
+	}
+	return out, rows.Err()
+}
+
 func (s *store) TakeBudget(ctx context.Context, scope string, limit int, now time.Time) (bool, error) {
 	if limit <= 0 {
 		return false, nil

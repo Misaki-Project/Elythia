@@ -62,6 +62,15 @@ func (c *fakeCaller) Call(_ context.Context, endpoint string, params any) (json.
 			a.grants--
 		}
 		return json.Marshal(lendDecision{Granted: true, Reason: "ok"})
+	case "plugin/fxtwitter-preview/internal/usage":
+		if a.lendErr != nil {
+			return nil, a.lendErr
+		}
+		out := map[string]any{"borrowed": len(a.borrowed)}
+		if a.paused {
+			out["pause"] = map[string]any{"until": "2026-12-11T13:00:00Z", "reportedBy": "fxtwitter-preview"}
+		}
+		return json.Marshal(out)
 	case "plugin/fxtwitter-preview/internal/report-429":
 		a.reports = append(a.reports, int(p["retryAfterSeconds"].(float64)))
 		return json.Marshal(map[string]any{})

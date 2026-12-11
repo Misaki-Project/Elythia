@@ -397,3 +397,48 @@ func TestModeratorHiddenPostStaysHiddenThroughPurgeAndUnblock(t *testing.T) {
 		t.Fatalf("a user sees the hidden post: %v", shown)
 	}
 }
+
+func TestAdminFetchStatusShowsBudgetsBorrowingAndPause(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true, "feedPerHour": 50, "treePerHour": 7})
+	mod := plugintest.Request{UserID: "mod", Moderator: true}
+	_, err := e.do(t, "POST /admin/fetch-status", plugintest.Request{UserID: "u1"})
+	wantStatus(t, err, http.StatusForbidden)
+
+	ctx := context.Background()
+	now := time.Now()
+	for range 3 {
+		if ok, err := e.store.TakeBudget(ctx, "feed", 50, now); err != nil || !ok {
+			t.Fatal(err)
+		}
+	}
+	if ok, err := e.store.TakeBudget(ctx, "tree", 7, now); err != nil || !ok {
+		t.Fatal(err)
+	}
+	// 前の1時間の分は数えない。
+	if ok, err := e.store.TakeBudget(ctx, "feed", 50, now.Add(-time.Hour)); err != nil || !ok {
+		t.Fatal(err)
+	}
+	e.api.borrowed = []string{"poll", "interactive"}
+	got := e.call(t, "POST /admin/fetch-status", mod)
+	feed, _ := got["feed"].(map[string]any)
+	tree, _ := got["tree"].(map[string]any)
+	if feed["used"] != float64(3) || feed["perHour"] != float64(50) || tree["used"] != float64(1) || tree["perHour"] != float64(7) ||
+		got["borrowed"] != float64(2) || got["pause"] != nil || got["timelineFallbackUntil"] != nil || got["lenderUnavailable"] != nil {
+		t.Fatalf("status = %v", got)
+	}
+
+	// 止まっているとき・既定のタイムラインから切り替えているときは、それも出す。
+	e.api.paused = true
+	sharedFeedFallback.start(now)
+	got = e.call(t, "POST /admin/fetch-status", mod)
+	if p, _ := got["pause"].(map[string]any); p["reportedBy"] != "fxtwitter-preview" || got["timelineFallbackUntil"] == nil {
+		t.Fatalf("status while paused = %v", got)
+	}
+
+	// 貸し手に聞けなくても、手元の分は出す。
+	e.api.lendErr = errors.New("lender down")
+	got = e.call(t, "POST /admin/fetch-status", mod)
+	if got["lenderUnavailable"] != true || got["feed"] == nil {
+		t.Fatalf("status without the lender = %v", got)
+	}
+}

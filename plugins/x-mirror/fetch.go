@@ -421,6 +421,22 @@ func (l lender) Paused(ctx context.Context) (bool, error) {
 	return res.Paused, err
 }
 
+// lenderUsage is what fxtwitter-preview tells a borrower about the current hour.
+type lenderUsage struct {
+	Borrowed int `json:"borrowed"`
+	Pause    *struct {
+		Until      time.Time `json:"until"`
+		ReportedBy string    `json:"reportedBy"`
+	} `json:"pause,omitempty"`
+}
+
+// Usage reads how much x-mirror borrowed this hour and the pause. 枠は使わない。
+func (l lender) Usage(ctx context.Context) (lenderUsage, error) {
+	var res lenderUsage
+	err := l.call(ctx, "usage", map[string]any{}, &res)
+	return res, err
+}
+
 func (l lender) Report429(ctx context.Context, retryAfter time.Duration) error {
 	return l.call(ctx, "report-429", map[string]int{"retryAfterSeconds": int(retryAfter / time.Second)}, nil)
 }

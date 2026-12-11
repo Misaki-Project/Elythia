@@ -134,6 +134,7 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/admin/settings", srv.adminSettings)
 	r.POST("/admin/settings/update", srv.adminUpdateSettings)
 	r.POST("/admin/accounts", srv.adminAccounts)
+	r.POST("/admin/fetch-status", srv.adminFetchStatus)
 	r.POST("/admin/review", srv.adminReview)
 	r.POST("/admin/posts/visibility", srv.adminPostVisibility)
 	r.POST("/admin/blocks", srv.adminBlocks)
@@ -691,6 +692,44 @@ func (srv *server) adminUpdateSettings(req plugin.Request) (any, error) {
 	after := out
 	after.UpdatedAt, after.UpdatedBy = time.Time{}, ""
 	srv.modlog(req, "updateSettings", "", "", map[string]any{"before": before, "after": after})
+	return out, nil
+}
+
+// adminFetchStatus shows the current hour's fetching to moderators: このプラグイン
+// 自身の枠(フィード・返信と一覧)の使用数、fxtwitter-preview から借りた数、
+// 止まっているか、既定のタイムラインから切り替えているか。
+func (srv *server) adminFetchStatus(req plugin.Request) (any, error) {
+	if err := requireModerator(req); err != nil {
+		return nil, err
+	}
+	ctx := req.Context()
+	now := time.Now()
+	used, err := srv.store.BudgetUsed(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{
+		"externalFetchEnabled": srv.cfg.ExternalFetchEnabled,
+		"hourStart":            now.UTC().Truncate(time.Hour),
+		"feed":                 map[string]int{"used": used["feed"], "perHour": srv.cfg.FeedPerHour},
+		"tree":                 map[string]int{"used": used["tree"], "perHour": srv.cfg.TreePerHour},
+	}
+	if fb := srv.poller.feedFallback(); fb.active(now) {
+		fb.mu.Lock()
+		out["timelineFallbackUntil"] = fb.until.UTC()
+		fb.mu.Unlock()
+	}
+	// 貸し手に聞けなくても、手元の分は出す。
+	usage, err := srv.poller.lender.Usage(ctx)
+	if err != nil {
+		srv.poller.log.Info("x-mirror could not read the lender's usage", "error", err)
+		out["lenderUnavailable"] = true
+		return out, nil
+	}
+	out["borrowed"] = usage.Borrowed
+	if usage.Pause != nil {
+		out["pause"] = usage.Pause
+	}
 	return out, nil
 }
 
