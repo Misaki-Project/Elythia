@@ -22,6 +22,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 	}
 	s := newStore(ctx.Storage().DB(), cfg)
 	registerPublishedMediaRoutes(ctx, r, s, cfg)
+	registerLendRoutes(r, s, cfg)
 
 	requireUser := func(req plugin.Request) error {
 		if req.UserID() == "" {

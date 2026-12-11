@@ -182,4 +182,11 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	SET last_success_payload = NULL, last_success_at = NULL,
 	    embed_token = NULL, embed_expires_at = NULL
 	WHERE state <> 'ready';
+`}, {Version: 7, SQL: `
+	CREATE TABLE fetch_pause (
+		singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+		paused_until timestamptz NOT NULL,
+		reported_by text NOT NULL,
+		updated_at timestamptz NOT NULL
+	);
 `}}
