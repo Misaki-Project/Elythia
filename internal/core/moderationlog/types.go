@@ -192,6 +192,12 @@ const (
 	LogRestoreMigratedDriveFiles        LogType = "restoreMigratedDriveFiles"
 	// ローカルへ戻したファイルがバケットに残した写しを消す処理を始めた (#4197)。info は空。
 	LogCleanupRestoredDriveFileCopies LogType = "cleanupRestoredDriveFileCopies"
+	// プラグインのモデレーターの操作 (plugin.LogModeration)。種類はプラグインごとに
+	// 増やさず、この 1 つにまとめる (プラグインは本体の型を足せず、足すたびに
+	// frontend の見出しも要るため)。info は
+	// {plugin, action, target, reason, details}。plugin は本体が入れるので、
+	// 別のプラグインの名前を騙れない。
+	LogPluginAction LogType = "pluginAction"
 )
 
 // UserInfo builds the standard {userId, userUsername, userHost} info
