@@ -50,7 +50,9 @@ export const columnTypes = [
 	'chat',
 ] as const;
 
-export type ColumnType = typeof columnTypes[number];
+// Elythia: プラグインのタイムラインのカラム (#75)。追加メニューにはプラグインごとに
+// 別の項目として並べるので、columnTypes (本家の語で名前を引く一覧) には入れない。
+export type ColumnType = typeof columnTypes[number] | 'plugin';
 
 export type Column = {
 	id: string;
@@ -74,6 +76,9 @@ export type Column = {
 	soundSetting?: SoundStore;
 	// The cache for the name of the antenna, channel, list, clip, or role
 	timelineNameCache?: string;
+	// Elythia: プラグインのタイムラインの識別子 (`plugin:<プラグイン名>:<キー>`) と、カラムごとの設定 (#75)
+	pluginTimeline?: string;
+	pluginSettings?: Record<string, string>;
 };
 
 const _currentProfile = prefer.s['deck.profiles'].find(p => p.name === prefer.s['deck.profile']);
