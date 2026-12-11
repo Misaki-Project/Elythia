@@ -27,6 +27,9 @@ func TestFxTwitterQuotaRangesKeepIntegerBoundaries(t *testing.T) {
 		{"above maximum", "fxTwitterColdFetchesPerDay", 100000, 1, true},
 		{"fractional middle stage", "fxTwitterColdFetchesPerHour", 1, .5, true},
 		{"fractional base", "fxTwitterColdFetchesPerDay", 1.5, 0, true},
+		{"x-mirror limit allows zero", "xMirrorSubscriptionLimit", 0, 0, false},
+		{"x-mirror limit above maximum", "xMirrorSubscriptionLimit", 1000, 1, true},
+		{"x-mirror limit fractional", "xMirrorSubscriptionLimit", 1, .5, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

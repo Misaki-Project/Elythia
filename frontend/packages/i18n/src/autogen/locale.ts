@@ -15272,6 +15272,46 @@ export interface Locale extends ILocale {
          */
         "fxTwitterColdFetchesPerDay_caption": string;
         /**
+         * 擬似Xのタイムラインを使える
+         */
+        "canUseXMirrorTimeline": string;
+        /**
+         * このロールで、x-mirrorプラグインのXのタイムライン(タブとデッキのカラム)を許可します。
+         */
+        "canUseXMirrorTimeline_caption": string;
+        /**
+         * 擬似Xのポスト詳細を見られる
+         */
+        "canViewXMirrorPost": string;
+        /**
+         * このロールで、Xのポストの詳細・返信・反応の一覧を見ることを許可します。
+         */
+        "canViewXMirrorPost_caption": string;
+        /**
+         * 擬似Xのプロフィールを見られる
+         */
+        "canViewXMirrorProfile": string;
+        /**
+         * このロールで、Xアカウントのプロフィールとポストの一覧を見ることを許可します。
+         */
+        "canViewXMirrorProfile_caption": string;
+        /**
+         * Xアカウントを購読できる
+         */
+        "canSubscribeXMirror": string;
+        /**
+         * このロールで、Xアカウントの購読を許可します。止めても、購読をやめることはできます。
+         */
+        "canSubscribeXMirror_caption": string;
+        /**
+         * Xアカウントの購読数の上限
+         */
+        "xMirrorSubscriptionLimit": string;
+        /**
+         * 1人が購読できるXアカウントの数です（既定20、0〜1000）。サーバー全体の上限は、x-mirrorの管理画面で決めます。
+         */
+        "xMirrorSubscriptionLimit_caption": string;
+        /**
          * 原神のUID連携上限
          */
         "genshinUidLimit": string;
