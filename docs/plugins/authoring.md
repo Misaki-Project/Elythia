@@ -1769,6 +1769,7 @@ PluginPage: { path, component, navTitle?, navIcon?, admin? }
 再公開: MkInput / MkButton / MkFolder / MkLoading
         MkSelect / MkSwitch / MkRadios / MkAvatar / MkUserName / MkTime / PageWithHeader
         MkA / MkUrl
+        MkNote (タイムラインと同じノートの表示。props: note。notes/show などの応答をそのまま渡す)
         useMkSelect / definePage
         MkPluginSecrets (秘密の値の入力欄。props: plugin)
         MkSensitiveMedia (センシティブなメディアを隠す枠。props: isSensitive / type / size / controls)
