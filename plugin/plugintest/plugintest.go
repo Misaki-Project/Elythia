@@ -516,6 +516,9 @@ type Request struct {
 	Administrator bool
 	// Ctx overrides the request context.
 	Ctx context.Context
+	// InternalCaller is the plugin name plugin.InternalCaller reports. 空文字は
+	// ネットワークから届いたリクエストを表す。
+	InternalCaller string
 }
 
 func (r Request) build() plugin.Request {
@@ -528,6 +531,7 @@ func (r Request) build() plugin.Request {
 		ctx: ctx, userID: r.UserID, body: body, params: r.Params, query: r.Query,
 		moderator: r.Moderator || r.Administrator, administrator: r.Administrator,
 		checkedRolePolicies: r.CheckedRolePolicies, checkedRolePolicyError: r.CheckedRolePolicyError,
+		internalCaller: r.InternalCaller,
 	}
 }
 
@@ -712,6 +716,7 @@ type fakeRequest struct {
 	query                  map[string]string
 	moderator              bool
 	administrator          bool
+	internalCaller         string
 }
 
 func (r *fakeRequest) Context() context.Context { return r.ctx }
@@ -720,6 +725,10 @@ func (r *fakeRequest) Param(k string) string    { return r.params[k] }
 func (r *fakeRequest) IsModerator() bool        { return r.moderator }
 func (r *fakeRequest) IsAdministrator() bool    { return r.administrator }
 func (r *fakeRequest) Query(k string) string    { return r.query[k] }
+
+func (r *fakeRequest) InternalCaller() (string, bool) {
+	return r.internalCaller, r.internalCaller != ""
+}
 
 func (r *fakeRequest) CheckedRolePolicies(keys ...string) (map[string]any, error) {
 	if r.userID == "" {

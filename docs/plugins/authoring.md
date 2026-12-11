@@ -1192,6 +1192,25 @@ if policies["policyKeyUsedByThisRoute"] != true {
 }
 ```
 
+### 呼び出し元のプラグイン
+
+`plugin.InternalCaller(req)` は、そのリクエストを `ctx.API()` から送ったプラグインの名前を返す
+(#4398)。ネットワークから届いたリクエストと、`plugin.InternalCallerRequest` を実装していない
+本体では `ok` が false になる。名前はプロセス内の呼び出しにだけ本体が載せる値で、ヘッダーなど
+外から届く値では偽装できない。
+
+プラグインの間でだけ使わせたい内部のルートは、これで呼び出し元を確かめる。名前が分からない
+ときは断ること (fail closed)。
+
+```go
+caller, ok := plugin.InternalCaller(req)
+if !ok || caller != "x-mirror" {
+	return nil, plugin.Errorf(http.StatusForbidden, "internal route")
+}
+```
+
+テストでは `plugintest.Request{InternalCaller: "x-mirror"}` で呼び出し元を渡せる。
+
 ## 他のインスタンスとやりとりする
 
 同じプラグインを入れている **Elythia 同士**でだけ通信できる (#2537)。wire の形は
@@ -1649,6 +1668,12 @@ func BindStrict(Request, any) error
 type CheckedRolePolicyRequest interface
   Request
   CheckedRolePolicies(...string) (map[string]any, error)
+
+type InternalCallerRequest interface
+  Request
+  InternalCaller() (string, bool)
+
+func InternalCaller(Request) (string, bool)
 
 type Storage interface
   DB() *sql.DB
