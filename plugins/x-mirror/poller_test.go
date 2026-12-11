@@ -131,6 +131,13 @@ func TestClientClassifiesFailures(t *testing.T) {
 	}
 }
 
+// dueFor is an account due for an update whose handle was just checked by ID
+// (approvedAccount と同じく、確かめた時刻は実際の今)。
+func dueFor(handle string) dueAccount {
+	checked := time.Now()
+	return dueAccount{XUserID: xid(handle), Handle: handle, IdentityChecked: &checked}
+}
+
 func newTestPoller(t *testing.T, x *fakeX, api *fakeAPI) (*poller, *store) {
 	t.Helper()
 	s := newStore(migratedDB(t))

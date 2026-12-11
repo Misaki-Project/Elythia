@@ -29,7 +29,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<section v-else :class="$style.panel">
 				<div v-if="me.subscriptions.length === 0" :class="$style.muted">購読しているアカウントはありません。</div>
 				<ul :class="$style.list">
-					<li v-for="s in me.subscriptions" :key="s.handle" :class="$style.row">
+					<li v-for="s in me.subscriptions" :key="s.xUserId" :class="$style.row">
 						<div :class="$style.who">
 							<span :class="$style.name">{{ s.displayName || s.handle }}</span>
 							<span :class="$style.muted">@{{ s.handle }}</span>
@@ -39,7 +39,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 							</span>
 						</div>
 						<span :class="[$style.badge, $style[s.status]]">{{ statusLabel[s.status] }}</span>
-						<button class="_button" :class="$style.remove" title="購読をやめる" @click="remove(s.handle)"><i class="ti ti-x"></i></button>
+						<button class="_button" :class="$style.remove" title="購読をやめる" @click="remove(s.xUserId)"><i class="ti ti-x"></i></button>
 					</li>
 				</ul>
 			</section>
@@ -63,6 +63,8 @@ const errorLabel: Record<string, string> = {
 	ACCOUNT_REJECTED: 'このアカウントは購読できません。',
 	INVALID_REQUEST: 'ユーザー名の形式が正しくありません。',
 	ACCOUNT_BLOCKED: 'このアカウントは、モデレーターが取得を止めています。',
+	NO_SUCH_ACCOUNT: 'このユーザー名のアカウントは、Xにありません。',
+	FETCH_UNAVAILABLE: 'いまはアカウントを確かめられません。しばらくしてからやり直してください。',
 	NOT_ALLOWED_BY_ROLE: 'あなたのロールでは、Xアカウントを購読できません。',
 };
 
@@ -90,8 +92,8 @@ async function add(): Promise<void> {
 	}
 }
 
-async function remove(h: string): Promise<void> {
-	await api('unsubscribe', { handle: h });
+async function remove(xUserId: string): Promise<void> {
+	await api('unsubscribe', { xUserId });
 	await reload();
 }
 

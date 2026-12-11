@@ -108,7 +108,7 @@ func TestModeratorHidesAndRestoresPosts(t *testing.T) {
 	if d := e.call(t, "POST /show", mod(`{"postId":"1001"}`))["post"].(map[string]any); d["text"] != "post 1001" {
 		t.Fatalf("moderator view = %v", d)
 	}
-	if err := e.store.SavePost(ctx, "alice", testPost("alice", "1001", time.Now()), true, time.Now()); err != nil {
+	if err := e.store.SavePost(ctx, xid("alice"), testPost("alice", "1001", time.Now()), true, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := e.store.Post(ctx, "1001"); got.State != "hidden" {
@@ -176,10 +176,10 @@ func TestBlockStopsFetchingAndHidesAccount(t *testing.T) {
 	before := len(e.x.requests)
 	p := &poller{store: e.store, client: newFxClient(e.x.client(), testCfg()), lender: lender{api: e.api, name: lenderPlugin}, cfg: testCfg(), log: slog.Default(), fallback: &feedFallback{}}
 	p.cfg.ExternalFetchEnabled = true
-	if err := p.FetchProfile(ctx, "alice", now.Add(24*time.Hour)); err != nil {
+	if err := p.FetchProfile(ctx, xid("alice"), "alice", now.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.FetchProfileFeed(ctx, "alice", feedMedia, now); err != nil {
+	if err := p.FetchProfileFeed(ctx, xid("alice"), "alice", feedMedia, now); err != nil {
 		t.Fatal(err)
 	}
 	if len(e.x.requests) != before {
@@ -196,7 +196,7 @@ func TestBlockStopsFetchingAndHidesAccount(t *testing.T) {
 	if got, err := p.FetchForDetail(ctx, "2222", now); err != nil || got != nil {
 		t.Fatalf("detail fetch of a blocked author = %+v, %v", got, err)
 	}
-	if err := e.store.SavePost(ctx, "alice", testPost("alice", "2223", now), true, now); err != nil {
+	if err := e.store.SavePost(ctx, xid("alice"), testPost("alice", "2223", now), true, now); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"2222", "2223"} {
@@ -217,7 +217,7 @@ func TestBlockStopsFetchingAndHidesAccount(t *testing.T) {
 	if _, err := e.store.db.Exec(`DELETE FROM xm_block WHERE handle = 'alice'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.SavePost(ctx, "alice", alicePost, true, now); err != nil {
+	if err := e.store.SavePost(ctx, xid("alice"), alicePost, true, now); err != nil {
 		t.Fatal(err)
 	}
 	e.call(t, "POST /admin/posts/visibility", mod(`{"postId":"1002","hidden":true}`))
@@ -229,7 +229,7 @@ func TestBlockStopsFetchingAndHidesAccount(t *testing.T) {
 	if got, _ := e.store.Post(ctx, "1002"); got.State != "hidden" {
 		t.Fatalf("a moderator-hidden post came back: %s", got.State)
 	}
-	if b, _ := e.store.Blocked(ctx, "alice"); b != nil {
+	if b, _ := e.store.BlockedFor(ctx, xid("alice"), "alice"); b != nil {
 		t.Fatal("still blocked")
 	}
 	_, err = e.do(t, "POST /admin/blocks/remove", mod(`{"handle":"alice"}`))
@@ -255,17 +255,17 @@ func TestBlockWithPurgeDeletesStoredData(t *testing.T) {
 	e.x.bodies[profileEndpoint+"alice?about_account=1"] = profileJSON(t, "alice", nil)
 	e.call(t, "POST /profile", plugintest.Request{UserID: "u1", Body: `{"handle":"alice"}`})
 	e.call(t, "POST /react", plugintest.Request{UserID: "u1", Body: `{"postId":"1001","reaction":"👍"}`})
-	if err := e.store.MarkProfileFeed(ctx, "alice", feedPosts, "", time.Now()); err != nil {
+	if err := e.store.MarkProfileFeed(ctx, xid("alice"), feedPosts, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	e.call(t, "POST /admin/blocks/add", plugintest.Request{UserID: "mod", Moderator: true, Body: `{"handle":"alice","purge":true}`})
 	if got, _ := e.store.Post(ctx, "1001"); got != nil {
 		t.Fatal("post was not purged")
 	}
-	if got, _ := e.store.Profile(ctx, "alice"); got != nil {
+	if got, _ := e.store.Profile(ctx, xid("alice")); got != nil {
 		t.Fatal("profile was not purged")
 	}
-	if st, _ := e.store.ProfileFeedState(ctx, "alice", feedPosts); st != nil {
+	if st, _ := e.store.ProfileFeedState(ctx, xid("alice"), feedPosts); st != nil {
 		t.Fatal("feed state was not purged")
 	}
 	var reactions int
@@ -289,7 +289,7 @@ func TestModeratorActionsAreRecordedInTheModerationLog(t *testing.T) {
 	e.call(t, "POST /admin/blocks/add", mod(`{"handle":"Bob","reason":"申し立て","purge":true}`))
 	e.call(t, "POST /admin/blocks/remove", mod(`{"handle":"bob"}`))
 	e.call(t, "POST /subscribe", plugintest.Request{UserID: "u9", Body: `{"handle":"zed"}`})
-	e.call(t, "POST /admin/review", mod(`{"handle":"zed","approve":true}`))
+	e.call(t, "POST /admin/review", mod(`{"xUserId":"`+xid("zed")+`","approve":true}`))
 	admin := plugintest.Request{UserID: "admin", Administrator: true}
 	cfg := defaultSettings()
 	cfg.MaxAccounts = 7
@@ -385,7 +385,7 @@ func TestModeratorHiddenPostStaysHiddenThroughPurgeAndUnblock(t *testing.T) {
 
 	// 再開して取り直しても、隠したままになる。
 	e.call(t, "POST /admin/blocks/remove", mod(`{"handle":"alice"}`))
-	if err := e.store.SavePost(ctx, "alice", full.Post, true, time.Now()); err != nil {
+	if err := e.store.SavePost(ctx, xid("alice"), full.Post, true, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = e.store.Post(ctx, "1001")

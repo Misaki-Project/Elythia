@@ -239,7 +239,8 @@ func (st fxStatus) toPost(wantID string) (post, error) {
 	if len(st.Text) > maxTextBytes || !utf8.ValidString(st.Text) {
 		return post{}, errors.New("invalid text")
 	}
-	if _, ok := normalizeHandle(st.Author.ScreenName); !ok {
+	// 作者のIDが無いと、どのアカウントのポストか(改名をまたいで)決められない。
+	if _, ok := normalizeHandle(st.Author.ScreenName); !ok || !userIDPattern.MatchString(st.Author.ID) {
 		return post{}, errors.New("invalid author")
 	}
 	p := post{

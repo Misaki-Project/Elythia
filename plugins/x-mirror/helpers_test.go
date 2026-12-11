@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -97,7 +99,25 @@ func response(status int, contentType, body string) *http.Response {
 	}
 }
 
+// xidRegistry remembers which handle each fixture account ID belongs to, so that
+// fakeX can answer FxTwitter's "id:" routes from the handle-keyed fixtures.
+var xidRegistry sync.Map
+
+// xid is the X account ID the fixtures give handle (ハンドルごとに決まる数字)。
+func xid(handle string) string {
+	handle = strings.ToLower(handle)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(handle))
+	id := strconv.FormatUint(uint64(h.Sum32())+1000, 10)
+	xidRegistry.LoadOrStore(id, handle)
+	return id
+}
+
 // fakeX serves feeds and statuses from maps and counts requests.
+//
+// /2/profile の "id:<ID>" の経路は、そのIDのハンドルの経路に読み替えて答える
+// (requests にも読み替えた形で残す)。ハンドルでプロフィールを聞かれて、fixture が
+// 無ければ、xid のIDを持つ最小のプロフィールを返す (missing のハンドルは404)。
 type fakeX struct {
 	mu       sync.Mutex
 	feeds    map[string][]string
@@ -106,29 +126,93 @@ type fakeX struct {
 	bodies   map[string]string // URL そのままで引く応答
 	status   map[string]int
 	requests []string
+	raw      []string          // 読み替える前のURL
+	renamed  map[string]string // ID → 今のハンドル (改名した人)
+	owner    map[string]string // ハンドル → 今使っている人のID (別の人に渡ったもの)
+	missing  map[string]bool   // Xに無いハンドル
 }
 
 func newFakeX() *fakeX {
-	return &fakeX{feeds: map[string][]string{}, statuses: map[string]string{}, convs: map[string]string{}, bodies: map[string]string{}, status: map[string]int{}}
+	return &fakeX{feeds: map[string][]string{}, statuses: map[string]string{}, convs: map[string]string{}, bodies: map[string]string{},
+		status: map[string]int{}, renamed: map[string]string{}, owner: map[string]string{}, missing: map[string]bool{}}
+}
+
+// handleOf is the handle the account id uses now.
+func (x *fakeX) handleOf(id string) (string, bool) {
+	if h, ok := x.renamed[id]; ok {
+		return h, true
+	}
+	h, ok := xidRegistry.Load(id)
+	if !ok {
+		return "", false
+	}
+	return h.(string), true
+}
+
+// idOf is the account that uses handle now: owner で別の人に渡したもの、改名して
+// そのハンドルになった人、どちらでもなければ xid。
+func (x *fakeX) idOf(handle string) string {
+	if id, ok := x.owner[handle]; ok {
+		return id
+	}
+	for id, h := range x.renamed {
+		if h == handle {
+			return id
+		}
+	}
+	return xid(handle)
+}
+
+// translate rewrites a "/2/profile/id:<ID>..." URL to the handle form.
+func (x *fakeX) translate(url string) string {
+	rest, ok := strings.CutPrefix(url, profileEndpoint+"id:")
+	if !ok {
+		return url
+	}
+	end := strings.IndexAny(rest, "/?")
+	if end < 0 {
+		end = len(rest)
+	}
+	handle, ok := x.handleOf(rest[:end])
+	if !ok {
+		return url
+	}
+	return profileEndpoint + handle + rest[end:]
+}
+
+func minimalProfileJSON(id, handle string) string {
+	b, _ := json.Marshal(map[string]any{"code": 200, "user": map[string]any{"id": id, "name": strings.ToUpper(handle), "screen_name": handle}})
+	return string(b)
 }
 
 func (x *fakeX) client() *http.Client {
 	return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		x.mu.Lock()
 		defer x.mu.Unlock()
-		url := r.URL.String()
+		raw := r.URL.String()
+		url := x.translate(raw)
 		x.requests = append(x.requests, url)
-		if code, ok := x.status[url]; ok {
-			res := response(code, "application/json", `{}`)
-			if code == http.StatusTooManyRequests {
-				res.Header.Set("Retry-After", "120")
+		x.raw = append(x.raw, raw)
+		for _, key := range []string{raw, url} {
+			if code, ok := x.status[key]; ok {
+				res := response(code, "application/json", `{}`)
+				if code == http.StatusTooManyRequests {
+					res.Header.Set("Retry-After", "120")
+				}
+				return res, nil
 			}
-			return res, nil
 		}
-		if body, ok := x.bodies[url]; ok {
-			return response(200, "application/json", body), nil
+		for _, key := range []string{raw, url} {
+			if body, ok := x.bodies[key]; ok {
+				return response(200, "application/json", body), nil
+			}
 		}
-		if strings.HasPrefix(url, profileEndpoint) {
+		if rest, ok := strings.CutPrefix(url, profileEndpoint); ok {
+			if handle, ok := strings.CutSuffix(rest, "?about_account=1"); ok && !x.missing[handle] {
+				if _, valid := normalizeHandle(handle); valid {
+					return response(200, "application/json", minimalProfileJSON(x.idOf(handle), handle)), nil
+				}
+			}
 			return response(404, "application/json", `{"code":404}`), nil
 		}
 		if strings.HasPrefix(url, "https://fxtwitter.com/") && strings.HasSuffix(url, "/feed.xml") {
@@ -191,7 +275,7 @@ func statusMap(handle, id, text string, opts ...statusOpt) map[string]any {
 	m := map[string]any{
 		"id": id, "text": text, "created_timestamp": 1765000000 + int64(len(id)) + int64(id[len(id)-1]),
 		"likes": 1, "reposts": 2, "replies": 3, "quotes": 4,
-		"author": map[string]any{"id": "1" + id, "name": strings.ToUpper(handle), "screen_name": handle, "avatar_url": "https://pbs.twimg.com/profile/" + handle + ".jpg"},
+		"author": map[string]any{"id": xid(handle), "name": strings.ToUpper(handle), "screen_name": handle, "avatar_url": "https://pbs.twimg.com/profile/" + handle + ".jpg"},
 	}
 	for _, o := range opts {
 		o(m)
@@ -236,7 +320,7 @@ func testCfg() config {
 func testPost(handle, id string, at time.Time) post {
 	return post{
 		ID: id, URL: statusURL(handle, id), Text: "post " + id, CreatedAt: at,
-		Author: author{ID: "a" + handle, Name: handle, ScreenName: handle, AvatarURL: "https://pbs.twimg.com/profile/" + handle + ".jpg"},
+		Author: author{ID: xid(handle), Name: handle, ScreenName: handle, AvatarURL: "https://pbs.twimg.com/profile/" + handle + ".jpg"},
 		Photos: []photo{},
 	}
 }
@@ -245,7 +329,7 @@ func testPost(handle, id string, at time.Time) post {
 func profileJSON(t *testing.T, handle string, edit func(map[string]any)) string {
 	t.Helper()
 	user := map[string]any{
-		"type": "profile", "id": "42", "name": "Alice " + handle, "screen_name": handle,
+		"type": "profile", "id": xid(handle), "name": "Alice " + handle, "screen_name": handle,
 		"avatar_url": "https://pbs.twimg.com/profile_images/a.jpg", "banner_url": "https://pbs.twimg.com/profile_banners/b.jpg",
 		"description": "公式アカウントです https://example.test", "location": "東京", "url": "https://t.co/x", "protected": false,
 		"followers": 1200, "following": 30, "statuses": 4500, "media_count": 800, "likes": 10,

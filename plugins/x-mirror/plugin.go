@@ -135,4 +135,93 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 		blocked_by text NOT NULL,
 		blocked_at timestamptz NOT NULL
 	);
+`}, {Version: 5, SQL: `
+	-- Xのアカウントを、変えられるハンドルではなく、変わらないアカウントIDで扱う。
+	-- ハンドルは「最後に確かめた名前」として持つだけにする。
+
+	-- ハンドルが今どのIDを指すか。x_user_id が NULL なら、Xに無かった。
+	CREATE TABLE xm_handle_lookup (
+		handle text PRIMARY KEY CHECK (handle ~ '^[a-z0-9_]{1,15}$'),
+		x_user_id text CHECK (x_user_id ~ '^[0-9]{1,20}$'),
+		checked_at timestamptz NOT NULL
+	);
+	-- 保存済みのプロフィールとポストの作者から対応を拾う。新しく確かめた方を採る。
+	-- 確かめた時刻は元のままにし、古いものは使う前に確かめ直させる。
+	INSERT INTO xm_handle_lookup (handle, x_user_id, checked_at)
+	SELECT DISTINCT ON (handle) handle, x_user_id, at FROM (
+		SELECT lower(payload->>'screenName') AS handle, payload->>'id' AS x_user_id, fetched_at AS at FROM xm_profile WHERE payload IS NOT NULL
+		UNION ALL
+		SELECT lower(payload->'author'->>'screenName'), payload->'author'->>'id', fetched_at FROM xm_post
+	) found
+	WHERE handle ~ '^[a-z0-9_]{1,15}$' AND x_user_id ~ '^[0-9]{1,20}$'
+	ORDER BY handle, at DESC;
+	INSERT INTO xm_handle_lookup (handle, x_user_id, checked_at)
+	SELECT handle, NULL, fetched_at FROM xm_profile WHERE state = 'not_found'
+	ON CONFLICT (handle) DO NOTHING;
+
+	-- 購読先のアカウント。
+	ALTER TABLE xm_account ADD COLUMN x_user_id text, ADD COLUMN identity_checked_at timestamptz;
+	UPDATE xm_account a SET x_user_id = l.x_user_id FROM xm_handle_lookup l WHERE l.handle = a.handle;
+	ALTER TABLE xm_subscription ADD COLUMN x_user_id text;
+	UPDATE xm_subscription s SET x_user_id = a.x_user_id FROM xm_account a WHERE a.handle = s.handle;
+	ALTER TABLE xm_subscription DROP CONSTRAINT xm_subscription_handle_fkey, DROP CONSTRAINT xm_subscription_pkey;
+	-- IDの分からないアカウント(一度も取れていない)は引き継げないので、購読ごと落とす。
+	-- 購読し直すと、そのときにIDを確かめて入り直す。
+	DELETE FROM xm_subscription WHERE x_user_id IS NULL;
+	DELETE FROM xm_account WHERE x_user_id IS NULL;
+	-- 改名の前と後で別々に購読されていた同じアカウントは、1つにまとめる。
+	DELETE FROM xm_subscription s USING xm_subscription d
+	WHERE s.user_id = d.user_id AND s.x_user_id = d.x_user_id AND s.ctid > d.ctid;
+	DELETE FROM xm_account a USING (
+		SELECT ctid, row_number() OVER (
+			PARTITION BY x_user_id ORDER BY status = 'approved' DESC, last_polled_at DESC NULLS LAST, created_at
+		) AS n FROM xm_account
+	) ranked
+	WHERE a.ctid = ranked.ctid AND ranked.n > 1;
+	ALTER TABLE xm_account DROP CONSTRAINT xm_account_pkey;
+	ALTER TABLE xm_account ADD CONSTRAINT xm_account_x_user_id_check CHECK (x_user_id ~ '^[0-9]{1,20}$'), ADD PRIMARY KEY (x_user_id);
+	CREATE INDEX xm_account_handle_idx ON xm_account (handle);
+	ALTER TABLE xm_subscription DROP COLUMN handle;
+	ALTER TABLE xm_subscription ALTER COLUMN x_user_id SET NOT NULL, ADD PRIMARY KEY (user_id, x_user_id),
+		ADD FOREIGN KEY (x_user_id) REFERENCES xm_account (x_user_id) ON DELETE CASCADE;
+	CREATE INDEX xm_subscription_account_idx ON xm_subscription (x_user_id);
+
+	-- ポストは、どのアカウントの一覧に入るか(リポストでは作者と違う)をIDで持つ。
+	-- 作者がその一覧のアカウントなら作者のIDを、違えば(リポスト)対応表から引く。
+	ALTER TABLE xm_post ADD COLUMN owner_id text;
+	UPDATE xm_post SET owner_id = payload->'author'->>'id'
+	WHERE lower(payload->'author'->>'screenName') = handle AND payload->'author'->>'id' ~ '^[0-9]{1,20}$';
+	UPDATE xm_post p SET owner_id = l.x_user_id FROM xm_handle_lookup l WHERE p.owner_id IS NULL AND l.handle = p.handle;
+	UPDATE xm_post SET owner_id = payload->'author'->>'id' WHERE owner_id IS NULL AND payload->'author'->>'id' ~ '^[0-9]{1,20}$';
+	DELETE FROM xm_post WHERE owner_id IS NULL;
+	ALTER TABLE xm_post DROP COLUMN handle;
+	ALTER TABLE xm_post ALTER COLUMN owner_id SET NOT NULL, ADD CONSTRAINT xm_post_owner_id_check CHECK (owner_id ~ '^[0-9]{1,20}$');
+	CREATE INDEX xm_post_timeline_idx ON xm_post (owner_id, posted_at DESC) WHERE in_timeline;
+	CREATE INDEX xm_post_owner_idx ON xm_post (owner_id, posted_at DESC);
+
+	-- プロフィール。見つからなかった記録はハンドルの対応表へ移した。
+	ALTER TABLE xm_profile ADD COLUMN x_user_id text;
+	UPDATE xm_profile SET x_user_id = payload->>'id' WHERE payload->>'id' ~ '^[0-9]{1,20}$';
+	DELETE FROM xm_profile WHERE x_user_id IS NULL;
+	DELETE FROM xm_profile p USING xm_profile d WHERE p.x_user_id = d.x_user_id AND (p.fetched_at, p.ctid) < (d.fetched_at, d.ctid);
+	ALTER TABLE xm_profile DROP CONSTRAINT xm_profile_pkey;
+	ALTER TABLE xm_profile ADD CONSTRAINT xm_profile_x_user_id_check CHECK (x_user_id ~ '^[0-9]{1,20}$'), ADD PRIMARY KEY (x_user_id);
+	-- 一覧を取りに行った時刻だけなので、作り直す(次に開いたときに取り直す)。
+	DROP TABLE xm_profile_feed;
+	CREATE TABLE xm_profile_feed (
+		x_user_id text NOT NULL CHECK (x_user_id ~ '^[0-9]{1,20}$'),
+		feed text NOT NULL CHECK (feed IN ('posts', 'replies', 'media')),
+		fetched_at timestamptz NOT NULL,
+		last_error text,
+		PRIMARY KEY (x_user_id, feed)
+	);
+
+	-- 取得の停止もIDで持つ。IDの分からないものはハンドルで止め続け、そのハンドルの
+	-- IDが分かったときにIDを付ける。
+	ALTER TABLE xm_block ADD COLUMN x_user_id text CHECK (x_user_id ~ '^[0-9]{1,20}$');
+	UPDATE xm_block b SET x_user_id = l.x_user_id FROM xm_handle_lookup l WHERE l.handle = b.handle;
+	DELETE FROM xm_block b USING xm_block d WHERE b.x_user_id = d.x_user_id AND (b.blocked_at, b.ctid) > (d.blocked_at, d.ctid);
+	ALTER TABLE xm_block DROP CONSTRAINT xm_block_pkey;
+	CREATE UNIQUE INDEX xm_block_account_idx ON xm_block (x_user_id) WHERE x_user_id IS NOT NULL;
+	CREATE UNIQUE INDEX xm_block_handle_idx ON xm_block (handle) WHERE x_user_id IS NULL;
 `}}

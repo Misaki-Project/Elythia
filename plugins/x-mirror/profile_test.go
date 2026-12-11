@@ -81,11 +81,43 @@ func TestProfileNarrowsAndValidates(t *testing.T) {
 	if _, err := c.Profile(ctx, "erin"); errorClass(err) != "schema" {
 		t.Fatalf("no user = %v", err)
 	}
+	x.missing["nobody"] = true
 	if _, err := c.Profile(ctx, "nobody"); errorClass(err) != "not_found" {
 		t.Fatalf("404 = %v", err)
 	}
 	if _, err := c.Profile(ctx, "bad handle"); errorClass(err) != "invalid_handle" {
 		t.Fatalf("invalid = %v", err)
+	}
+}
+
+func TestProfileByIDFollowsTheAccountAcrossRenames(t *testing.T) {
+	x := newFakeX()
+	c := newFxClient(x.client(), testCfg())
+	ctx := context.Background()
+	// IDで引くので、改名した後も同じ人が返る。
+	x.renamed[xid("alice")] = "alice_new"
+	p, err := c.ProfileByID(ctx, xid("alice"))
+	if err != nil || p.ID != xid("alice") || p.ScreenName != "alice_new" {
+		t.Fatalf("profile = %+v, %v", p, err)
+	}
+	if got := x.raw[len(x.raw)-1]; got != profileEndpoint+"id:"+xid("alice")+"?about_account=1" {
+		t.Fatalf("url = %s", got)
+	}
+	// 別の人の応答は受けない。
+	x.bodies[profileEndpoint+"id:"+xid("bob")+"?about_account=1"] = profileJSON(t, "carol", nil)
+	if _, err := c.ProfileByID(ctx, xid("bob")); errorClass(err) != "schema" {
+		t.Fatalf("mismatch = %v", err)
+	}
+	// IDの無いプロフィールも受けない (どの人か決められない)。
+	x.bodies[profileEndpoint+"dave?about_account=1"] = profileJSON(t, "dave", func(u map[string]any) { u["id"] = "" })
+	if _, err := c.Profile(ctx, "dave"); errorClass(err) != "schema" {
+		t.Fatalf("no id = %v", err)
+	}
+	if _, err := c.ProfileByID(ctx, "abc"); errorClass(err) != "invalid_handle" {
+		t.Fatalf("invalid = %v", err)
+	}
+	if _, err := c.ProfileByID(ctx, "9"); errorClass(err) != "not_found" {
+		t.Fatalf("unknown id = %v", err)
 	}
 }
 
@@ -106,14 +138,18 @@ func TestProfileFeedURLsAndParsing(t *testing.T) {
 	x.bodies[profileEndpoint+"alice/statuses?count=20&with_replies=1"] = resultsJSON(t, statusMap("alice", "3004", "reply", replyTo("bob", "3003")))
 	x.bodies[profileEndpoint+"alice/media?count=20"] = resultsJSON(t, statusMap("alice", "3005", "photo", withPhoto))
 
-	posts, quoted, err := c.ProfileFeed(ctx, "alice", feedPosts)
+	posts, quoted, err := c.ProfileFeed(ctx, xid("alice"), feedPosts)
+	// 一覧はIDで引く (改名をまたいでも同じ人の一覧になる)。
+	if got := x.raw[0]; got != profileEndpoint+"id:"+xid("alice")+"/statuses?count=20" {
+		t.Fatalf("url = %s", got)
+	}
 	if err != nil || len(posts) != 2 || posts[0].ID != "3001" || posts[1].ID != "3003" || len(quoted) != 1 || quoted[0].ID != "700" {
 		t.Fatalf("posts = %+v / %+v / %v", posts, quoted, err)
 	}
-	if posts, _, err := c.ProfileFeed(ctx, "alice", feedReplies); err != nil || len(posts) != 1 || posts[0].ID != "3004" {
+	if posts, _, err := c.ProfileFeed(ctx, xid("alice"), feedReplies); err != nil || len(posts) != 1 || posts[0].ID != "3004" {
 		t.Fatalf("replies = %+v / %v", posts, err)
 	}
-	if posts, _, err := c.ProfileFeed(ctx, "alice", feedMedia); err != nil || len(posts) != 1 || posts[0].ID != "3005" {
+	if posts, _, err := c.ProfileFeed(ctx, xid("alice"), feedMedia); err != nil || len(posts) != 1 || posts[0].ID != "3005" {
 		t.Fatalf("media = %+v / %v", posts, err)
 	}
 	many := []map[string]any{}
@@ -121,15 +157,18 @@ func TestProfileFeedURLsAndParsing(t *testing.T) {
 		many = append(many, statusMap("zed", "4"+string(rune('0'+i/10))+string(rune('0'+i%10)), "p"))
 	}
 	x.bodies[profileEndpoint+"zed/statuses?count=20"] = resultsJSON(t, many...)
-	if posts, _, err := c.ProfileFeed(ctx, "zed", feedPosts); err != nil || len(posts) != profileFeedCount {
+	if posts, _, err := c.ProfileFeed(ctx, xid("zed"), feedPosts); err != nil || len(posts) != profileFeedCount {
 		t.Fatalf("capped = %d / %v", len(posts), err)
 	}
 	x.bodies[profileEndpoint+"erin/statuses?count=20"] = `{"code":200}`
-	if _, _, err := c.ProfileFeed(ctx, "erin", feedPosts); errorClass(err) != "schema" {
+	if _, _, err := c.ProfileFeed(ctx, xid("erin"), feedPosts); errorClass(err) != "schema" {
 		t.Fatalf("no results = %v", err)
 	}
-	if _, _, err := c.ProfileFeed(ctx, "alice", "likes"); errorClass(err) != "invalid_handle" {
+	if _, _, err := c.ProfileFeed(ctx, xid("alice"), "likes"); errorClass(err) != "invalid_handle" {
 		t.Fatalf("bad feed = %v", err)
+	}
+	if _, _, err := c.ProfileFeed(ctx, "alice", feedPosts); errorClass(err) != "invalid_handle" {
+		t.Fatalf("handle instead of id = %v", err)
 	}
 }
 
@@ -142,15 +181,15 @@ func TestFetchProfileKeepsOldDataAndRespectsLimits(t *testing.T) {
 	url := profileEndpoint + "alice?about_account=1"
 	x.bodies[url] = profileJSON(t, "alice", nil)
 
-	if err := p.FetchProfile(ctx, "alice", now); err != nil {
+	if err := p.FetchProfile(ctx, xid("alice"), "alice", now); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Profile(ctx, "alice")
+	got, err := s.Profile(ctx, xid("alice"))
 	if err != nil || got == nil || got.State != "ok" || got.Profile == nil || got.Profile.Followers != 1200 {
 		t.Fatalf("stored = %+v, %v", got, err)
 	}
 	// 取り直しの間隔の内は取りに行かない。
-	if err := p.FetchProfile(ctx, "alice", now.Add(profileRefresh-time.Minute)); err != nil {
+	if err := p.FetchProfile(ctx, xid("alice"), "alice", now.Add(profileRefresh-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if n := x.count(url); n != 1 {
@@ -159,42 +198,42 @@ func TestFetchProfileKeepsOldDataAndRespectsLimits(t *testing.T) {
 	// 取れなくなっても、前の中身は消さない。
 	delete(x.bodies, url)
 	x.status[url] = http.StatusBadGateway
-	if err := p.FetchProfile(ctx, "alice", now.Add(profileRefresh)); err != nil {
+	if err := p.FetchProfile(ctx, xid("alice"), "alice", now.Add(profileRefresh)); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = s.Profile(ctx, "alice")
+	got, _ = s.Profile(ctx, xid("alice"))
 	if got.Profile == nil || got.State != "ok" || got.LastError != "upstream_5xx" {
 		t.Fatalf("after failure = %+v", got)
 	}
-	// 見つからなくなったら中身を消す。
-	delete(x.status, url)
-	if err := p.FetchProfile(ctx, "alice", now.Add(2*profileRefresh)); err != nil {
+	// アカウントが無くなったら中身を消す。
+	x.status[url] = http.StatusNotFound
+	if err := p.FetchProfile(ctx, xid("alice"), "alice", now.Add(2*profileRefresh)); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = s.Profile(ctx, "alice")
+	got, _ = s.Profile(ctx, xid("alice"))
 	if got.Profile != nil || got.State != "not_found" {
 		t.Fatalf("after 404 = %+v", got)
 	}
 
 	// 止まっている・枠が無い・429・外への取得が無効のときは、取りに行かず記録もしない。
 	api.paused = true
-	_ = p.FetchProfile(ctx, "bob", now)
+	_ = p.FetchProfile(ctx, xid("bob"), "bob", now)
 	api.paused = false
 	p.cfg.TreePerHour = 0
-	_ = p.FetchProfile(ctx, "bob", now)
+	_ = p.FetchProfile(ctx, xid("bob"), "bob", now)
 	p.cfg.TreePerHour = 10
 	if n := x.count(profileEndpoint + "bob"); n != 0 {
 		t.Fatalf("fetched while paused or out of budget: %d", n)
 	}
 	x.status[profileEndpoint+"bob?about_account=1"] = http.StatusTooManyRequests
-	if err := p.FetchProfile(ctx, "bob", now); err != nil {
+	if err := p.FetchProfile(ctx, xid("bob"), "bob", now); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Profile(ctx, "bob"); got != nil || len(api.reports) != 1 {
+	if got, _ := s.Profile(ctx, xid("bob")); got != nil || len(api.reports) != 1 {
 		t.Fatalf("429 = %+v / %v", got, api.reports)
 	}
 	p.cfg.ExternalFetchEnabled = false
-	if err := p.FetchProfile(ctx, "carol", now); err != nil {
+	if err := p.FetchProfile(ctx, xid("carol"), "carol", now); err != nil {
 		t.Fatal(err)
 	}
 	if n := x.count(profileEndpoint + "carol"); n != 0 {
@@ -215,10 +254,10 @@ func TestFetchProfileFeedStoresPostsAndFilters(t *testing.T) {
 	x.bodies[profileEndpoint+"alice/statuses?count=20&with_replies=1"] = resultsJSON(t, statusMap("alice", "3004", "reply", replyTo("bob", "3003")))
 	x.bodies[profileEndpoint+"alice/media?count=20"] = resultsJSON(t, statusMap("alice", "3005", "photo", withPhoto))
 	for _, f := range []profileFeed{feedPosts, feedReplies, feedMedia} {
-		if err := p.FetchProfileFeed(ctx, "alice", f, now); err != nil {
+		if err := p.FetchProfileFeed(ctx, xid("alice"), "alice", f, now); err != nil {
 			t.Fatal(err)
 		}
-		if st, _ := s.ProfileFeedState(ctx, "alice", f); st == nil || st.LastError != "" {
+		if st, _ := s.ProfileFeedState(ctx, xid("alice"), f); st == nil || st.LastError != "" {
 			t.Fatalf("%s state = %+v", f, st)
 		}
 	}
@@ -229,7 +268,7 @@ func TestFetchProfileFeedStoresPostsAndFilters(t *testing.T) {
 	}
 	ids := func(f profileFeed, until string) []string {
 		t.Helper()
-		got, err := s.ProfilePosts(ctx, "alice", f, until, false, 10)
+		got, err := s.ProfilePosts(ctx, xid("alice"), f, until, false, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -258,36 +297,36 @@ func TestFetchProfileFeedStoresPostsAndFilters(t *testing.T) {
 	if got := ids(feedPosts, ""); len(got) != 1 {
 		t.Fatalf("deleted post listed: %v", got)
 	}
-	if got, _ := s.ProfilePosts(ctx, "alice", feedPosts, "", true, 10); len(got) != 2 {
+	if got, _ := s.ProfilePosts(ctx, xid("alice"), feedPosts, "", true, 10); len(got) != 2 {
 		t.Fatalf("moderator list = %d", len(got))
 	}
 
 	// 間隔の内は取りに行かない。失敗は記録し、429は報告して記録しない。
-	if err := p.FetchProfileFeed(ctx, "alice", feedPosts, now.Add(time.Minute)); err != nil {
+	if err := p.FetchProfileFeed(ctx, xid("alice"), "alice", feedPosts, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if n := x.count(profileEndpoint + "alice/statuses?count=20"); n != 2 {
 		// 「count=20」は返信を含む方の前方一致にもなるので、2回(ポスト1回 + 返信1回)。
 		t.Fatalf("requests = %d", n)
 	}
-	if err := p.FetchProfileFeed(ctx, "nobody", feedPosts, now); err != nil {
+	if err := p.FetchProfileFeed(ctx, xid("nobody"), "nobody", feedPosts, now); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := s.ProfileFeedState(ctx, "nobody", feedPosts); st == nil || st.LastError != "not_found" {
+	if st, _ := s.ProfileFeedState(ctx, xid("nobody"), feedPosts); st == nil || st.LastError != "not_found" {
 		t.Fatalf("404 state = %+v", st)
 	}
 	x.status[profileEndpoint+"bob/media?count=20"] = http.StatusTooManyRequests
-	if err := p.FetchProfileFeed(ctx, "bob", feedMedia, now); err != nil {
+	if err := p.FetchProfileFeed(ctx, xid("bob"), "bob", feedMedia, now); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := s.ProfileFeedState(ctx, "bob", feedMedia); st != nil || len(api.reports) != 1 {
+	if st, _ := s.ProfileFeedState(ctx, xid("bob"), feedMedia); st != nil || len(api.reports) != 1 {
 		t.Fatalf("429 = %+v / %v", st, api.reports)
 	}
 	p.cfg.TreePerHour = 0
-	if err := p.FetchProfileFeed(ctx, "carol", feedPosts, now); err != nil {
+	if err := p.FetchProfileFeed(ctx, xid("carol"), "carol", feedPosts, now); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := s.ProfileFeedState(ctx, "carol", feedPosts); st != nil {
+	if st, _ := s.ProfileFeedState(ctx, xid("carol"), feedPosts); st != nil {
 		t.Fatalf("recorded without budget: %+v", st)
 	}
 }
@@ -304,7 +343,8 @@ func TestProfileRoutes(t *testing.T) {
 	got := e.call(t, "POST /profile", with(`{"handle":"@Alice"}`))
 	prof, _ := got["profile"].(map[string]any)
 	if got["state"] != "ok" || got["handle"] != "alice" || got["stale"] != false || prof["followers"] != float64(1200) ||
-		prof["avatarUrl"] != "/api/plugin/x-mirror/profile-media/alice/avatar" || prof["bannerUrl"] != "/api/plugin/x-mirror/profile-media/alice/banner" {
+		got["xUserId"] != xid("alice") ||
+		prof["avatarUrl"] != "/api/plugin/x-mirror/profile-media/"+xid("alice")+"/avatar" || prof["bannerUrl"] != "/api/plugin/x-mirror/profile-media/"+xid("alice")+"/banner" {
 		t.Fatalf("profile = %v", got)
 	}
 	if sub, _ := got["subscription"].(map[string]any); sub["handle"] != "alice" {
@@ -316,7 +356,7 @@ func TestProfileRoutes(t *testing.T) {
 	// 巡回が失敗していれば、購読していない人にも出す。成功すれば消える。
 	ctx := context.Background()
 	polledAt := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
-	if err := e.store.MarkPolled(ctx, "alice", "", false, nil, "upstream_5xx", polledAt); err != nil {
+	if err := e.store.MarkPolled(ctx, xid("alice"), "", false, nil, "upstream_5xx", polledAt); err != nil {
 		t.Fatal(err)
 	}
 	other := plugintest.Request{UserID: "u9", Body: `{"handle":"alice"}`}
@@ -324,12 +364,13 @@ func TestProfileRoutes(t *testing.T) {
 	if poll["failing"] != true || poll["lastPolledAt"] == nil {
 		t.Fatalf("poll failure = %v", poll)
 	}
-	if err := e.store.MarkPolled(ctx, "alice", "", false, nil, "", polledAt.Add(time.Hour)); err != nil {
+	if err := e.store.MarkPolled(ctx, xid("alice"), "", false, nil, "", polledAt.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.call(t, "POST /profile", other); got["poll"] != nil {
 		t.Fatalf("the poll failure stayed after a success: %v", got["poll"])
 	}
+	e.x.missing["nobody"] = true
 	if got := e.call(t, "POST /profile", with(`{"handle":"nobody"}`)); got["state"] != "not_found" || got["profile"] != nil || got["subscription"] != nil {
 		t.Fatalf("missing = %v", got)
 	}
@@ -378,27 +419,29 @@ func TestProfileRoutes(t *testing.T) {
 		wantStatus(t, err, http.StatusBadRequest)
 	}
 
-	media := func(handle, kind string) (any, error) {
-		return e.do(t, "GET /profile-media/:handle/:kind", plugintest.Request{UserID: "u1", Params: map[string]string{"handle": handle, "kind": kind}})
+	media := func(xUserID, kind string) (any, error) {
+		return e.do(t, "GET /profile-media/:xUserId/:kind", plugintest.Request{UserID: "u1", Params: map[string]string{"xUserId": xUserID, "kind": kind}})
 	}
 	// アイコンだけを取れなくして、ヘッダー画像とアイコンが別のURLを見ていることを確かめる。
 	e.x.status["https://pbs.twimg.com/profile_images/a.jpg"] = http.StatusNotFound
-	if blob, err := media("alice", "banner"); err != nil || blob.(plugin.Blob).ContentType != "image/png" {
+	if blob, err := media(xid("alice"), "banner"); err != nil || blob.(plugin.Blob).ContentType != "image/png" {
 		t.Fatalf("banner = %v, %v", blob, err)
 	}
-	_, err := media("Alice", "avatar")
+	_, err := media(xid("alice"), "avatar")
 	wantStatus(t, err, http.StatusBadGateway)
 	delete(e.x.status, "https://pbs.twimg.com/profile_images/a.jpg")
-	if _, err := media("Alice", "avatar"); err != nil {
+	if _, err := media(xid("alice"), "avatar"); err != nil {
 		t.Fatal(err)
 	}
-	_, err = media("nobody", "avatar")
+	_, err = media(xid("nobody"), "avatar")
 	wantStatus(t, err, http.StatusNotFound)
-	_, err = media("alice", "photo")
-	wantStatus(t, err, http.StatusBadRequest)
+	for _, bad := range [][2]string{{xid("alice"), "photo"}, {"alice", "avatar"}} {
+		_, err = media(bad[0], bad[1])
+		wantStatus(t, err, http.StatusBadRequest)
+	}
 
-	for _, route := range []string{"POST /profile", "POST /profile/posts", "GET /profile-media/:handle/:kind"} {
-		_, err := e.do(t, route, plugintest.Request{Body: `{}`, Params: map[string]string{"handle": "alice", "kind": "avatar"}})
+	for _, route := range []string{"POST /profile", "POST /profile/posts", "GET /profile-media/:xUserId/:kind"} {
+		_, err := e.do(t, route, plugintest.Request{Body: `{}`, Params: map[string]string{"xUserId": xid("alice"), "kind": "avatar"}})
 		wantStatus(t, err, http.StatusUnauthorized)
 	}
 }

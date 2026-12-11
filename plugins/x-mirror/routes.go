@@ -128,7 +128,7 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/related", srv.related)
 	r.POST("/profile", srv.profile)
 	r.POST("/profile/posts", srv.profilePosts)
-	r.GET("/profile-media/:handle/:kind", srv.profileMedia)
+	r.GET("/profile-media/:xUserId/:kind", srv.profileMedia)
 	r.POST("/renote", srv.renote)
 	r.GET("/media/:postId/:kind/:index", srv.media)
 	r.POST("/admin/settings", srv.adminSettings)
@@ -187,6 +187,48 @@ type handleBody struct {
 	Handle string `json:"handle"`
 }
 
+// accountBody names an X account by ID (一覧から) or by handle (プロフィールから).
+type accountBody struct {
+	XUserID string `json:"xUserId"`
+	Handle  string `json:"handle"`
+}
+
+// accountFromBody validates an accountBody. ハンドルだけなら、IDは手元の対応から
+// 引く(取りに行かない。見つからなければ空)。
+func (srv *server) accountFromBody(ctx context.Context, body accountBody) (xUserID, handle string, err error) {
+	if body.XUserID != "" {
+		if !userIDPattern.MatchString(body.XUserID) {
+			return "", "", badRequest("invalid account id")
+		}
+		xUserID = body.XUserID
+	}
+	if body.Handle != "" {
+		h, ok := normalizeHandle(body.Handle)
+		if !ok {
+			return "", "", badRequest("invalid handle")
+		}
+		handle = h
+	}
+	if xUserID == "" && handle == "" {
+		return "", "", badRequest("invalid account")
+	}
+	if xUserID == "" {
+		xUserID, err = srv.poller.knownID(ctx, handle)
+	}
+	return xUserID, handle, err
+}
+
+// lookupError turns a failed handle lookup into the error the routes return.
+func lookupError(err error) error {
+	switch {
+	case errors.Is(err, errNoSuchAccount):
+		return plugin.NewCodedStatusError(http.StatusNotFound, "no such X account", "NO_SUCH_ACCOUNT")
+	case errors.Is(err, errFetchUnavailable):
+		return plugin.NewCodedStatusError(http.StatusServiceUnavailable, "could not look up the account now", "FETCH_UNAVAILABLE")
+	}
+	return err
+}
+
 func (srv *server) subscribe(req plugin.Request) (any, error) {
 	policy, err := allow(req, canSubscribe, "subscribing to X accounts")
 	if err != nil {
@@ -200,16 +242,23 @@ func (srv *server) subscribe(req plugin.Request) (any, error) {
 	if !ok {
 		return nil, badRequest("invalid handle")
 	}
-	if blocked, err := srv.store.Blocked(req.Context(), handle); err != nil {
+	ctx := req.Context()
+	now := time.Now()
+	// 購読はアカウントIDに対して行う。今そのハンドルを使っている人を確かめる。
+	xUserID, err := srv.poller.resolveHandle(ctx, handle, "feed", now)
+	if err != nil {
+		return nil, lookupError(err)
+	}
+	if blocked, err := srv.store.BlockedFor(ctx, xUserID, handle); err != nil {
 		return nil, err
 	} else if blocked != nil {
 		return nil, plugin.NewCodedStatusError(http.StatusForbidden, "account is blocked by a moderator", "ACCOUNT_BLOCKED")
 	}
-	cfg, err := srv.store.Settings(req.Context())
+	cfg, err := srv.store.Settings(ctx)
 	if err != nil {
 		return nil, err
 	}
-	sub, err := srv.store.Subscribe(req.Context(), req.UserID(), handle, cfg, policy.SubscriptionLimit, time.Now())
+	sub, err := srv.store.Subscribe(ctx, req.UserID(), xUserID, handle, cfg, policy.SubscriptionLimit, now)
 	switch {
 	case errors.Is(err, errSubscriptionLimit):
 		return nil, plugin.NewCodedStatusError(http.StatusConflict, "subscription limit reached", "SUBSCRIPTION_LIMIT")
@@ -227,15 +276,15 @@ func (srv *server) unsubscribe(req plugin.Request) (any, error) {
 	if err := requireUser(req); err != nil {
 		return nil, err
 	}
-	var body handleBody
+	var body accountBody
 	if err := plugin.BindStrict(req, &body); err != nil {
-		return nil, badRequest("invalid handle")
+		return nil, badRequest("invalid account")
 	}
-	handle, ok := normalizeHandle(body.Handle)
-	if !ok {
-		return nil, badRequest("invalid handle")
+	xUserID, _, err := srv.accountFromBody(req.Context(), body)
+	if err != nil || xUserID == "" {
+		return nil, err
 	}
-	return nil, srv.store.Unsubscribe(req.Context(), req.UserID(), handle)
+	return nil, srv.store.Unsubscribe(req.Context(), req.UserID(), xUserID)
 }
 
 func (srv *server) withLocal(ctx context.Context, userID string, posts []*postDTO) error {
@@ -758,17 +807,13 @@ func (srv *server) adminReview(req plugin.Request) (any, error) {
 		return nil, err
 	}
 	var body struct {
-		Handle  string `json:"handle"`
+		XUserID string `json:"xUserId"`
 		Approve bool   `json:"approve"`
 	}
-	if err := plugin.BindStrict(req, &body); err != nil {
+	if err := plugin.BindStrict(req, &body); err != nil || !userIDPattern.MatchString(body.XUserID) {
 		return nil, badRequest("invalid review")
 	}
-	handle, ok := normalizeHandle(body.Handle)
-	if !ok {
-		return nil, badRequest("invalid handle")
-	}
-	err := srv.store.Review(req.Context(), req.UserID(), handle, body.Approve, time.Now())
+	handle, err := srv.store.Review(req.Context(), req.UserID(), body.XUserID, body.Approve, time.Now())
 	if errors.Is(err, errNotFound) {
 		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "account not found", "NO_SUCH_ACCOUNT")
 	}
@@ -779,6 +824,6 @@ func (srv *server) adminReview(req plugin.Request) (any, error) {
 	if body.Approve {
 		action = "approveAccount"
 	}
-	srv.modlog(req, action, "@"+handle, "", nil)
+	srv.modlog(req, action, "@"+handle, "", map[string]any{"xUserId": body.XUserID})
 	return nil, nil
 }

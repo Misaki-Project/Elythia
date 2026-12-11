@@ -209,6 +209,7 @@ const props = defineProps<{ handle: string }>();
 
 type ProfileResponse = {
 	handle: string;
+	xUserId?: string;
 	state: 'ok' | 'not_found' | 'unavailable' | 'blocked';
 	blocked?: Block;
 	url: string;
@@ -273,12 +274,17 @@ async function toggleSubscription(): Promise<void> {
 	busy.value = true;
 	subscribeError.value = null;
 	try {
-		await api(data.value.subscription != null ? 'unsubscribe' : 'subscribe', { handle: data.value.handle });
+		if (data.value.subscription != null) {
+			await api('unsubscribe', { xUserId: data.value.subscription.xUserId });
+		} else {
+			await api('subscribe', { handle: data.value.handle });
+		}
 		await loadProfile(data.value.handle);
 	} catch (err) {
 		const reasons: Record<string, string> = {
 			SUBSCRIPTION_LIMIT: '購読できる数の上限に達しています',
 			ACCOUNT_LIMIT: 'このサーバーで購読できるアカウントの数が上限に達しています',
+			FETCH_UNAVAILABLE: 'いまはアカウントを確かめられません。しばらくしてからやり直してください',
 		};
 		subscribeError.value = (err instanceof XMirrorApiError ? reasons[err.code] : undefined) ?? '購読を変更できませんでした';
 	} finally {
@@ -336,7 +342,8 @@ function block(): Promise<void> {
 }
 
 function unblock(): Promise<void> {
-	return moderate('admin/blocks/remove', { handle: props.handle });
+	const b = data.value?.blocked;
+	return moderate('admin/blocks/remove', b?.xUserId != null ? { xUserId: b.xUserId } : { handle: props.handle });
 }
 
 // --- 3つの一覧 ---

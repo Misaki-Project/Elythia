@@ -31,13 +31,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<template #suffix>{{ pending.length }}</template>
 			<div v-if="pending.length === 0" :class="$style.muted">ありません。</div>
 			<ul :class="$style.list">
-				<li v-for="a in pending" :key="a.handle" :class="$style.row">
+				<li v-for="a in pending" :key="a.xUserId" :class="$style.row">
 					<div :class="$style.who">
 						<a :href="`https://x.com/${a.handle}`" target="_blank" rel="noopener noreferrer">@{{ a.handle }}</a>
 						<span :class="$style.muted">購読希望 {{ a.subscribers }} 人</span>
 					</div>
-					<button class="_button" :class="$style.approve" @click="review(a.handle, true)">承認</button>
-					<button class="_button" :class="$style.reject" @click="review(a.handle, false)">却下</button>
+					<button class="_button" :class="$style.approve" @click="review(a.xUserId, true)">承認</button>
+					<button class="_button" :class="$style.reject" @click="review(a.xUserId, false)">却下</button>
 				</li>
 			</ul>
 		</MkFolder>
@@ -101,13 +101,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<MkButton danger :disabled="blockHandle.trim() === ''" @click="block()"><i class="ti ti-ban"></i> 取得を止める</MkButton>
 				<div v-if="blockMessage" :class="$style.muted">{{ blockMessage }}</div>
 				<ul :class="$style.list">
-					<li v-for="b in blocks" :key="b.handle" :class="$style.row">
+					<li v-for="b in blocks" :key="b.xUserId ?? `handle:${b.handle}`" :class="$style.row">
 						<div :class="$style.who">
 							<MkA :to="`/plugin/x-mirror/user/${b.handle}`">@{{ b.handle }}</MkA>
 							<span v-if="b.reason" :class="$style.muted">{{ b.reason }}</span>
 							<span :class="$style.muted"><MkTime :time="b.blockedAt"/></span>
 						</div>
-						<button class="_button" :class="$style.approve" @click="unblock(b.handle)">再開</button>
+						<button class="_button" :class="$style.approve" @click="unblock(b)">再開</button>
 					</li>
 				</ul>
 			</div>
@@ -117,7 +117,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<template #label>購読中のアカウント</template>
 			<template #suffix>{{ approved.length }}</template>
 			<ul :class="$style.list">
-				<li v-for="a in approved" :key="a.handle" :class="$style.row">
+				<li v-for="a in approved" :key="a.xUserId" :class="$style.row">
 					<div :class="$style.who">
 						<span>@{{ a.handle }}</span>
 						<span :class="$style.muted">{{ a.subscribers }} 人</span>
@@ -148,7 +148,7 @@ type FetchStatus = {
 	lenderUnavailable?: boolean;
 };
 
-type Account = { handle: string; status: string; subscribers: number; lastPolledAt?: string; lastError?: string; gapDetectedAt?: string };
+type Account = { xUserId: string; handle: string; status: string; subscribers: number; lastPolledAt?: string; lastError?: string; gapDetectedAt?: string };
 
 const modeItems: { label: string; value: Settings['mode'] }[] = [
 	{ label: '管理者が承認する', value: 'approval' },
@@ -197,13 +197,14 @@ async function block(): Promise<void> {
 	}
 }
 
-async function unblock(handle: string): Promise<void> {
-	await api('admin/blocks/remove', { handle });
+// IDで止めたものはIDで、IDの分からないままハンドルで止めたものはハンドルで外す。
+async function unblock(b: Block): Promise<void> {
+	await api('admin/blocks/remove', b.xUserId != null ? { xUserId: b.xUserId } : { handle: b.handle });
 	await reload();
 }
 
-async function review(handle: string, approve: boolean): Promise<void> {
-	await api('admin/review', { handle, approve });
+async function review(xUserId: string, approve: boolean): Promise<void> {
+	await api('admin/review', { xUserId, approve });
 	await reload();
 }
 

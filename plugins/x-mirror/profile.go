@@ -150,13 +150,12 @@ func safeWebsite(raw, display string) *profileLink {
 
 // toProfile validates and narrows a profile. 画像は post と同じく pbs.twimg.com の
 // https だけを残す。
-func (fp fxProfile) toProfile(wantHandle string) (profile, error) {
-	handle, ok := normalizeHandle(fp.ScreenName)
-	if !ok || handle != wantHandle {
-		return profile{}, errors.New("profile handle mismatch")
+func (fp fxProfile) toProfile() (profile, error) {
+	if _, ok := normalizeHandle(fp.ScreenName); !ok || !userIDPattern.MatchString(fp.ID) {
+		return profile{}, errors.New("invalid profile")
 	}
 	p := profile{
-		ID:          cleanText(fp.ID, 32),
+		ID:          fp.ID,
 		Name:        cleanText(fp.Name, maxProfileShort),
 		ScreenName:  fp.ScreenName,
 		AvatarURL:   allowedImage(deref(fp.AvatarURL)),
@@ -206,12 +205,36 @@ func (fp fxProfile) toProfile(wantHandle string) (profile, error) {
 	return p, nil
 }
 
-// Profile fetches an account's profile with "このアカウントについて".
+// idRef names an account by its ID in FxTwitter's profile routes. フィード
+// (feed.xml) はハンドルでしか引けないが、/2/profile の経路は "id:" を受ける。
+func idRef(xUserID string) string { return "id:" + xUserID }
+
+// Profile fetches the profile of whoever uses handle now, with "このアカウントについて".
 func (c *fxClient) Profile(ctx context.Context, handle string) (profile, error) {
 	if _, ok := normalizeHandle(handle); !ok {
 		return profile{}, &fetchError{class: "invalid_handle", err: errors.New("invalid handle")}
 	}
-	body, err := c.get(ctx, c.cfg.ProfileEndpoint+handle+"?about_account=1", []string{"application/json"})
+	p, err := c.fetchProfile(ctx, handle)
+	if err == nil && normalizedScreenName(p.ScreenName) != handle {
+		return profile{}, &fetchError{class: "schema", err: errors.New("profile handle mismatch")}
+	}
+	return p, err
+}
+
+// ProfileByID fetches a profile by account ID. 改名していても同じ人を引ける。
+func (c *fxClient) ProfileByID(ctx context.Context, xUserID string) (profile, error) {
+	if !userIDPattern.MatchString(xUserID) {
+		return profile{}, &fetchError{class: "invalid_handle", err: errors.New("invalid account id")}
+	}
+	p, err := c.fetchProfile(ctx, idRef(xUserID))
+	if err == nil && p.ID != xUserID {
+		return profile{}, &fetchError{class: "schema", err: errors.New("profile id mismatch")}
+	}
+	return p, err
+}
+
+func (c *fxClient) fetchProfile(ctx context.Context, ref string) (profile, error) {
+	body, err := c.get(ctx, c.cfg.ProfileEndpoint+ref+"?about_account=1", []string{"application/json"})
 	if err != nil {
 		return profile{}, err
 	}
@@ -221,7 +244,7 @@ func (c *fxClient) Profile(ctx context.Context, handle string) (profile, error) 
 	if err := json.Unmarshal(body, &res); err != nil || res.User == nil {
 		return profile{}, &fetchError{class: "schema", err: errors.New("missing user")}
 	}
-	p, err := res.User.toProfile(handle)
+	p, err := res.User.toProfile()
 	if err != nil {
 		return profile{}, &fetchError{class: "schema", err: err}
 	}
@@ -241,8 +264,8 @@ const profileFeedCount = 20
 
 func (f profileFeed) valid() bool { return f == feedPosts || f == feedReplies || f == feedMedia }
 
-func (c *fxClient) feedURL(handle string, feed profileFeed) string {
-	base := c.cfg.ProfileEndpoint + handle
+func (c *fxClient) feedURL(xUserID string, feed profileFeed) string {
+	base := c.cfg.ProfileEndpoint + idRef(xUserID)
 	switch feed {
 	case feedReplies:
 		return base + "/statuses?count=20&with_replies=1"
@@ -252,13 +275,13 @@ func (c *fxClient) feedURL(handle string, feed profileFeed) string {
 	return base + "/statuses?count=20"
 }
 
-// ProfileFeed fetches the first page of a profile list. ほかの人のポストの
-// リポストも混ざるので、引用先と同じくそのまま保存し、一覧は保存した側から読む。
-func (c *fxClient) ProfileFeed(ctx context.Context, handle string, feed profileFeed) (posts []post, quoted []post, err error) {
-	if _, ok := normalizeHandle(handle); !ok || !feed.valid() {
+// ProfileFeed fetches the first page of a profile list by account ID. ほかの人の
+// ポストのリポストも混ざるので、引用先と同じくそのまま保存し、一覧は保存した側から読む。
+func (c *fxClient) ProfileFeed(ctx context.Context, xUserID string, feed profileFeed) (posts []post, quoted []post, err error) {
+	if !userIDPattern.MatchString(xUserID) || !feed.valid() {
 		return nil, nil, &fetchError{class: "invalid_handle", err: errors.New("invalid profile feed")}
 	}
-	body, err := c.get(ctx, c.feedURL(handle, feed), []string{"application/json"})
+	body, err := c.get(ctx, c.feedURL(xUserID, feed), []string{"application/json"})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -294,17 +317,18 @@ func (c *fxClient) ProfileFeed(ctx context.Context, handle string, feed profileF
 
 type storedProfile struct {
 	Profile   *profile
+	Handle    string // 最後に確かめたハンドル
 	State     string // ok / not_found
 	FetchedAt time.Time
 	LastError string
 }
 
-func (s *store) Profile(ctx context.Context, handle string) (*storedProfile, error) {
+func (s *store) Profile(ctx context.Context, xUserID string) (*storedProfile, error) {
 	var raw []byte
 	var out storedProfile
 	var lastError sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT payload, state, fetched_at, last_error FROM xm_profile WHERE handle = $1`, handle).
-		Scan(&raw, &out.State, &out.FetchedAt, &lastError)
+	err := s.db.QueryRowContext(ctx, `SELECT payload, handle, state, fetched_at, last_error FROM xm_profile WHERE x_user_id = $1`, xUserID).
+		Scan(&raw, &out.Handle, &out.State, &out.FetchedAt, &lastError)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -323,8 +347,8 @@ func (s *store) Profile(ctx context.Context, handle string) (*storedProfile, err
 }
 
 // SaveProfile records a fetch. p が nil なら、前に取れた中身は残して結果だけを書く
-// (取れなくなっても、前の表示を消さない)。見つからなかったときは中身も消す。
-func (s *store) SaveProfile(ctx context.Context, handle string, p *profile, state, errClass string, now time.Time) error {
+// (取れなくなっても、前の表示を消さない)。アカウントが無くなっていたときは中身も消す。
+func (s *store) SaveProfile(ctx context.Context, xUserID, handle string, p *profile, state, errClass string, now time.Time) error {
 	var payload []byte
 	if p != nil {
 		var err error
@@ -333,14 +357,15 @@ func (s *store) SaveProfile(ctx context.Context, handle string, p *profile, stat
 		}
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO xm_profile (handle, payload, state, fetched_at, last_error)
-		VALUES ($1, $2, $3, $4, NULLIF($5, ''))
-		ON CONFLICT (handle) DO UPDATE SET
+		INSERT INTO xm_profile (x_user_id, handle, payload, state, fetched_at, last_error)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))
+		ON CONFLICT (x_user_id) DO UPDATE SET
+			handle = EXCLUDED.handle,
 			payload = CASE WHEN EXCLUDED.payload IS NOT NULL OR EXCLUDED.state = 'not_found' THEN EXCLUDED.payload ELSE xm_profile.payload END,
 			state = EXCLUDED.state,
 			fetched_at = EXCLUDED.fetched_at,
 			last_error = EXCLUDED.last_error
-	`, handle, payload, state, now.UTC(), errClass)
+	`, xUserID, handle, payload, state, now.UTC(), errClass)
 	return err
 }
 
@@ -349,10 +374,10 @@ type feedState struct {
 	LastError string
 }
 
-func (s *store) ProfileFeedState(ctx context.Context, handle string, feed profileFeed) (*feedState, error) {
+func (s *store) ProfileFeedState(ctx context.Context, xUserID string, feed profileFeed) (*feedState, error) {
 	var st feedState
 	var lastError sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT fetched_at, last_error FROM xm_profile_feed WHERE handle = $1 AND feed = $2`, handle, string(feed)).
+	err := s.db.QueryRowContext(ctx, `SELECT fetched_at, last_error FROM xm_profile_feed WHERE x_user_id = $1 AND feed = $2`, xUserID, string(feed)).
 		Scan(&st.FetchedAt, &lastError)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -364,17 +389,17 @@ func (s *store) ProfileFeedState(ctx context.Context, handle string, feed profil
 	return &st, nil
 }
 
-func (s *store) MarkProfileFeed(ctx context.Context, handle string, feed profileFeed, errClass string, now time.Time) error {
+func (s *store) MarkProfileFeed(ctx context.Context, xUserID string, feed profileFeed, errClass string, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO xm_profile_feed (handle, feed, fetched_at, last_error) VALUES ($1, $2, $3, NULLIF($4, ''))
-		ON CONFLICT (handle, feed) DO UPDATE SET fetched_at = EXCLUDED.fetched_at, last_error = EXCLUDED.last_error
-	`, handle, string(feed), now.UTC(), errClass)
+		INSERT INTO xm_profile_feed (x_user_id, feed, fetched_at, last_error) VALUES ($1, $2, $3, NULLIF($4, ''))
+		ON CONFLICT (x_user_id, feed) DO UPDATE SET fetched_at = EXCLUDED.fetched_at, last_error = EXCLUDED.last_error
+	`, xUserID, string(feed), now.UTC(), errClass)
 	return err
 }
 
 // ProfilePosts lists the stored posts of an account for one of the three lists.
-// 取得した分も購読で取り込んだ分も、作者で絞って新しい順に並べる。
-func (s *store) ProfilePosts(ctx context.Context, handle string, feed profileFeed, untilID string, withDeleted bool, limit int) ([]storedPost, error) {
+// 取得した分も購読で取り込んだ分も、アカウントIDで絞って新しい順に並べる。
+func (s *store) ProfilePosts(ctx context.Context, xUserID string, feed profileFeed, untilID string, withDeleted bool, limit int) ([]storedPost, error) {
 	filter := "reply_to_post_id IS NULL"
 	switch feed {
 	case feedReplies:
@@ -384,11 +409,11 @@ func (s *store) ProfilePosts(ctx context.Context, handle string, feed profileFee
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT payload, state, deleted_at FROM xm_post
-		WHERE handle = $1 AND `+filter+` AND ($2 OR state = 'visible')
+		WHERE owner_id = $1 AND `+filter+` AND ($2 OR state = 'visible')
 		  AND ($3 = '' OR (posted_at, post_id) < (SELECT posted_at, post_id FROM xm_post WHERE post_id = $3))
 		ORDER BY posted_at DESC, post_id DESC
 		LIMIT $4
-	`, handle, withDeleted, untilID, limit)
+	`, xUserID, withDeleted, untilID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -417,67 +442,85 @@ const (
 	profileFeedRefresh = conversationRefresh
 )
 
-// spend checks the pause and takes one from x-mirror's own "tree" budget.
-// 取れなければ false を返す(呼び出し側は手元の分だけを出す)。
-func (p *poller) spend(ctx context.Context, now time.Time) (bool, error) {
+// spend checks the pause and takes one from one of x-mirror's own budgets
+// ("feed" か "tree")。取れなければ false を返す(呼び出し側は手元の分だけを出す)。
+func (p *poller) spend(ctx context.Context, scope string, now time.Time) (bool, error) {
 	paused, err := p.lender.Paused(ctx)
 	if err != nil || paused {
 		return false, err
 	}
-	return p.store.TakeBudget(ctx, "tree", p.cfg.TreePerHour, now)
+	limit := p.cfg.TreePerHour
+	if scope == "feed" {
+		limit = p.cfg.FeedPerHour
+	}
+	return p.store.TakeBudget(ctx, scope, limit, now)
+}
+
+// saveFetchedProfile records a profile fetched by handle or by ID. ハンドルとIDの
+// 対応は必ず覚え、取得を止めたアカウントなら中身は保存しない。
+func (p *poller) saveFetchedProfile(ctx context.Context, got profile, now time.Time) error {
+	handle := normalizedScreenName(got.ScreenName)
+	if err := p.store.LearnHandle(ctx, got.ID, handle, now); err != nil {
+		return err
+	}
+	if b, err := p.store.BlockedFor(ctx, got.ID, handle); err != nil || b != nil {
+		return err
+	}
+	return p.store.SaveProfile(ctx, got.ID, handle, &got, "ok", "", now)
 }
 
 // FetchProfile fetches a profile for the profile page when the stored one is old.
-func (p *poller) FetchProfile(ctx context.Context, handle string, now time.Time) error {
+// IDで引くので、改名していれば新しいハンドルを覚える。
+func (p *poller) FetchProfile(ctx context.Context, xUserID, handle string, now time.Time) error {
 	if !p.cfg.ExternalFetchEnabled {
 		return nil
 	}
-	if b, err := p.store.Blocked(ctx, handle); err != nil || b != nil {
+	if b, err := p.store.BlockedFor(ctx, xUserID, handle); err != nil || b != nil {
 		return err
 	}
-	last, err := p.store.Profile(ctx, handle)
+	last, err := p.store.Profile(ctx, xUserID)
 	if err != nil {
 		return err
 	}
 	if last != nil && now.Sub(last.FetchedAt) < profileRefresh {
 		return nil
 	}
-	if ok, err := p.spend(ctx, now); err != nil || !ok {
+	if ok, err := p.spend(ctx, "tree", now); err != nil || !ok {
 		return err
 	}
-	got, err := p.client.Profile(ctx, handle)
+	got, err := p.client.ProfileByID(ctx, xUserID)
 	switch {
 	case err == nil:
-		return p.store.SaveProfile(ctx, handle, &got, "ok", "", now)
+		return p.saveFetchedProfile(ctx, got, now)
 	case p.handle429(ctx, err) != nil:
 		return nil
 	case errorClass(err) == "not_found":
-		return p.store.SaveProfile(ctx, handle, nil, "not_found", "not_found", now)
+		return p.store.SaveProfile(ctx, xUserID, handle, nil, "not_found", "not_found", now)
 	}
-	p.log.Info("x-mirror could not fetch a profile", "handle", handle, "class", errorClass(err))
+	p.log.Info("x-mirror could not fetch a profile", "xUserId", xUserID, "class", errorClass(err))
 	state := "ok"
 	if last != nil {
 		state = last.State
 	}
-	return p.store.SaveProfile(ctx, handle, nil, state, errorClass(err), now)
+	return p.store.SaveProfile(ctx, xUserID, handle, nil, state, errorClass(err), now)
 }
 
 // FetchProfileFeed fetches the first page of a profile list when it is old.
-func (p *poller) FetchProfileFeed(ctx context.Context, handle string, feed profileFeed, now time.Time) error {
+func (p *poller) FetchProfileFeed(ctx context.Context, xUserID, handle string, feed profileFeed, now time.Time) error {
 	if !p.cfg.ExternalFetchEnabled {
 		return nil
 	}
-	if b, err := p.store.Blocked(ctx, handle); err != nil || b != nil {
+	if b, err := p.store.BlockedFor(ctx, xUserID, handle); err != nil || b != nil {
 		return err
 	}
-	last, err := p.store.ProfileFeedState(ctx, handle, feed)
+	last, err := p.store.ProfileFeedState(ctx, xUserID, feed)
 	if err != nil {
 		return err
 	}
 	if last != nil && now.Sub(last.FetchedAt) < profileFeedRefresh {
 		return nil
 	}
-	if ok, err := p.spend(ctx, now); err != nil || !ok {
+	if ok, err := p.spend(ctx, "tree", now); err != nil || !ok {
 		return err
 	}
 	// 「ポスト」のタブは既定のタイムラインを使う。既定が落ちている間は、返信を含む
@@ -487,26 +530,26 @@ func (p *poller) FetchProfileFeed(ctx context.Context, handle string, feed profi
 	if feed == feedPosts && fallback.active(now) {
 		source = feedReplies
 	}
-	posts, quoted, err := p.client.ProfileFeed(ctx, handle, source)
+	posts, quoted, err := p.client.ProfileFeed(ctx, xUserID, source)
 	if err != nil && source == feedPosts && fallbackWorthy(errorClass(err)) {
-		p.log.Warn("x-mirror switched to the timeline with replies", "handle", handle, "class", errorClass(err), "for", feedFallbackWindow)
+		p.log.Warn("x-mirror switched to the timeline with replies", "xUserId", xUserID, "class", errorClass(err), "for", feedFallbackWindow)
 		fallback.start(now)
-		if ok, spendErr := p.spend(ctx, now); spendErr != nil || !ok {
+		if ok, spendErr := p.spend(ctx, "tree", now); spendErr != nil || !ok {
 			return spendErr
 		}
-		posts, quoted, err = p.client.ProfileFeed(ctx, handle, feedReplies)
+		posts, quoted, err = p.client.ProfileFeed(ctx, xUserID, feedReplies)
 	}
 	if err != nil {
 		if stop := p.handle429(ctx, err); stop != nil {
 			return nil
 		}
-		p.log.Info("x-mirror could not fetch a profile list", "handle", handle, "feed", feed, "class", errorClass(err))
-		return p.store.MarkProfileFeed(ctx, handle, feed, errorClass(err), now)
+		p.log.Info("x-mirror could not fetch a profile list", "xUserId", xUserID, "feed", feed, "class", errorClass(err))
+		return p.store.MarkProfileFeed(ctx, xUserID, feed, errorClass(err), now)
 	}
 	for _, q := range append(quoted, posts...) {
-		if err := p.store.SavePost(ctx, normalizedScreenName(q.Author.ScreenName), q, false, now); err != nil {
+		if err := p.store.SavePost(ctx, q.Author.ID, q, false, now); err != nil {
 			return err
 		}
 	}
-	return p.store.MarkProfileFeed(ctx, handle, feed, "", now)
+	return p.store.MarkProfileFeed(ctx, xUserID, feed, "", now)
 }

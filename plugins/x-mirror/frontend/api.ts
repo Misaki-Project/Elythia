@@ -50,7 +50,7 @@ export type XProfile = {
 	about?: { basedIn?: string; locationAccurate?: boolean; source?: string; usernameChanges?: number; lastRenamedAt?: string };
 };
 
-export type Subscription = { handle: string; status: 'pending' | 'approved' | 'rejected'; displayName?: string; lastPolledAt?: string; fetchFailing?: boolean };
+export type Subscription = { xUserId: string; handle: string; status: 'pending' | 'approved' | 'rejected'; displayName?: string; lastPolledAt?: string; fetchFailing?: boolean };
 
 export type Tier = { minOnline: number; minActive: number; intervalMinutes: number };
 export type Settings = {
@@ -133,7 +133,7 @@ export function shortCount(n: number): string {
 export const quickReactions = ['👍', '❤️', '😆', '🤔', '😮', '🎉'];
 
 export type Policy = { timeline: boolean; post: boolean; profile: boolean; subscribe: boolean; subscriptionLimit: number };
-export type Block = { handle: string; reason: string; blockedBy: string; blockedAt: string };
+export type Block = { xUserId?: string; handle: string; reason: string; blockedBy: string; blockedAt: string };
 export type Viewer = { moderator: boolean; policy: Policy };
 
 // 閲覧者の情報(モデレーターか・ロールで何が使えるか)は、画面ごとに取り直さず1回だけ読む。

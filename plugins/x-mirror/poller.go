@@ -72,6 +72,26 @@ func (p *poller) handle429(ctx context.Context, err error) error {
 	return nil
 }
 
+// pollFailed records a failed update of an account. 止める合図 (429・枠が無い) は
+// そのまま返し、それ以外は記録してログにも出す(DBの記録だけだと気付けない)。
+func (p *poller) pollFailed(ctx context.Context, account dueAccount, err error, now time.Time) error {
+	if stop := p.handle429(ctx, err); stop != nil {
+		return stop
+	}
+	if errors.Is(err, errBudgetExceeded) || errors.Is(err, errPaused) {
+		return err
+	}
+	p.log.Info("x-mirror could not poll an account", "xUserId", account.XUserID, "handle", account.Handle, "class", errorClass(err))
+	return p.store.MarkPolled(ctx, account.XUserID, "", false, nil, errorClass(err), now)
+}
+
+// fetchedStatus is a post fetched one by one from a feed, kept until the whole
+// feed is known to be the account's.
+type fetchedStatus struct {
+	post  post
+	quote *post
+}
+
 func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.Time) error {
 	paused, err := p.lender.Paused(ctx)
 	if err != nil {
@@ -87,17 +107,33 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 	if !ok {
 		return errBudgetExceeded
 	}
-	ids, prefetched, quotedByID, err := p.timelineIDs(ctx, account.Handle, now)
+	// フィードはハンドルで引くので、そのハンドルがまだこの人のものかを時々IDで確かめる。
+	checked := false
+	if account.IdentityChecked == nil || now.Sub(*account.IdentityChecked) >= identityRefresh {
+		if err := p.refreshIdentity(ctx, &account, now); err != nil {
+			return p.pollFailed(ctx, account, err, now)
+		}
+		checked = true
+	}
+	ids, prefetched, quotedByID, err := p.timelineIDs(ctx, account, now)
+	if err != nil && errorClass(err) == "not_found" && !checked {
+		// ハンドルが無くなった: 改名したかもしれないので、IDで引き直してもう一度。
+		before := account.Handle
+		if err := p.refreshIdentity(ctx, &account, now); err != nil {
+			return p.pollFailed(ctx, account, err, now)
+		}
+		checked = true
+		if account.Handle != before {
+			if ok, err := p.store.TakeBudget(ctx, "feed", p.cfg.FeedPerHour, now); err != nil {
+				return err
+			} else if !ok {
+				return errBudgetExceeded
+			}
+			ids, prefetched, quotedByID, err = p.timelineIDs(ctx, account, now)
+		}
+	}
 	if err != nil {
-		if stop := p.handle429(ctx, err); stop != nil {
-			return stop
-		}
-		if errors.Is(err, errBudgetExceeded) {
-			return err
-		}
-		// 失敗はDBの記録だけだと気付けないので、ログにも出す。
-		p.log.Info("x-mirror could not poll an account", "handle", account.Handle, "class", errorClass(err))
-		return p.store.MarkPolled(ctx, account.Handle, "", false, nil, errorClass(err), now)
+		return p.pollFailed(ctx, account, err, now)
 	}
 	newest := ""
 	for _, id := range ids {
@@ -115,8 +151,15 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 	}
 
 	var profile *author
+	own := func(got post) {
+		if profile == nil && got.Author.ID == account.XUserID {
+			a := got.Author
+			profile = &a
+		}
+	}
 	fetched := 0
 	stopReason := error(nil)
+	var fromFeed []fetchedStatus
 	for _, id := range ids {
 		if fetched == p.cfg.NewPostsPerPoll {
 			break
@@ -128,22 +171,19 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 		if exists {
 			continue
 		}
-		// 返信を含むタイムラインから取った分は、ポストの中身まで手元にあるので、
-		// status を取りに行かない (fxtwitter-preview の枠も使わない)。
+		// 返信を含むタイムラインから取った分は、IDで引いた一覧なのでこの人のもので、
+		// ポストの中身まで手元にある。status を取りに行かない (fxtwitter-preview の枠も使わない)。
 		if got, ok := prefetched[id]; ok {
 			fetched++
 			if q, ok := quotedByID[got.QuoteID]; ok {
-				if err := p.store.SavePost(ctx, normalizedScreenName(q.Author.ScreenName), q, false, now); err != nil {
+				if err := p.store.SavePost(ctx, q.Author.ID, q, false, now); err != nil {
 					return err
 				}
 			}
-			if err := p.store.SavePost(ctx, account.Handle, got, true, now); err != nil {
+			if err := p.store.SavePost(ctx, account.XUserID, got, true, now); err != nil {
 				return err
 			}
-			if profile == nil && normalizedScreenName(got.Author.ScreenName) == account.Handle {
-				a := got.Author
-				profile = &a
-			}
+			own(got)
 			continue
 		}
 		decision, err := p.lender.Borrow(ctx, "poll")
@@ -168,24 +208,43 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 			p.log.Info("x-mirror skipped a post", "postId", id, "class", errorClass(err))
 			continue
 		}
-		if quote != nil {
-			if err := p.store.SavePost(ctx, normalizedScreenName(quote.Author.ScreenName), *quote, false, now); err != nil {
+		fromFeed = append(fromFeed, fetchedStatus{post: got, quote: quote})
+	}
+	// ハンドルで引いたフィードに、そのハンドルを名乗る別の人(別のID)のポストが
+	// あれば、ハンドルは別の人に渡っている。何も取り込まずにIDで引き直す。
+	for _, f := range fromFeed {
+		if normalizedScreenName(f.post.Author.ScreenName) == account.Handle && f.post.Author.ID != account.XUserID {
+			p.log.Info("x-mirror found another account under the handle", "xUserId", account.XUserID, "handle", account.Handle)
+			before := account.Handle
+			if !checked {
+				if err := p.refreshIdentity(ctx, &account, now); err != nil {
+					return p.pollFailed(ctx, account, err, now)
+				}
+			}
+			failure := ""
+			if account.Handle == before {
+				// IDで引いても同じハンドルだと言われた(取得元の食い違い)。次の回に任せる。
+				failure = "handle_mismatch"
+			}
+			return p.store.MarkPolled(ctx, account.XUserID, "", false, nil, failure, now)
+		}
+	}
+	for _, f := range fromFeed {
+		if f.quote != nil {
+			if err := p.store.SavePost(ctx, f.quote.Author.ID, *f.quote, false, now); err != nil {
 				return err
 			}
 		}
-		if err := p.store.SavePost(ctx, account.Handle, got, true, now); err != nil {
+		if err := p.store.SavePost(ctx, account.XUserID, f.post, true, now); err != nil {
 			return err
 		}
-		if profile == nil && normalizedScreenName(got.Author.ScreenName) == account.Handle {
-			a := got.Author
-			profile = &a
-		}
+		own(f.post)
 	}
 	// 全部を取り切れなかったときは最新の印を進めない(次の回に同じフィードから続きを取る)。
 	if stopReason != nil {
 		newest = ""
 	}
-	if err := p.store.MarkPolled(ctx, account.Handle, newest, gap, profile, "", now); err != nil {
+	if err := p.store.MarkPolled(ctx, account.XUserID, newest, gap, profile, "", now); err != nil {
 		return err
 	}
 	return stopReason
@@ -193,20 +252,20 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 
 // timelineIDs returns the post IDs of an account's timeline, newest first.
 //
-// まず既定のフィードを使う。既定が落ちたら (fallbackWorthy)、返信を含むタイムラインを
-// JSON で取り、他人への返信を落として使う。こちらはポストの中身まで返すので、
-// prefetched に入れて status の取得を省く。切り替えた後は feedFallbackWindow の間、
-// 既定を試さずに返信を含む方だけを使う。
-func (p *poller) timelineIDs(ctx context.Context, handle string, now time.Time) (ids []string, prefetched map[string]post, quotedByID map[string]post, err error) {
+// まず既定のフィードを使う (ハンドルでしか引けない)。既定が落ちたら (fallbackWorthy)、
+// 返信を含むタイムラインをIDで JSON で取り、他人への返信を落として使う。こちらは
+// ポストの中身まで返すので、prefetched に入れて status の取得を省く。切り替えた後は
+// feedFallbackWindow の間、既定を試さずに返信を含む方だけを使う。
+func (p *poller) timelineIDs(ctx context.Context, account dueAccount, now time.Time) (ids []string, prefetched map[string]post, quotedByID map[string]post, err error) {
 	fallback := p.feedFallback()
 	var primaryErr error
 	if !fallback.active(now) {
-		ids, err := p.client.Feed(ctx, handle)
+		ids, err := p.client.Feed(ctx, account.Handle)
 		if err == nil || !fallbackWorthy(errorClass(err)) {
 			return ids, nil, nil, err
 		}
 		primaryErr = err
-		p.log.Warn("x-mirror switched to the timeline with replies", "handle", handle, "class", errorClass(err), "for", feedFallbackWindow)
+		p.log.Warn("x-mirror switched to the timeline with replies", "handle", account.Handle, "class", errorClass(err), "for", feedFallbackWindow)
 		fallback.start(now)
 		// 2回目の取得も、このプラグインのフィードの枠から使う。
 		ok, err := p.store.TakeBudget(ctx, "feed", p.cfg.FeedPerHour, now)
@@ -217,7 +276,7 @@ func (p *poller) timelineIDs(ctx context.Context, handle string, now time.Time) 
 			return nil, nil, nil, errBudgetExceeded
 		}
 	}
-	posts, quoted, err := p.client.ProfileFeed(ctx, handle, feedReplies)
+	posts, quoted, err := p.client.ProfileFeed(ctx, account.XUserID, feedReplies)
 	if err != nil {
 		// 両方とも落ちたら、記録には既定の方の失敗 (元の原因) を残す。返信を含む方の
 		// 404 などを残すと、アカウントが無いように見える。429 は止める合図なので返す。
@@ -227,7 +286,7 @@ func (p *poller) timelineIDs(ctx context.Context, handle string, now time.Time) 
 		return nil, nil, nil, err
 	}
 	prefetched = map[string]post{}
-	for _, got := range ownTimeline(handle, posts) {
+	for _, got := range ownTimeline(account.XUserID, posts) {
 		ids = append(ids, got.ID)
 		prefetched[got.ID] = got
 	}
@@ -261,15 +320,15 @@ func (p *poller) FetchForDetail(ctx context.Context, id string, now time.Time) (
 		return nil, err
 	}
 	// 作者は取ってみるまで分からない。取得を止めたアカウントなら、保存も表示もしない。
-	if b, err := p.store.Blocked(ctx, normalizedScreenName(got.Author.ScreenName)); err != nil || b != nil {
+	if b, err := p.store.BlockedFor(ctx, got.Author.ID, normalizedScreenName(got.Author.ScreenName)); err != nil || b != nil {
 		return nil, err
 	}
 	if quote != nil {
-		if err := p.store.SavePost(ctx, normalizedScreenName(quote.Author.ScreenName), *quote, false, now); err != nil {
+		if err := p.store.SavePost(ctx, quote.Author.ID, *quote, false, now); err != nil {
 			return nil, err
 		}
 	}
-	if err := p.store.SavePost(ctx, normalizedScreenName(got.Author.ScreenName), got, false, now); err != nil {
+	if err := p.store.SavePost(ctx, got.Author.ID, got, false, now); err != nil {
 		return nil, err
 	}
 	return &got, nil
@@ -309,12 +368,12 @@ func (p *poller) FetchConversation(ctx context.Context, id string, now time.Time
 		return p.store.MarkConversation(ctx, id, errorClass(err), now)
 	}
 	for _, q := range quoted {
-		if err := p.store.SavePost(ctx, normalizedScreenName(q.Author.ScreenName), q, false, now); err != nil {
+		if err := p.store.SavePost(ctx, q.Author.ID, q, false, now); err != nil {
 			return err
 		}
 	}
 	for _, r := range replies {
-		if err := p.store.SavePost(ctx, normalizedScreenName(r.Author.ScreenName), r, false, now); err != nil {
+		if err := p.store.SavePost(ctx, r.Author.ID, r, false, now); err != nil {
 			return err
 		}
 	}

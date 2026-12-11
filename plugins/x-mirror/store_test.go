@@ -93,38 +93,38 @@ func TestSubscribeFollowsModeAndLimits(t *testing.T) {
 	cfg := defaultSettings()
 	cfg.MaxAccounts = 3
 
-	sub, err := s.Subscribe(ctx, "u1", "alice", cfg, 2, now)
+	sub, err := s.Subscribe(ctx, "u1", xid("alice"), "alice", cfg, 2, now)
 	if err != nil || sub.Status != "pending" {
 		t.Fatalf("approval mode = %+v, %v", sub, err)
 	}
 	cfg.Mode = "open"
-	sub, err = s.Subscribe(ctx, "u1", "bob", cfg, 2, now)
+	sub, err = s.Subscribe(ctx, "u1", xid("bob"), "bob", cfg, 2, now)
 	if err != nil || sub.Status != "approved" {
 		t.Fatalf("open mode = %+v, %v", sub, err)
 	}
-	if sub, err := s.Subscribe(ctx, "u1", "bob", cfg, 2, now); err != nil || sub.Status != "approved" {
+	if sub, err := s.Subscribe(ctx, "u1", xid("bob"), "bob", cfg, 2, now); err != nil || sub.Status != "approved" {
 		t.Fatalf("resubscribe = %+v, %v", sub, err)
 	}
-	if _, err := s.Subscribe(ctx, "u1", "carol", cfg, 2, now); !errors.Is(err, errSubscriptionLimit) {
+	if _, err := s.Subscribe(ctx, "u1", xid("carol"), "carol", cfg, 2, now); !errors.Is(err, errSubscriptionLimit) {
 		t.Fatalf("third subscription = %v", err)
 	}
-	if _, err := s.Subscribe(ctx, "u2", "carol", cfg, 2, now); err != nil {
+	if _, err := s.Subscribe(ctx, "u2", xid("carol"), "carol", cfg, 2, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Subscribe(ctx, "u2", "dave", cfg, 2, now); !errors.Is(err, errAccountLimit) {
+	if _, err := s.Subscribe(ctx, "u2", xid("dave"), "dave", cfg, 2, now); !errors.Is(err, errAccountLimit) {
 		t.Fatalf("fourth account = %v", err)
 	}
-	if err := s.Review(ctx, "mod", "carol", false, now); err != nil {
+	if _, err := s.Review(ctx, "mod", xid("carol"), false, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Subscribe(ctx, "u3", "carol", cfg, 2, now); !errors.Is(err, errAccountRejected) {
+	if _, err := s.Subscribe(ctx, "u3", xid("carol"), "carol", cfg, 2, now); !errors.Is(err, errAccountRejected) {
 		t.Fatalf("rejected account = %v", err)
 	}
 	// 却下したアカウントは上限に数えない。
-	if _, err := s.Subscribe(ctx, "u2", "dave", cfg, 2, now); err != nil {
+	if _, err := s.Subscribe(ctx, "u2", xid("dave"), "dave", cfg, 2, now); err != nil {
 		t.Fatalf("account after a rejection = %v", err)
 	}
-	if err := s.Review(ctx, "mod", "nobody", true, now); !errors.Is(err, errNotFound) {
+	if _, err := s.Review(ctx, "mod", xid("nobody"), true, now); !errors.Is(err, errNotFound) {
 		t.Fatalf("review of a missing account = %v", err)
 	}
 
@@ -132,7 +132,7 @@ func TestSubscribeFollowsModeAndLimits(t *testing.T) {
 	if err != nil || len(subs) != 2 || subs[0].Handle != "alice" || subs[1].Status != "approved" {
 		t.Fatalf("subscriptions = %+v, %v", subs, err)
 	}
-	if err := s.Unsubscribe(ctx, "u1", "alice"); err != nil {
+	if err := s.Unsubscribe(ctx, "u1", xid("alice")); err != nil {
 		t.Fatal(err)
 	}
 	if subs, _ := s.Subscriptions(ctx, "u1"); len(subs) != 1 {
@@ -160,11 +160,11 @@ func approvedAccount(t *testing.T, s *store, handle string, lastPolled *time.Tim
 	cfg := defaultSettings()
 	cfg.Mode = "open"
 	for _, user := range subscribers {
-		if _, err := s.Subscribe(context.Background(), user, handle, cfg, 100, time.Now()); err != nil {
+		if _, err := s.Subscribe(context.Background(), user, xid(handle), handle, cfg, 100, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.db.Exec(`UPDATE xm_account SET catchup_at = NULL, last_polled_at = $2 WHERE handle = $1`, handle, lastPolled); err != nil {
+	if _, err := s.db.Exec(`UPDATE xm_account SET catchup_at = NULL, last_polled_at = $2 WHERE x_user_id = $1`, xid(handle), lastPolled); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -182,15 +182,15 @@ func TestDueAccountsFollowSubscriberActivity(t *testing.T) {
 	lastActive(t, s, "day", now.Add(-5*time.Hour))
 	lastActive(t, s, "gone", now.Add(-48*time.Hour))
 
-	approvedAccount(t, s, "busy", polled(35*time.Minute), "on1", "on2", "on3")      // 30分の段で、来ている
-	approvedAccount(t, s, "busyfresh", polled(20*time.Minute), "on1", "on2", "on3") // 30分の段で、まだ
-	approvedAccount(t, s, "single", polled(70*time.Minute), "on1", "gone")          // 60分の段で、来ている
-	approvedAccount(t, s, "singlefresh", polled(40*time.Minute), "on1")             // 60分の段で、まだ
-	approvedAccount(t, s, "quiet", polled(13*time.Hour), "day")                     // 12時間の段で、来ている
-	approvedAccount(t, s, "quietfresh", polled(6*time.Hour), "day")                 // 12時間の段で、まだ
-	approvedAccount(t, s, "abandoned", polled(1000*time.Hour), "gone")              // 誰もいない
-	approvedAccount(t, s, "never", nil, "day")                                      // 一度も取っていない
-	if _, err := s.Subscribe(ctx, "on1", "pendingone", cfg, 100, now); err != nil { // 未承認
+	approvedAccount(t, s, "busy", polled(35*time.Minute), "on1", "on2", "on3")                         // 30分の段で、来ている
+	approvedAccount(t, s, "busyfresh", polled(20*time.Minute), "on1", "on2", "on3")                    // 30分の段で、まだ
+	approvedAccount(t, s, "single", polled(70*time.Minute), "on1", "gone")                             // 60分の段で、来ている
+	approvedAccount(t, s, "singlefresh", polled(40*time.Minute), "on1")                                // 60分の段で、まだ
+	approvedAccount(t, s, "quiet", polled(13*time.Hour), "day")                                        // 12時間の段で、来ている
+	approvedAccount(t, s, "quietfresh", polled(6*time.Hour), "day")                                    // 12時間の段で、まだ
+	approvedAccount(t, s, "abandoned", polled(1000*time.Hour), "gone")                                 // 誰もいない
+	approvedAccount(t, s, "never", nil, "day")                                                         // 一度も取っていない
+	if _, err := s.Subscribe(ctx, "on1", xid("pendingone"), "pendingone", cfg, 100, now); err != nil { // 未承認
 		t.Fatal(err)
 	}
 
@@ -242,7 +242,7 @@ func TestReturningUserTriggersCatchupOnce(t *testing.T) {
 	if len(due) != 1 || due[0].Handle != "stale" || due[0].Reason != "catchup" {
 		t.Fatalf("due after return = %+v", due)
 	}
-	if err := s.MarkPolled(ctx, "stale", "100", false, &author{Name: "Stale", AvatarURL: "https://pbs.twimg.com/s.jpg"}, "", now); err != nil {
+	if err := s.MarkPolled(ctx, xid("stale"), "100", false, &author{Name: "Stale", AvatarURL: "https://pbs.twimg.com/s.jpg"}, "", now); err != nil {
 		t.Fatal(err)
 	}
 	// 戻ってきた直後の2回目は、印を付け直さない。
@@ -273,11 +273,11 @@ func TestTimelineScopesAndPaging(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	approvedAccount(t, s, "alice", nil, "me")
 	approvedAccount(t, s, "bob", nil, "someone")
-	if _, err := s.Subscribe(ctx, "me", "carol", defaultSettings(), 100, now); err != nil { // 未承認
+	if _, err := s.Subscribe(ctx, "me", xid("carol"), "carol", defaultSettings(), 100, now); err != nil { // 未承認
 		t.Fatal(err)
 	}
 	save := func(handle, id string, at time.Time, inTimeline bool) {
-		if err := s.SavePost(ctx, handle, testPost(handle, id, at), inTimeline, now); err != nil {
+		if err := s.SavePost(ctx, xid(handle), testPost(handle, id, at), inTimeline, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -326,7 +326,7 @@ func TestReactionsAreLocalAndOnePerUser(t *testing.T) {
 	s := newStore(migratedDB(t))
 	ctx := context.Background()
 	now := time.Now()
-	if err := s.SavePost(ctx, "alice", testPost("alice", "1001", now), true, now); err != nil {
+	if err := s.SavePost(ctx, xid("alice"), testPost("alice", "1001", now), true, now); err != nil {
 		t.Fatal(err)
 	}
 	for user, r := range map[string]string{"u1": "👍", "u2": "👍", "u3": ":blobcat:"} {
@@ -407,7 +407,7 @@ func TestCatchupWaitsForTheMinimumGap(t *testing.T) {
 	recent := now.Add(-2 * time.Minute)
 	approvedAccount(t, s, "alice", &recent, "u1")
 	// 承認し直すと catchup_at が付くが、直前に取ったばかりなら待つ。
-	if err := s.Review(ctx, "mod", "alice", true, now); err != nil {
+	if _, err := s.Review(ctx, "mod", xid("alice"), true, now); err != nil {
 		t.Fatal(err)
 	}
 	if due, err := s.DueAccounts(ctx, defaultSettings(), now, 10); err != nil || len(due) != 0 {

@@ -24,6 +24,7 @@ func newStore(db *sql.DB) *store { return &store{db: db} }
 // --- 購読 ---
 
 type subscription struct {
+	XUserID     string     `json:"xUserId"`
 	Handle      string     `json:"handle"`
 	Status      string     `json:"status"`
 	DisplayName string     `json:"displayName,omitempty"`
@@ -33,10 +34,11 @@ type subscription struct {
 	FetchFailing bool `json:"fetchFailing,omitempty"`
 }
 
-// Subscribe adds handle to userID's subscriptions. 承認制では新しいアカウントは
-// pending で入り、管理者が承認するまで取得しない。limit は利用者ごとの上限で、
-// ロールのポリシー(xMirrorSubscriptionLimit)から渡す。
-func (s *store) Subscribe(ctx context.Context, userID, handle string, cfg settings, limit int, now time.Time) (subscription, error) {
+// Subscribe adds the account xUserID (今のハンドルは handle) to userID's
+// subscriptions. 承認制では新しいアカウントは pending で入り、管理者が承認するまで
+// 取得しない。limit は利用者ごとの上限で、ロールのポリシー(xMirrorSubscriptionLimit)
+// から渡す。
+func (s *store) Subscribe(ctx context.Context, userID, xUserID, handle string, cfg settings, limit int, now time.Time) (subscription, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return subscription{}, err
@@ -47,7 +49,7 @@ func (s *store) Subscribe(ctx context.Context, userID, handle string, cfg settin
 		return subscription{}, err
 	}
 	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM xm_subscription WHERE user_id = $1 AND handle = $2)`, userID, handle).Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM xm_subscription WHERE user_id = $1 AND x_user_id = $2)`, userID, xUserID).Scan(&exists); err != nil {
 		return subscription{}, err
 	}
 	if !exists {
@@ -60,7 +62,7 @@ func (s *store) Subscribe(ctx context.Context, userID, handle string, cfg settin
 		}
 	}
 	var status string
-	err = tx.QueryRowContext(ctx, `SELECT status FROM xm_account WHERE handle = $1 FOR UPDATE`, handle).Scan(&status)
+	err = tx.QueryRowContext(ctx, `SELECT status FROM xm_account WHERE x_user_id = $1 FOR UPDATE`, xUserID).Scan(&status)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('xm-accounts'))`); err != nil {
@@ -83,9 +85,9 @@ func (s *store) Subscribe(ctx context.Context, userID, handle string, cfg settin
 			reviewedBy = sql.NullString{String: "auto", Valid: true}
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO xm_account (handle, status, requested_by, created_at, reviewed_at, reviewed_by, catchup_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $4)
-		`, handle, status, userID, now.UTC(), reviewedAt, reviewedBy); err != nil {
+			INSERT INTO xm_account (x_user_id, handle, status, requested_by, created_at, reviewed_at, reviewed_by, catchup_at, identity_checked_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $5, $5)
+		`, xUserID, handle, status, userID, now.UTC(), reviewedAt, reviewedBy); err != nil {
 			return subscription{}, err
 		}
 	case err != nil:
@@ -94,27 +96,27 @@ func (s *store) Subscribe(ctx context.Context, userID, handle string, cfg settin
 		return subscription{}, errAccountRejected
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO xm_subscription (user_id, handle, created_at) VALUES ($1, $2, $3)
+		INSERT INTO xm_subscription (user_id, x_user_id, created_at) VALUES ($1, $2, $3)
 		ON CONFLICT DO NOTHING
-	`, userID, handle, now.UTC()); err != nil {
+	`, userID, xUserID, now.UTC()); err != nil {
 		return subscription{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return subscription{}, err
 	}
-	return subscription{Handle: handle, Status: status}, nil
+	return subscription{XUserID: xUserID, Handle: handle, Status: status}, nil
 }
 
-func (s *store) Unsubscribe(ctx context.Context, userID, handle string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM xm_subscription WHERE user_id = $1 AND handle = $2`, userID, handle)
+func (s *store) Unsubscribe(ctx context.Context, userID, xUserID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM xm_subscription WHERE user_id = $1 AND x_user_id = $2`, userID, xUserID)
 	return err
 }
 
 func (s *store) Subscriptions(ctx context.Context, userID string) ([]subscription, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.handle, a.status, COALESCE(a.display_name, ''), a.last_polled_at,
+		SELECT a.x_user_id, a.handle, a.status, COALESCE(a.display_name, ''), a.last_polled_at,
 		       a.status = 'approved' AND COALESCE(a.last_error, '') <> ''
-		FROM xm_subscription s JOIN xm_account a ON a.handle = s.handle
+		FROM xm_subscription s JOIN xm_account a ON a.x_user_id = s.x_user_id
 		WHERE s.user_id = $1 ORDER BY s.created_at
 	`, userID)
 	if err != nil {
@@ -124,7 +126,7 @@ func (s *store) Subscriptions(ctx context.Context, userID string) ([]subscriptio
 	out := []subscription{}
 	for rows.Next() {
 		var sub subscription
-		if err := rows.Scan(&sub.Handle, &sub.Status, &sub.DisplayName, &sub.LastPolled, &sub.FetchFailing); err != nil {
+		if err := rows.Scan(&sub.XUserID, &sub.Handle, &sub.Status, &sub.DisplayName, &sub.LastPolled, &sub.FetchFailing); err != nil {
 			return nil, err
 		}
 		out = append(out, sub)
@@ -134,12 +136,12 @@ func (s *store) Subscriptions(ctx context.Context, userID string) ([]subscriptio
 
 // PollFailing reports whether the last poll of an approved account failed, and
 // when it last succeeded. 購読されていない・承認されていないアカウントでは false。
-func (s *store) PollFailing(ctx context.Context, handle string) (bool, *time.Time, error) {
+func (s *store) PollFailing(ctx context.Context, xUserID string) (bool, *time.Time, error) {
 	var failing bool
 	var lastPolled *time.Time
 	err := s.db.QueryRowContext(ctx, `
-		SELECT status = 'approved' AND COALESCE(last_error, '') <> '', last_polled_at FROM xm_account WHERE handle = $1
-	`, handle).Scan(&failing, &lastPolled)
+		SELECT status = 'approved' AND COALESCE(last_error, '') <> '', last_polled_at FROM xm_account WHERE x_user_id = $1
+	`, xUserID).Scan(&failing, &lastPolled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil, nil
 	}
@@ -155,6 +157,7 @@ func (s *store) PollFailing(ctx context.Context, handle string) (bool, *time.Tim
 // --- アカウントの審査 ---
 
 type accountRow struct {
+	XUserID      string     `json:"xUserId"`
 	Handle       string     `json:"handle"`
 	Status       string     `json:"status"`
 	DisplayName  string     `json:"displayName,omitempty"`
@@ -168,8 +171,8 @@ type accountRow struct {
 
 func (s *store) Accounts(ctx context.Context, status string) ([]accountRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.handle, a.status, COALESCE(a.display_name, ''), a.requested_by,
-		       (SELECT count(*) FROM xm_subscription s WHERE s.handle = a.handle),
+		SELECT a.x_user_id, a.handle, a.status, COALESCE(a.display_name, ''), a.requested_by,
+		       (SELECT count(*) FROM xm_subscription s WHERE s.x_user_id = a.x_user_id),
 		       a.created_at, a.last_polled_at, a.gap_detected_at, COALESCE(a.last_error, '')
 		FROM xm_account a
 		WHERE $1 = '' OR a.status = $1
@@ -182,7 +185,7 @@ func (s *store) Accounts(ctx context.Context, status string) ([]accountRow, erro
 	out := []accountRow{}
 	for rows.Next() {
 		var a accountRow
-		if err := rows.Scan(&a.Handle, &a.Status, &a.DisplayName, &a.RequestedBy, &a.Subscribers,
+		if err := rows.Scan(&a.XUserID, &a.Handle, &a.Status, &a.DisplayName, &a.RequestedBy, &a.Subscribers,
 			&a.CreatedAt, &a.LastPolledAt, &a.GapDetected, &a.LastError); err != nil {
 			return nil, err
 		}
@@ -191,25 +194,23 @@ func (s *store) Accounts(ctx context.Context, status string) ([]accountRow, erro
 	return out, rows.Err()
 }
 
-func (s *store) Review(ctx context.Context, actor, handle string, approve bool, now time.Time) error {
+// Review approves or rejects an account and returns its current handle.
+func (s *store) Review(ctx context.Context, actor, xUserID string, approve bool, now time.Time) (string, error) {
 	status := "rejected"
 	if approve {
 		status = "approved"
 	}
-	res, err := s.db.ExecContext(ctx, `
+	var handle string
+	err := s.db.QueryRowContext(ctx, `
 		UPDATE xm_account SET status = $2::text, reviewed_at = $3::timestamptz, reviewed_by = $4,
 			catchup_at = CASE WHEN $2::text = 'approved' THEN $3::timestamptz ELSE NULL END
-		WHERE handle = $1
-	`, handle, status, now.UTC(), actor)
-	if err != nil {
-		return err
+		WHERE x_user_id = $1
+		RETURNING handle
+	`, xUserID, status, now.UTC(), actor).Scan(&handle)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errNotFound
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
-	} else if n == 0 {
-		return errNotFound
-	}
-	return nil
+	return handle, err
 }
 
 // --- 活動 ---
@@ -242,7 +243,7 @@ func (s *store) TouchActivity(ctx context.Context, userID string, cfg settings, 
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE xm_account a SET catchup_at = $2
 			FROM xm_subscription s
-			WHERE s.handle = a.handle AND s.user_id = $1 AND a.status = 'approved'
+			WHERE s.x_user_id = a.x_user_id AND s.user_id = $1 AND a.status = 'approved'
 			  AND (a.last_polled_at IS NULL OR a.last_polled_at <= $3)
 		`, userID, now.UTC(), now.Add(-catchupMinGap).UTC()); err != nil {
 			return false, err
@@ -254,15 +255,18 @@ func (s *store) TouchActivity(ctx context.Context, userID string, cfg settings, 
 // --- 取得の予定 ---
 
 type dueAccount struct {
-	Handle         string
+	XUserID        string
+	Handle         string // 最後に確かめたハンドル(フィードはハンドルでしか引けない)
 	LastSeenPostID string
 	Reason         string
+	// IdentityChecked is when the handle was last checked by ID.
+	IdentityChecked *time.Time
 }
 
 // jitter spreads accounts with the same interval over a few minutes.
-func jitter(handle string, interval time.Duration) time.Duration {
+func jitter(xUserID string, interval time.Duration) time.Duration {
 	h := fnv.New32a()
-	_, _ = h.Write([]byte(handle))
+	_, _ = h.Write([]byte(xUserID))
 	spread := interval / 10
 	if spread <= 0 {
 		return 0
@@ -275,15 +279,16 @@ func (s *store) DueAccounts(ctx context.Context, cfg settings, now time.Time, li
 	online := now.Add(-time.Duration(cfg.OnlineWindowMinutes) * time.Minute).UTC()
 	active := now.Add(-time.Duration(cfg.ActiveWindowHours) * time.Hour).UTC()
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.handle, COALESCE(a.last_seen_post_id, ''), a.last_polled_at, a.catchup_at,
+		SELECT a.x_user_id, a.handle, COALESCE(a.last_seen_post_id, ''), a.last_polled_at, a.catchup_at, a.identity_checked_at,
 		       count(*) FILTER (WHERE act.last_active_at > $1),
 		       count(*) FILTER (WHERE act.last_active_at > $2)
 		FROM xm_account a
-		JOIN xm_subscription s ON s.handle = a.handle
+		JOIN xm_subscription s ON s.x_user_id = a.x_user_id
 		LEFT JOIN xm_activity act ON act.user_id = s.user_id
 		WHERE a.status = 'approved'
-		  AND NOT EXISTS (SELECT 1 FROM xm_block b WHERE b.handle = a.handle)
-		GROUP BY a.handle
+		  AND NOT EXISTS (SELECT 1 FROM xm_block b WHERE b.x_user_id = a.x_user_id OR (b.x_user_id IS NULL AND b.handle = a.handle))
+		GROUP BY a.x_user_id
+		ORDER BY a.handle, a.x_user_id
 	`, online, active)
 	if err != nil {
 		return nil, err
@@ -298,7 +303,7 @@ func (s *store) DueAccounts(ctx context.Context, cfg settings, now time.Time, li
 		var c candidate
 		var lastPolled, catchup sql.NullTime
 		var a activity
-		if err := rows.Scan(&c.Handle, &c.LastSeenPostID, &lastPolled, &catchup, &a.Online, &a.Active); err != nil {
+		if err := rows.Scan(&c.XUserID, &c.Handle, &c.LastSeenPostID, &lastPolled, &catchup, &c.IdentityChecked, &a.Online, &a.Active); err != nil {
 			return nil, err
 		}
 		c.since = lastPolled.Time
@@ -311,7 +316,7 @@ func (s *store) DueAccounts(ctx context.Context, cfg settings, now time.Time, li
 		if !ok {
 			continue
 		}
-		if !lastPolled.Valid || !now.Before(lastPolled.Time.Add(interval+jitter(c.Handle, interval))) {
+		if !lastPolled.Valid || !now.Before(lastPolled.Time.Add(interval+jitter(c.XUserID, interval))) {
 			c.Reason = "schedule"
 			due = append(due, c)
 		}
@@ -319,8 +324,8 @@ func (s *store) DueAccounts(ctx context.Context, cfg settings, now time.Time, li
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// 長く取りに行っていないものから。
-	sort.Slice(due, func(i, j int) bool { return due[i].since.Before(due[j].since) })
+	// 長く取りに行っていないものから。同じならハンドルの順 (SQL の並び) のまま。
+	sort.SliceStable(due, func(i, j int) bool { return due[i].since.Before(due[j].since) })
 	if len(due) > limit {
 		due = due[:limit]
 	}
@@ -332,7 +337,7 @@ func (s *store) DueAccounts(ctx context.Context, cfg settings, now time.Time, li
 }
 
 // MarkPolled records the result of one update.
-func (s *store) MarkPolled(ctx context.Context, handle, lastSeen string, gap bool, profile *author, failure string, now time.Time) error {
+func (s *store) MarkPolled(ctx context.Context, xUserID, lastSeen string, gap bool, profile *author, failure string, now time.Time) error {
 	var name, avatar sql.NullString
 	if profile != nil {
 		name = sql.NullString{String: profile.Name, Valid: profile.Name != ""}
@@ -347,8 +352,8 @@ func (s *store) MarkPolled(ctx context.Context, handle, lastSeen string, gap boo
 			display_name = COALESCE($5, display_name),
 			avatar_url = COALESCE($6, avatar_url),
 			last_error = NULLIF($7::text, '')
-		WHERE handle = $1
-	`, handle, now.UTC(), lastSeen, gap, name, avatar, failure)
+		WHERE x_user_id = $1
+	`, xUserID, now.UTC(), lastSeen, gap, name, avatar, failure)
 	return err
 }
 
@@ -360,25 +365,35 @@ func (s *store) HasPost(ctx context.Context, id string) (bool, error) {
 	return exists, err
 }
 
-// SavePost stores p under handle, the account whose timeline it belongs to
-// (リポストでは投稿者と違う). inTimeline is false for posts fetched only to show a
-// reply chain or a quote; 一度タイムラインに入ったものは外さない。
-func (s *store) SavePost(ctx context.Context, handle string, p post, inTimeline bool, now time.Time) error {
+// SavePost stores p under ownerID, the ID of the account whose timeline it
+// belongs to (リポストでは投稿者と違う). inTimeline is false for posts fetched only
+// to show a reply chain or a quote; 一度タイムラインに入ったものは外さない。
+//
+// 作者のIDと今のハンドルの組も覚える(改名に気付く手掛かり)。
+func (s *store) SavePost(ctx context.Context, ownerID string, p post, inTimeline bool, now time.Time) error {
 	payload, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
+	authorHandle := normalizedScreenName(p.Author.ScreenName)
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO xm_post (post_id, handle, payload, posted_at, fetched_at, reply_to_post_id, quote_post_id, in_timeline)
+		INSERT INTO xm_post (post_id, owner_id, payload, posted_at, fetched_at, reply_to_post_id, quote_post_id, in_timeline)
 		SELECT $1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8
-		-- 取得を止めたアカウントのポストは保存しない(取りに行った後で作者が分かる経路のため)。
-		WHERE NOT EXISTS (SELECT 1 FROM xm_block WHERE handle = $2)
+		-- 取得を止めたアカウントのポストは、一覧の持ち主でも作者でも保存しない
+		-- (取りに行った後で作者が分かる経路のため)。
+		WHERE NOT EXISTS (
+			SELECT 1 FROM xm_block b
+			WHERE b.x_user_id IN ($2, $9) OR (b.x_user_id IS NULL AND b.handle = $10)
+		)
 		ON CONFLICT (post_id) DO UPDATE SET
 			payload = EXCLUDED.payload,
 			fetched_at = EXCLUDED.fetched_at,
 			in_timeline = xm_post.in_timeline OR EXCLUDED.in_timeline
-	`, p.ID, handle, payload, p.CreatedAt.UTC(), now.UTC(), p.ReplyToID, p.QuoteID, inTimeline)
-	return err
+	`, p.ID, ownerID, payload, p.CreatedAt.UTC(), now.UTC(), p.ReplyToID, p.QuoteID, inTimeline, p.Author.ID, authorHandle)
+	if err != nil {
+		return err
+	}
+	return s.LearnHandle(ctx, p.Author.ID, authorHandle, now)
 }
 
 func normalizedScreenName(name string) string {
@@ -422,9 +437,9 @@ type timelineQuery struct {
 func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]post, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.payload FROM xm_post p
-		JOIN xm_account a ON a.handle = p.handle AND a.status = 'approved'
+		JOIN xm_account a ON a.x_user_id = p.owner_id AND a.status = 'approved'
 		WHERE p.in_timeline AND p.state = 'visible'
-		  AND (NOT $2 OR EXISTS (SELECT 1 FROM xm_subscription s WHERE s.user_id = $1 AND s.handle = p.handle))
+		  AND (NOT $2 OR EXISTS (SELECT 1 FROM xm_subscription s WHERE s.user_id = $1 AND s.x_user_id = p.owner_id))
 		  AND ($3 = '' OR (p.posted_at, p.post_id) < (SELECT posted_at, post_id FROM xm_post WHERE post_id = $3))
 		ORDER BY p.posted_at DESC, p.post_id DESC
 		LIMIT $4

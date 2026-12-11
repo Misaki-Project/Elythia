@@ -42,7 +42,11 @@ func (s *store) SetPostHidden(ctx context.Context, postID, actor string, hidden 
 
 // --- アカウントの取得停止 ---
 
+// block stops fetching one X account. 止めるのはIDで、ハンドルは表示に使う。
+// IDの分からないとき(Xに無いハンドルなど)だけは、ハンドルで止め、そのハンドルの
+// IDが分かったときにIDを付ける (LearnHandle)。
 type block struct {
+	XUserID   string    `json:"xUserId,omitempty"`
 	Handle    string    `json:"handle"`
 	Reason    string    `json:"reason"`
 	BlockedBy string    `json:"blockedBy"`
@@ -53,16 +57,29 @@ const maxBlockReason = 500
 
 // Block stops fetching an account. purge が true なら保存済みのポストと
 // プロフィールを消し(戻せない)、false なら非表示にして、再開で戻せるようにする。
-func (s *store) Block(ctx context.Context, handle, reason, actor string, purge bool, now time.Time) error {
+// xUserID が空なら handle で止める(手元にポストは無いので、消すものも無い)。
+func (s *store) Block(ctx context.Context, xUserID, handle, reason, actor string, purge bool, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck // Commit で確定しなかった分だけを戻す
+	if xUserID == "" {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO xm_block (handle, reason, blocked_by, blocked_at) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (handle) WHERE x_user_id IS NULL
+			DO UPDATE SET reason = EXCLUDED.reason, blocked_by = EXCLUDED.blocked_by, blocked_at = EXCLUDED.blocked_at
+		`, handle, reason, actor, now.UTC())
+		if err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO xm_block (handle, reason, blocked_by, blocked_at) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (handle) DO UPDATE SET reason = EXCLUDED.reason, blocked_by = EXCLUDED.blocked_by, blocked_at = EXCLUDED.blocked_at
-	`, handle, reason, actor, now.UTC()); err != nil {
+		INSERT INTO xm_block (x_user_id, handle, reason, blocked_by, blocked_at) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (x_user_id) WHERE x_user_id IS NOT NULL
+		DO UPDATE SET handle = EXCLUDED.handle, reason = EXCLUDED.reason, blocked_by = EXCLUDED.blocked_by, blocked_at = EXCLUDED.blocked_at
+	`, xUserID, handle, reason, actor, now.UTC()); err != nil {
 		return err
 	}
 	if purge {
@@ -73,7 +90,7 @@ func (s *store) Block(ctx context.Context, handle, reason, actor string, purge b
 		// アイコン・作者名)を消す。行ごと消すと、再開した後に取り直したとき
 		// visible で入り直し、隠したことが失われる(SavePost は state を変えない)。
 		for _, q := range []string{
-			`DELETE FROM xm_post WHERE handle = $1 AND NOT (state = 'hidden' AND hidden_reason = 'moderator')`,
+			`DELETE FROM xm_post WHERE owner_id = $1 AND NOT (state = 'hidden' AND hidden_reason = 'moderator')`,
 			`UPDATE xm_post SET payload = jsonb_build_object(
 				'id', post_id,
 				'url', payload->'url',
@@ -81,31 +98,37 @@ func (s *store) Block(ctx context.Context, handle, reason, actor string, purge b
 				'author', jsonb_build_object('id', COALESCE(payload->'author'->'id', '""'::jsonb), 'name', '', 'screenName', payload->'author'->'screenName'),
 				'text', '', 'photos', '[]'::jsonb, 'hasVideo', false, 'sensitive', false,
 				'counts', jsonb_build_object('likes', 0, 'reposts', 0, 'replies', 0, 'quotes', 0)
-			) WHERE handle = $1 AND state = 'hidden' AND hidden_reason = 'moderator'`,
-			`DELETE FROM xm_profile WHERE handle = $1`,
-			`DELETE FROM xm_profile_feed WHERE handle = $1`,
+			) WHERE owner_id = $1 AND state = 'hidden' AND hidden_reason = 'moderator'`,
+			`DELETE FROM xm_profile WHERE x_user_id = $1`,
+			`DELETE FROM xm_profile_feed WHERE x_user_id = $1`,
 		} {
-			if _, err := tx.ExecContext(ctx, q, handle); err != nil {
+			if _, err := tx.ExecContext(ctx, q, xUserID); err != nil {
 				return err
 			}
 		}
 	} else if _, err := tx.ExecContext(ctx, `
 		UPDATE xm_post SET state = 'hidden', hidden_at = $2, hidden_by = $3, hidden_reason = 'block'
-		WHERE handle = $1 AND state = 'visible'
-	`, handle, now.UTC(), actor); err != nil {
+		WHERE owner_id = $1 AND state = 'visible'
+	`, xUserID, now.UTC(), actor); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 // Unblock resumes fetching and restores the posts hidden by the block.
-func (s *store) Unblock(ctx context.Context, handle string) error {
+// xUserID が空なら、ハンドルで止めたものを外す。
+func (s *store) Unblock(ctx context.Context, xUserID, handle string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck // Commit で確定しなかった分だけを戻す
-	res, err := tx.ExecContext(ctx, `DELETE FROM xm_block WHERE handle = $1`, handle)
+	var res sql.Result
+	if xUserID != "" {
+		res, err = tx.ExecContext(ctx, `DELETE FROM xm_block WHERE x_user_id = $1`, xUserID)
+	} else {
+		res, err = tx.ExecContext(ctx, `DELETE FROM xm_block WHERE x_user_id IS NULL AND handle = $1`, handle)
+	}
 	if err != nil {
 		return err
 	}
@@ -114,30 +137,39 @@ func (s *store) Unblock(ctx context.Context, handle string) error {
 	} else if n == 0 {
 		return errNotFound
 	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE xm_post SET state = 'visible', hidden_at = NULL, hidden_by = NULL, hidden_reason = NULL
-		WHERE handle = $1 AND state = 'hidden' AND hidden_reason = 'block'
-	`, handle); err != nil {
-		return err
+	if xUserID != "" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE xm_post SET state = 'visible', hidden_at = NULL, hidden_by = NULL, hidden_reason = NULL
+			WHERE owner_id = $1 AND state = 'hidden' AND hidden_reason = 'block'
+		`, xUserID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
-func (s *store) Blocked(ctx context.Context, handle string) (*block, error) {
+// BlockedFor returns the block that covers an account: IDで止めたものか、IDの
+// 分からないままハンドルで止めたもの。xUserID が空ならハンドルの分だけを見る。
+func (s *store) BlockedFor(ctx context.Context, xUserID, handle string) (*block, error) {
 	var b block
-	err := s.db.QueryRowContext(ctx, `SELECT handle, reason, blocked_by, blocked_at FROM xm_block WHERE handle = $1`, handle).
-		Scan(&b.Handle, &b.Reason, &b.BlockedBy, &b.BlockedAt)
+	var id sql.NullString
+	err := s.db.QueryRowContext(ctx, `
+		SELECT x_user_id, handle, reason, blocked_by, blocked_at FROM xm_block
+		WHERE ($1 <> '' AND x_user_id = $1) OR (x_user_id IS NULL AND handle = $2)
+		ORDER BY x_user_id NULLS LAST LIMIT 1
+	`, xUserID, handle).Scan(&id, &b.Handle, &b.Reason, &b.BlockedBy, &b.BlockedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	b.XUserID = id.String
 	return &b, nil
 }
 
 func (s *store) Blocks(ctx context.Context) ([]block, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT handle, reason, blocked_by, blocked_at FROM xm_block ORDER BY blocked_at DESC, handle`)
+	rows, err := s.db.QueryContext(ctx, `SELECT x_user_id, handle, reason, blocked_by, blocked_at FROM xm_block ORDER BY blocked_at DESC, handle`)
 	if err != nil {
 		return nil, err
 	}
@@ -145,9 +177,11 @@ func (s *store) Blocks(ctx context.Context) ([]block, error) {
 	out := []block{}
 	for rows.Next() {
 		var b block
-		if err := rows.Scan(&b.Handle, &b.Reason, &b.BlockedBy, &b.BlockedAt); err != nil {
+		var id sql.NullString
+		if err := rows.Scan(&id, &b.Handle, &b.Reason, &b.BlockedBy, &b.BlockedAt); err != nil {
 			return nil, err
 		}
+		b.XUserID = id.String
 		out = append(out, b)
 	}
 	return out, rows.Err()
@@ -243,32 +277,56 @@ func (srv *server) adminBlock(req plugin.Request) (any, error) {
 	if !ok {
 		return nil, badRequest("invalid handle")
 	}
-	if err := srv.store.Block(req.Context(), handle, body.Reason, req.UserID(), body.Purge, time.Now()); err != nil {
+	ctx := req.Context()
+	now := time.Now()
+	// 止めるのはIDで。今そのハンドルを使っている人を確かめ(聞けなければ手元の
+	// 古い答え)、それも無ければ(Xに無い・一度も聞けていない)ハンドルで止める。
+	xUserID, err := srv.poller.resolveHandle(ctx, handle, "tree", now)
+	if errors.Is(err, errNoSuchAccount) || errors.Is(err, errFetchUnavailable) {
+		xUserID, err = "", nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	srv.modlog(req, "blockAccount", "@"+handle, body.Reason, map[string]any{"purge": body.Purge})
-	return srv.store.Blocked(req.Context(), handle)
+	if err := srv.store.Block(ctx, xUserID, handle, body.Reason, req.UserID(), body.Purge, now); err != nil {
+		return nil, err
+	}
+	srv.modlog(req, "blockAccount", "@"+handle, body.Reason, map[string]any{"purge": body.Purge, "xUserId": xUserID})
+	return srv.store.BlockedFor(ctx, xUserID, handle)
 }
 
 func (srv *server) adminUnblock(req plugin.Request) (any, error) {
 	if err := requireModerator(req); err != nil {
 		return nil, err
 	}
-	var body handleBody
+	var body accountBody
 	if err := plugin.BindStrict(req, &body); err != nil {
-		return nil, badRequest("invalid handle")
+		return nil, badRequest("invalid account")
 	}
-	handle, ok := normalizeHandle(body.Handle)
-	if !ok {
-		return nil, badRequest("invalid handle")
+	ctx := req.Context()
+	xUserID, handle, err := srv.accountFromBody(ctx, body)
+	if err != nil {
+		return nil, err
 	}
-	err := srv.store.Unblock(req.Context(), handle)
+	// 一覧からはIDで外す。プロフィールからはハンドルで来るので、IDで止めたものか、
+	// ハンドルで止めたものかを探す。
+	err = errNotFound
+	if xUserID != "" {
+		err = srv.store.Unblock(ctx, xUserID, "")
+	}
+	if errors.Is(err, errNotFound) && handle != "" {
+		err = srv.store.Unblock(ctx, "", handle)
+	}
 	if errors.Is(err, errNotFound) {
 		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "account is not blocked", "NOT_BLOCKED")
 	}
 	if err != nil {
 		return nil, err
 	}
-	srv.modlog(req, "unblockAccount", "@"+handle, "", nil)
+	target := "@" + handle
+	if handle == "" {
+		target = "id:" + xUserID
+	}
+	srv.modlog(req, "unblockAccount", target, "", map[string]any{"xUserId": xUserID})
 	return nil, nil
 }

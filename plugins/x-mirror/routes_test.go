@@ -31,8 +31,19 @@ func newRouteEnv(t *testing.T, config map[string]any) routeEnv {
 	resetSharedFeedFallback()
 	t.Cleanup(resetSharedFeedFallback)
 	h := plugintest.New(t).WithName("x-mirror").WithDB(db).WithAPI(api).WithHTTPClient(x.client()).WithConfig(config)
-	return routeEnv{routes: h.Routes(Plugin), store: newStore(db), x: x, api: api, h: h}
+	e := routeEnv{routes: h.Routes(Plugin), store: newStore(db), x: x, api: api, h: h}
+	// テストでよく使うアカウントは、ハンドルとIDの対応を知っている状態から始める
+	// (外への取得を止めた設定でも購読できるように)。対応を引くこと自体は、これら以外の
+	// ハンドルで確かめる。
+	for _, handle := range knownHandles {
+		if err := e.store.LearnHandle(context.Background(), xid(handle), handle, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e
 }
+
+var knownHandles = []string{"alice", "bob", "carol", "dave", "erin", "zed"}
 
 // allowAll is the policy set of a role that may use everything in x-mirror.
 func allowAll() map[string]any {
@@ -140,16 +151,18 @@ func TestSubscriptionRoutes(t *testing.T) {
 	mod.Body = `{"status":"weird"}`
 	_, err = e.do(t, "POST /admin/accounts", mod)
 	wantStatus(t, err, http.StatusBadRequest)
-	mod.Body = `{"handle":"bob","approve":false}`
+	mod.Body = `{"xUserId":"` + xid("bob") + `","approve":false}`
 	e.call(t, "POST /admin/review", mod)
 	_, err = e.do(t, "POST /subscribe", plugintest.Request{UserID: "u4", Body: `{"handle":"bob"}`})
 	wantStatus(t, err, http.StatusForbidden)
-	mod.Body = `{"handle":"nobody","approve":true}`
+	mod.Body = `{"xUserId":"` + xid("nobody") + `","approve":true}`
 	_, err = e.do(t, "POST /admin/review", mod)
 	wantStatus(t, err, http.StatusNotFound)
-	mod.Body = `{"handle":"bad handle","approve":true}`
-	_, err = e.do(t, "POST /admin/review", mod)
-	wantStatus(t, err, http.StatusBadRequest)
+	for _, bad := range []string{`{"xUserId":"bad id","approve":true}`, `{"handle":"bob","approve":true}`} {
+		mod.Body = bad
+		_, err = e.do(t, "POST /admin/review", mod)
+		wantStatus(t, err, http.StatusBadRequest)
+	}
 
 	e.call(t, "POST /unsubscribe", req(`{"handle":"alice"}`))
 	if subs := e.call(t, "POST /me", user)["subscriptions"].([]any); len(subs) != 0 {
@@ -182,7 +195,7 @@ func seedTimeline(t *testing.T, e routeEnv) {
 		post   post
 		tl     bool
 	}{{"bob", root, true}, {"carol", quoted, false}, {"alice", reply, true}} {
-		if err := e.store.SavePost(ctx, p.handle, p.post, p.tl, now); err != nil {
+		if err := e.store.SavePost(ctx, xid(p.handle), p.post, p.tl, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -238,7 +251,7 @@ func TestDetailFetchesMissingParentsOnlyWhenEnabled(t *testing.T) {
 	approvedAccount(t, e.store, "alice", nil, "u1")
 	reply := testPost("alice", "1001", now)
 	reply.ReplyToID = "700"
-	if err := e.store.SavePost(ctx, "alice", reply, true, now); err != nil {
+	if err := e.store.SavePost(ctx, xid("alice"), reply, true, now); err != nil {
 		t.Fatal(err)
 	}
 	e.x.statuses["700"] = statusJSON(t, statusMap("dave", "700", "parent", replyTo("erin", "600"), quoting(statusMap("frank", "650", "q"))))
@@ -528,7 +541,7 @@ func TestRelatedRoute(t *testing.T) {
 	)
 	quoting1001 := testPost("dave", "2100", now)
 	quoting1001.QuoteID = "1001"
-	if err := e.store.SavePost(ctx, "dave", quoting1001, false, now); err != nil {
+	if err := e.store.SavePost(ctx, xid("dave"), quoting1001, false, now); err != nil {
 		t.Fatal(err)
 	}
 	u1 := plugintest.Request{UserID: "u1"}
@@ -631,7 +644,7 @@ func TestShowTellsAPauseFromAMissingPost(t *testing.T) {
 	now := time.Now()
 	reply := testPost("alice", "5560", now)
 	reply.ReplyToID = "5559"
-	if err := e.store.SavePost(context.Background(), "alice", reply, false, now); err != nil {
+	if err := e.store.SavePost(context.Background(), xid("alice"), reply, false, now); err != nil {
 		t.Fatal(err)
 	}
 	e.api.grants = 0

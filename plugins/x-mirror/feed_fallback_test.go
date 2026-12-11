@@ -69,7 +69,7 @@ func TestPollFallsBackToTheTimelineWithReplies(t *testing.T) {
 	// 切り替えた後の間は、落ちている既定を試さない。
 	soon := now.Add(30 * time.Minute)
 	x.bodies[repliesURL] = resultsJSON(t, statusMap("alice", "2005", "newer"))
-	if err := p.pollAccount(ctx, dueAccount{Handle: "alice"}, soon); err != nil {
+	if err := p.pollAccount(ctx, dueFor("alice"), soon); err != nil {
 		t.Fatal(err)
 	}
 	if n := x.count(feedURL); n != 1 {
@@ -84,7 +84,7 @@ func TestPollFallsBackToTheTimelineWithReplies(t *testing.T) {
 	delete(x.status, feedURL)
 	x.feeds["alice"] = []string{"2006"}
 	x.statuses["2006"] = statusJSON(t, statusMap("alice", "2006", "back to normal"))
-	if err := p.pollAccount(ctx, dueAccount{Handle: "alice"}, later); err != nil {
+	if err := p.pollAccount(ctx, dueFor("alice"), later); err != nil {
 		t.Fatal(err)
 	}
 	if n := x.count(feedURL); n != 2 {
@@ -133,30 +133,38 @@ func TestPollDoesNotFallBackOnFailuresTheOtherTimelineCannotFix(t *testing.T) {
 		lastActive(t, s, "u1", now)
 		x.status["https://fxtwitter.com/alice/feed.xml"] = code
 		_ = p.RunDue(context.Background(), now)
-		if n := x.count(profileEndpoint); n != 0 || p.feedFallback().active(now) {
+		// 404 ではハンドルが変わったかをIDで確かめに行くが、返信を含む方には切り替えない。
+		if n := x.count(profileEndpoint + "alice/statuses"); n != 0 || p.feedFallback().active(now) {
 			t.Fatalf("status %d switched to the timeline with replies (%d requests)", code, n)
 		}
 	}
 }
 
 func TestOwnTimelineDropsOnlyRepliesToOthers(t *testing.T) {
-	mk := func(author, id, replyID, replyHandle string) post {
+	mk := func(authorID, screenName, id, replyID, replyHandle string) post {
 		p := post{ID: id, ReplyToID: replyID, ReplyToHandle: replyHandle}
-		p.Author.ScreenName = author
+		p.Author.ID, p.Author.ScreenName = authorID, screenName
 		return p
 	}
-	got := ownTimeline("alice", []post{
-		mk("Alice", "1", "", ""),
-		mk("alice", "2", "9", "Bob"),
-		mk("alice", "3", "1", "ALICE"),
-		mk("alice", "4", "8", ""),    // 誰宛てか分からない返信は落とす
-		mk("bob", "5", "7", "carol"), // 他人のポスト (リポスト) は返信でも残す
+	alice := xid("alice")
+	got := ownTimeline(alice, []post{
+		mk(alice, "Alice", "1", "", ""),
+		mk(alice, "alice", "2", "9", "Bob"),
+		mk(alice, "alice", "3", "1", "ALICE"),
+		mk(alice, "alice", "4", "8", ""),         // 誰宛てか分からない返信は落とす
+		mk(xid("bob"), "bob", "5", "7", "carol"), // 他人のポスト (リポスト) は返信でも残す
+		// 本人かどうかはIDで決める。改名した後のスレッドの続きは残し、改名した後の
+		// 他人への返信は落とす。
+		mk(alice, "alice_new", "6", "3", "alice_new"),
+		mk(alice, "alice_new", "7", "5", "bob"),
+		// 本人の名前を名乗っていても、別の人(別のID)のポストはリポスト扱いで残す。
+		mk("999", "alice", "8", "5", "bob"),
 	})
 	var ids []string
 	for _, p := range got {
 		ids = append(ids, p.ID)
 	}
-	if want := []string{"1", "3", "5"}; !slices.Equal(ids, want) {
+	if want := []string{"1", "3", "5", "6", "8"}; !slices.Equal(ids, want) {
 		t.Fatalf("own timeline = %v, want %v", ids, want)
 	}
 }
@@ -199,13 +207,13 @@ func TestProfilePostsTabFallsBackToTheTimelineWithReplies(t *testing.T) {
 		statusMap("alice", "3010", "own"),
 		statusMap("alice", "3009", "reply", replyTo("bob", "3000")),
 	)
-	if err := p.FetchProfileFeed(ctx, "alice", feedPosts, now); err != nil {
+	if err := p.FetchProfileFeed(ctx, xid("alice"), "alice", feedPosts, now); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := s.ProfileFeedState(ctx, "alice", feedPosts); st == nil || st.LastError != "" {
+	if st, _ := s.ProfileFeedState(ctx, xid("alice"), feedPosts); st == nil || st.LastError != "" {
 		t.Fatalf("posts tab state = %+v", st)
 	}
-	got, err := s.ProfilePosts(ctx, "alice", feedPosts, "", false, 10)
+	got, err := s.ProfilePosts(ctx, xid("alice"), feedPosts, "", false, 10)
 	if err != nil || len(got) != 1 || got[0].Post.ID != "3010" {
 		t.Fatalf("posts tab = %+v, %v (the reply must not be listed)", got, err)
 	}
@@ -216,7 +224,7 @@ func TestProfilePostsTabFallsBackToTheTimelineWithReplies(t *testing.T) {
 	// 切り替え中は、既定を試さずに返信を含む方を取る。
 	x.status[profileEndpoint+"bob/statuses?count=20"] = http.StatusInternalServerError
 	x.bodies[profileEndpoint+"bob/statuses?count=20&with_replies=1"] = resultsJSON(t, statusMap("bob", "4001", "bob"))
-	if err := p.FetchProfileFeed(ctx, "bob", feedPosts, now.Add(time.Minute)); err != nil {
+	if err := p.FetchProfileFeed(ctx, xid("bob"), "bob", feedPosts, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if n := x.count(profileEndpoint + "bob/statuses?count=20"); n != 1 {

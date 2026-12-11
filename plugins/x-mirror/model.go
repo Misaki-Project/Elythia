@@ -9,6 +9,8 @@ import (
 var (
 	handlePattern   = regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`)
 	statusIDPattern = regexp.MustCompile(`^[0-9]{2,20}$`)
+	// userIDPattern is an X account ID. ハンドルは変えられるので、アカウントはこれで扱う。
+	userIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
 )
 
 func normalizeHandle(raw string) (string, bool) {

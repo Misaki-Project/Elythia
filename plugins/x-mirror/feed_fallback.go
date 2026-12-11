@@ -57,11 +57,14 @@ func fallbackWorthy(class string) bool {
 // ownTimeline keeps what the default timeline would show: 本人のポスト、本人への
 // 返信 (スレッドの続き)、本人がリポストした他人のポスト。他人への返信だけを落とす。
 // 返信先がIDだけで誰宛てか分からない返信も、他人宛てとして落とす。
-func ownTimeline(handle string, posts []post) []post {
+//
+// 本人かどうかはIDで決め、宛先はそのポストに出ている本人の今のハンドルと比べる
+// (改名をまたいでも、手元のハンドルが古くても決まる)。
+func ownTimeline(xUserID string, posts []post) []post {
 	out := make([]post, 0, len(posts))
 	for _, p := range posts {
 		// 返信先の名前が空なら "" になり、本人の名前とは一致しないので落ちる。
-		if normalizedScreenName(p.Author.ScreenName) == handle && p.ReplyToID != "" && normalizedScreenName(p.ReplyToHandle) != handle {
+		if p.Author.ID == xUserID && p.ReplyToID != "" && normalizedScreenName(p.ReplyToHandle) != normalizedScreenName(p.Author.ScreenName) {
 			continue
 		}
 		out = append(out, p)
