@@ -33,7 +33,9 @@ func TestPollFallsBackToTheTimelineWithReplies(t *testing.T) {
 		statusMap("alice", "2004", "own"),
 		statusMap("alice", "2003", "reply to bob", replyTo("bob", "1900")),
 		statusMap("alice", "2002", "thread", replyTo("alice", "2000")),
-		statusMap("carol", "2001", "reposted by alice"),
+		statusMap("carol", "2001", "reposted by alice", repostedBy("alice")),
+		// 返信の返信先として一緒に返る他人のポストは、タイムラインに入れない。
+		statusMap("erin", "1950", "replied to by alice"),
 		statusMap("alice", "2000", "quote", quoting(statusMap("dave", "950", "quoted"))),
 	)
 	if err := p.RunDue(ctx, now); err != nil {
@@ -45,7 +47,7 @@ func TestPollFallsBackToTheTimelineWithReplies(t *testing.T) {
 	}
 	var ids []string
 	for _, sp := range posts {
-		ids = append(ids, sp.ID)
+		ids = append(ids, sp.Post.ID)
 	}
 	slices.Sort(ids)
 	if want := []string{"2000", "2001", "2002", "2004"}; !slices.Equal(ids, want) {
@@ -140,6 +142,11 @@ func TestPollDoesNotFallBackOnFailuresTheOtherTimelineCannotFix(t *testing.T) {
 	}
 }
 
+func reposted(p post, by string) post {
+	p.RepostedByID = by
+	return p
+}
+
 func TestOwnTimelineDropsOnlyRepliesToOthers(t *testing.T) {
 	mk := func(authorID, screenName, id, replyID, replyHandle string) post {
 		p := post{ID: id, ReplyToID: replyID, ReplyToHandle: replyHandle}
@@ -151,20 +158,24 @@ func TestOwnTimelineDropsOnlyRepliesToOthers(t *testing.T) {
 		mk(alice, "Alice", "1", "", ""),
 		mk(alice, "alice", "2", "9", "Bob"),
 		mk(alice, "alice", "3", "1", "ALICE"),
-		mk(alice, "alice", "4", "8", ""),         // 誰宛てか分からない返信は落とす
-		mk(xid("bob"), "bob", "5", "7", "carol"), // 他人のポスト (リポスト) は返信でも残す
+		mk(alice, "alice", "4", "8", ""), // 誰宛てか分からない返信は落とす
+		// 本人のリポスト (reposted_by が本人) は、他人のポストでも、返信でも残す。
+		reposted(mk(xid("bob"), "bob", "5", "7", "carol"), alice),
 		// 本人かどうかはIDで決める。改名した後のスレッドの続きは残し、改名した後の
 		// 他人への返信は落とす。
 		mk(alice, "alice_new", "6", "3", "alice_new"),
 		mk(alice, "alice_new", "7", "5", "bob"),
-		// 本人の名前を名乗っていても、別の人(別のID)のポストはリポスト扱いで残す。
-		mk("999", "alice", "8", "5", "bob"),
+		// 返信先として一緒に返る他人のポストと、別の人のリポストは落とす。本人の名前を
+		// 名乗っていても、別の人(別のID)のポストは本人のものではない。
+		mk(xid("bob"), "bob", "8", "", ""),
+		reposted(mk(xid("carol"), "carol", "9", "", ""), xid("bob")),
+		mk("999", "alice", "10", "5", "bob"),
 	})
 	var ids []string
 	for _, p := range got {
 		ids = append(ids, p.ID)
 	}
-	if want := []string{"1", "3", "5", "6", "8"}; !slices.Equal(ids, want) {
+	if want := []string{"1", "3", "5", "6"}; !slices.Equal(ids, want) {
 		t.Fatalf("own timeline = %v, want %v", ids, want)
 	}
 }

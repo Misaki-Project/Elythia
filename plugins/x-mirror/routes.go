@@ -48,6 +48,24 @@ type postDTO struct {
 	State     string          `json:"state"`
 	Quote     *postDTO        `json:"quote,omitempty"`
 	Reactions *localReactions `json:"reactions,omitempty"`
+	// EntryID and RepostedBy are set in lists. EntryID は一覧の中で一意な値で、
+	// 続きを読むときの untilId に使う (リポストは元のポストのIDと別になる)。
+	EntryID    string    `json:"entryId,omitempty"`
+	RepostedBy *reposter `json:"repostedBy,omitempty"`
+}
+
+// listPost is publicPost for a list entry.
+func listPost(sp storedPost) *postDTO {
+	dto := publicPost(sp.Post, sp.State)
+	dto.EntryID = sp.Key
+	dto.RepostedBy = sp.RepostedBy
+	return dto
+}
+
+// validListCursor reports whether untilId names a list entry: ポストのIDか、
+// リポストの一覧のキー。
+func validListCursor(untilID string) bool {
+	return untilID == "" || statusIDPattern.MatchString(untilID) || repostKeyPattern.MatchString(untilID)
 }
 
 func mediaPath(postID, kind string, index int) string {
@@ -334,7 +352,7 @@ func (srv *server) timeline(req plugin.Request) (any, error) {
 	if body.Scope != "subscribed" && body.Scope != "all" {
 		return nil, badRequest("scope must be subscribed or all")
 	}
-	if body.UntilID != "" && !statusIDPattern.MatchString(body.UntilID) {
+	if !validListCursor(body.UntilID) {
 		return nil, badRequest("invalid untilId")
 	}
 	if body.Limit <= 0 || body.Limit > pageLimit {
@@ -346,7 +364,7 @@ func (srv *server) timeline(req plugin.Request) (any, error) {
 	}
 	out := make([]*postDTO, 0, len(posts))
 	for _, p := range posts {
-		dto := publicPost(p, "visible")
+		dto := listPost(p)
 		if err := srv.attachQuote(req.Context(), dto, req.IsModerator()); err != nil {
 			return nil, err
 		}
@@ -372,8 +390,13 @@ func bindPostID(req plugin.Request) (string, error) {
 
 func (srv *server) loadOrFetch(ctx context.Context, id string, now time.Time) (*storedPost, error) {
 	stored, err := srv.store.Post(ctx, id)
-	if err != nil || stored != nil {
-		return stored, err
+	if err != nil {
+		return nil, err
+	}
+	// 中身を消した行は、隠したままならそのまま (モデレーターにだけ空の行が見える)。
+	// 表示に戻っているもの (印の無かった版で戻したもの) は、取り直してから出す。
+	if stored != nil && !(stored.Purged && stored.State == "visible") {
+		return stored, nil
 	}
 	fetched, err := srv.poller.FetchForDetail(ctx, id, now)
 	if err != nil || fetched == nil {

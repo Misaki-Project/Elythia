@@ -299,7 +299,7 @@ func TestTimelineScopesAndPaging(t *testing.T) {
 		}
 		out := []string{}
 		for _, p := range posts {
-			out = append(out, p.ID)
+			out = append(out, p.Post.ID)
 		}
 		return out
 	}

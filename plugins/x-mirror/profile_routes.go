@@ -155,7 +155,7 @@ func (srv *server) profilePosts(req plugin.Request) (any, error) {
 	if err := bindProfileHandle(req, &body, &body.Handle); err != nil {
 		return nil, err
 	}
-	if !body.Feed.valid() || (body.UntilID != "" && !statusIDPattern.MatchString(body.UntilID)) {
+	if !body.Feed.valid() || !validListCursor(body.UntilID) {
 		return nil, badRequest("invalid profile request")
 	}
 	ctx := req.Context()
@@ -190,7 +190,7 @@ func (srv *server) profilePosts(req plugin.Request) (any, error) {
 	}
 	posts := make([]*postDTO, 0, len(found))
 	for _, sp := range found {
-		dto := publicPost(sp.Post, sp.State)
+		dto := listPost(sp)
 		if err := srv.attachQuote(ctx, dto, moderator); err != nil {
 			return nil, err
 		}

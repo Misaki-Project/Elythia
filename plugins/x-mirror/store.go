@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hash/fnv"
+	"regexp"
 	"sort"
 	"time"
 )
@@ -388,7 +390,8 @@ func (s *store) SavePost(ctx context.Context, ownerID string, p post, inTimeline
 		ON CONFLICT (post_id) DO UPDATE SET
 			payload = EXCLUDED.payload,
 			fetched_at = EXCLUDED.fetched_at,
-			in_timeline = xm_post.in_timeline OR EXCLUDED.in_timeline
+			in_timeline = xm_post.in_timeline OR EXCLUDED.in_timeline,
+			content_purged = false
 	`, p.ID, ownerID, payload, p.CreatedAt.UTC(), now.UTC(), p.ReplyToID, p.QuoteID, inTimeline, p.Author.ID, authorHandle)
 	if err != nil {
 		return err
@@ -407,12 +410,26 @@ type storedPost struct {
 	Post      post
 	State     string
 	DeletedAt *time.Time
+	// Purged is true while the content was emptied by a purging block (モデレーターが
+	// 隠した行だけを残したもの)。表示する前に取り直す。
+	Purged bool
+	// Key and RepostedBy are set for list entries. Key はポストならポストのID、
+	// リポストなら repostKey。
+	Key        string
+	RepostedBy *reposter
+}
+
+// reposter is who reposted a list entry.
+type reposter struct {
+	XUserID string `json:"xUserId"`
+	Handle  string `json:"handle"`
+	Name    string `json:"name"`
 }
 
 func (s *store) Post(ctx context.Context, id string) (*storedPost, error) {
 	var raw []byte
 	var out storedPost
-	err := s.db.QueryRowContext(ctx, `SELECT payload, state, deleted_at FROM xm_post WHERE post_id = $1`, id).Scan(&raw, &out.State, &out.DeletedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT payload, state, deleted_at, content_purged FROM xm_post WHERE post_id = $1`, id).Scan(&raw, &out.State, &out.DeletedAt, &out.Purged)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -432,33 +449,134 @@ type timelineQuery struct {
 	Limit      int
 }
 
-// Timeline lists timeline posts newest first. 削除済みはここでは出さない
-// (モデレーターは詳細画面で見られる)。
-func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]post, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.payload FROM xm_post p
+// Timeline lists timeline entries newest first: 購読先のポストと、購読先の
+// リポスト。リポストはリポストした時刻で並べる。削除済み・非表示・中身を消した
+// ポストと、取得を止めたアカウントのポストのリポストは出さない (モデレーターは
+// 詳細画面で見られる)。
+func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]storedPost, error) {
+	return s.listEntries(ctx, `
+		SELECT p.post_id AS key, p.post_id, p.posted_at AS sort_at, NULL::text AS reposter_id
+		FROM xm_post p
 		JOIN xm_account a ON a.x_user_id = p.owner_id AND a.status = 'approved'
-		WHERE p.in_timeline AND p.state = 'visible'
+		WHERE p.in_timeline AND p.state = 'visible' AND NOT p.content_purged
 		  AND (NOT $2 OR EXISTS (SELECT 1 FROM xm_subscription s WHERE s.user_id = $1 AND s.x_user_id = p.owner_id))
-		  AND ($3 = '' OR (p.posted_at, p.post_id) < (SELECT posted_at, post_id FROM xm_post WHERE post_id = $3))
-		ORDER BY p.posted_at DESC, p.post_id DESC
-		LIMIT $4
-	`, q.UserID, q.Subscribed, q.UntilID, q.Limit)
+		UNION ALL
+		SELECT `+repostKeySQL+`, r.post_id, r.reposted_at, r.reposter_id
+		FROM xm_repost r
+		JOIN xm_account a ON a.x_user_id = r.reposter_id AND a.status = 'approved'
+		JOIN xm_post p ON p.post_id = r.post_id
+		WHERE p.state = 'visible' AND NOT p.content_purged
+		  -- 止めたアカウントのリポストは出さない (止めたアカウントのポストは、止めた
+		  -- ときに隠すか消すので、元のポストの側は state で落ちる)。
+		  AND NOT EXISTS (SELECT 1 FROM xm_block b WHERE b.x_user_id = r.reposter_id)
+		  AND (NOT $2 OR EXISTS (SELECT 1 FROM xm_subscription s WHERE s.user_id = $1 AND s.x_user_id = r.reposter_id))
+	`, q.UntilID, q.Limit, q.UserID, q.Subscribed)
+}
+
+// repostKeySQL is the list key of a repost (xm_repost r).
+const repostKeySQL = `'r' || r.reposter_id || '_' || r.post_id`
+
+// repostKeyPattern matches repostKeySQL. 一覧の続きを読む位置として受ける。
+var repostKeyPattern = regexp.MustCompile(`^r[0-9]{1,20}_[0-9]{2,20}$`)
+
+// listEntries runs a list query whose rows are (key, post_id, sort_at,
+// reposter_id) and pages it by key. entries の中の $N は args の順で、untilKey と
+// limit はその後ろの番号で渡す。
+func (s *store) listEntries(ctx context.Context, entries, untilKey string, limit int, args ...any) ([]storedPost, error) {
+	n := len(args)
+	until, lim := fmt.Sprintf("$%d", n+1), fmt.Sprintf("$%d", n+2)
+	rows, err := s.db.QueryContext(ctx, `
+		WITH entries AS (`+entries+`),
+		-- 続きを読む位置は、その項目が一覧から外れていても (非表示にされたなど) 決まる
+		-- よう、表から引く。
+		cursor AS (
+			SELECT posted_at AS sort_at FROM xm_post WHERE post_id = `+until+`
+			UNION ALL
+			SELECT reposted_at FROM xm_repost r WHERE `+repostKeySQL+` = `+until+`
+		)
+		SELECT e.key, p.payload, p.state, p.deleted_at, e.reposter_id,
+		       COALESCE(a.handle, pr.handle, ''), COALESCE(a.display_name, pr.payload->>'name', '')
+		FROM entries e
+		JOIN xm_post p ON p.post_id = e.post_id
+		LEFT JOIN xm_account a ON a.x_user_id = e.reposter_id
+		LEFT JOIN xm_profile pr ON pr.x_user_id = e.reposter_id
+		WHERE (`+until+` = '' OR (e.sort_at, e.key) < ((SELECT sort_at FROM cursor), `+until+`))
+		ORDER BY e.sort_at DESC, e.key DESC
+		LIMIT `+lim+`
+	`, append(args, untilKey, limit)...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
-	out := []post{}
+	out := []storedPost{}
 	for rows.Next() {
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
+		var sp storedPost
+		var reposterID sql.NullString
+		var handle, name string
+		if err := rows.Scan(&sp.Key, &raw, &sp.State, &sp.DeletedAt, &reposterID, &handle, &name); err != nil {
 			return nil, err
 		}
-		var p post
-		if err := json.Unmarshal(raw, &p); err != nil {
+		if err := json.Unmarshal(raw, &sp.Post); err != nil {
 			return nil, err
 		}
-		out = append(out, p)
+		if reposterID.Valid {
+			sp.RepostedBy = &reposter{XUserID: reposterID.String, Handle: handle, Name: name}
+		}
+		out = append(out, sp)
+	}
+	return out, rows.Err()
+}
+
+// RecordRepost records that reposterID reposted postID. ポストが保存されて
+// いなければ (取得を止めた作者のものなど、保存しなかったもの) 何もしない。
+// リポスト自体のIDが分かったら (repostID) それと正確な時刻で上書きし、分からない
+// ときは最初に見積もった時刻を変えない (見るたびに並びが動かないように)。
+func (s *store) RecordRepost(ctx context.Context, reposterID, postID, repostID string, repostedAt, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO xm_repost (reposter_id, post_id, repost_id, reposted_at, fetched_at)
+		SELECT $1, $2, NULLIF($3, ''), $4, $5
+		WHERE EXISTS (SELECT 1 FROM xm_post WHERE post_id = $2)
+		ON CONFLICT (reposter_id, post_id) DO UPDATE SET
+			repost_id = COALESCE(EXCLUDED.repost_id, xm_repost.repost_id),
+			reposted_at = CASE WHEN EXCLUDED.repost_id IS NOT NULL THEN EXCLUDED.reposted_at ELSE xm_repost.reposted_at END,
+			fetched_at = EXCLUDED.fetched_at
+	`, reposterID, postID, repostID, repostedAt.UTC(), now.UTC())
+	return err
+}
+
+// storedHead is what the poller needs to know about a post it already has.
+type storedHead struct {
+	PostID   string // フィードのIDがリポスト自体のIDなら、元のポストのID
+	AuthorID string
+	PostedAt time.Time
+	RepostID string // フィードのIDがリポスト自体のIDだったとき
+}
+
+// PostHeads returns what is stored for the feed IDs ids: 保存済みのポストと、
+// 記録済みのリポスト自体のID (「RT @…」の形。元のポストの分を返す)。
+func (s *store) PostHeads(ctx context.Context, ids []string) (map[string]storedHead, error) {
+	out := map[string]storedHead{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT post_id, post_id, COALESCE(payload->'author'->>'id', ''), posted_at, '' FROM xm_post WHERE post_id = ANY($1)
+		UNION ALL
+		SELECT r.repost_id, p.post_id, COALESCE(p.payload->'author'->>'id', ''), p.posted_at, r.repost_id
+		FROM xm_repost r JOIN xm_post p ON p.post_id = r.post_id WHERE r.repost_id = ANY($1)
+	`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	for rows.Next() {
+		var id string
+		var h storedHead
+		if err := rows.Scan(&id, &h.PostID, &h.AuthorID, &h.PostedAt, &h.RepostID); err != nil {
+			return nil, err
+		}
+		out[id] = h
 	}
 	return out, rows.Err()
 }

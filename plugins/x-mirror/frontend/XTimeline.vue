@@ -22,7 +22,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<p v-else>表示できるポストがありません。</p>
 	</div>
 	<div v-else :class="[$style.notes, { _panel: !inDeck }]">
-		<XNote v-for="p in posts" :key="p.id" :post="p" :class="$style.note"/>
+		<XNote v-for="p in posts" :key="p.entryId ?? p.id" :post="p" :class="$style.note"/>
 	</div>
 	<button v-if="more" class="_button" :class="$style.more" :disabled="loading" @click="load(true)">もっと見る</button>
 </div>
@@ -48,7 +48,8 @@ async function load(append: boolean): Promise<void> {
 	loading.value = true;
 	try {
 		const current = append ? posts.value ?? [] : [];
-		const untilId = current.length > 0 ? current[current.length - 1].id : '';
+		const last = current.at(-1);
+		const untilId = last != null ? last.entryId ?? last.id : '';
 		if (!append) posts.value = null;
 		const res = await api<{ posts: XPost[] }>('timeline', { scope: scope.value, untilId, limit: pageSize });
 		posts.value = [...current, ...res.posts];

@@ -192,6 +192,11 @@ type fxStatus struct {
 	ReplyingTo       json.RawMessage `json:"replying_to"`
 	ReplyingToStatus json.RawMessage `json:"replying_to_status"`
 	Quote            *fxStatus       `json:"quote"`
+	// RepostedBy is set when the status came in a timeline as a repost. ポストの
+	// 中身は元のポストのもので、リポスト自体のIDと時刻は無い。
+	RepostedBy *struct {
+		ID string `json:"id"`
+	} `json:"reposted_by"`
 }
 
 const (
@@ -275,6 +280,9 @@ func (st fxStatus) toPost(wantID string) (post, error) {
 	if st.Quote != nil && statusIDPattern.MatchString(st.Quote.ID) {
 		p.QuoteID = st.Quote.ID
 	}
+	if st.RepostedBy != nil && userIDPattern.MatchString(st.RepostedBy.ID) {
+		p.RepostedByID = st.RepostedBy.ID
+	}
 	return p, nil
 }
 
@@ -298,23 +306,40 @@ func allowedImage(raw string) string {
 // Status fetches one post. 引用されたポストも同じ応答に入っているので、
 // 取れていれば quote として返す(別の取得をしない)。
 func (c *fxClient) Status(ctx context.Context, id string) (post, *post, error) {
+	p, quote, _, err := c.fetchStatus(ctx, id, false)
+	return p, quote, err
+}
+
+// FeedStatus fetches a post found in a feed. フィードの「RT @…」の形の項目は
+// リポスト自体のIDを指していて、FxTwitter は元のポストを返す。そのときは元の
+// ポストと、頼んだID (リポスト自体のID) を repostID で返す。
+func (c *fxClient) FeedStatus(ctx context.Context, id string) (p post, quote *post, repostID string, err error) {
+	return c.fetchStatus(ctx, id, true)
+}
+
+func (c *fxClient) fetchStatus(ctx context.Context, id string, allowRepost bool) (post, *post, string, error) {
 	if !statusIDPattern.MatchString(id) {
-		return post{}, nil, &fetchError{class: "invalid_id", err: errors.New("invalid status id")}
+		return post{}, nil, "", &fetchError{class: "invalid_id", err: errors.New("invalid status id")}
 	}
 	body, err := c.get(ctx, c.cfg.StatusEndpoint+id, []string{"application/json"})
 	if err != nil {
-		return post{}, nil, err
+		return post{}, nil, "", err
 	}
 	var res struct {
 		Code   int       `json:"code"`
 		Status *fxStatus `json:"status"`
 	}
 	if err := json.Unmarshal(body, &res); err != nil || res.Status == nil {
-		return post{}, nil, &fetchError{class: "schema", err: errors.New("missing status")}
+		return post{}, nil, "", &fetchError{class: "schema", err: errors.New("missing status")}
 	}
-	p, err := res.Status.toPost(id)
+	want, repostID := id, ""
+	// リポストは元のポストより後にできるので、元のポストのIDは頼んだIDより小さい。
+	if allowRepost && res.Status.ID != id && statusIDPattern.MatchString(res.Status.ID) && newerID(id, res.Status.ID) {
+		want, repostID = res.Status.ID, id
+	}
+	p, err := res.Status.toPost(want)
 	if err != nil {
-		return post{}, nil, &fetchError{class: "schema", err: err}
+		return post{}, nil, "", &fetchError{class: "schema", err: err}
 	}
 	var quote *post
 	if res.Status.Quote != nil {
@@ -322,7 +347,7 @@ func (c *fxClient) Status(ctx context.Context, id string) (post, *post, error) {
 			quote = &q
 		}
 	}
-	return p, quote, nil
+	return p, quote, repostID, nil
 }
 
 // --- 返信の一覧 ---

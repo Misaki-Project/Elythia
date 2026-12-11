@@ -399,38 +399,30 @@ func (s *store) MarkProfileFeed(ctx context.Context, xUserID string, feed profil
 
 // ProfilePosts lists the stored posts of an account for one of the three lists.
 // 取得した分も購読で取り込んだ分も、アカウントIDで絞って新しい順に並べる。
+// 「ポスト」と「返信を含むポスト」にはその人のリポストも、リポストした時刻で
+// 混ぜる (Xと同じ)。「メディア」には混ぜない。中身を消した行は出さず、
+// 削除済み・非表示はモデレーターにだけ出す (withDeleted)。
 func (s *store) ProfilePosts(ctx context.Context, xUserID string, feed profileFeed, untilID string, withDeleted bool, limit int) ([]storedPost, error) {
-	filter := "reply_to_post_id IS NULL"
+	filter := "p.reply_to_post_id IS NULL"
 	switch feed {
 	case feedReplies:
 		filter = "true"
 	case feedMedia:
-		filter = "(jsonb_array_length(COALESCE(payload->'photos', '[]'::jsonb)) > 0 OR COALESCE((payload->>'hasVideo')::boolean, false))"
+		filter = "(jsonb_array_length(COALESCE(p.payload->'photos', '[]'::jsonb)) > 0 OR COALESCE((p.payload->>'hasVideo')::boolean, false))"
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT payload, state, deleted_at FROM xm_post
-		WHERE owner_id = $1 AND `+filter+` AND ($2 OR state = 'visible')
-		  AND ($3 = '' OR (posted_at, post_id) < (SELECT posted_at, post_id FROM xm_post WHERE post_id = $3))
-		ORDER BY posted_at DESC, post_id DESC
-		LIMIT $4
-	`, xUserID, withDeleted, untilID, limit)
-	if err != nil {
-		return nil, err
+	entries := `
+		SELECT p.post_id AS key, p.post_id, p.posted_at AS sort_at, NULL::text AS reposter_id
+		FROM xm_post p
+		WHERE p.owner_id = $1 AND ` + filter + ` AND ($2 OR p.state = 'visible') AND NOT p.content_purged`
+	if feed != feedMedia {
+		entries += `
+		UNION ALL
+		SELECT ` + repostKeySQL + `, r.post_id, r.reposted_at, r.reposter_id
+		FROM xm_repost r
+		JOIN xm_post p ON p.post_id = r.post_id
+		WHERE r.reposter_id = $1 AND ($2 OR p.state = 'visible') AND NOT p.content_purged`
 	}
-	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
-	out := []storedPost{}
-	for rows.Next() {
-		var raw []byte
-		var sp storedPost
-		if err := rows.Scan(&raw, &sp.State, &sp.DeletedAt); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(raw, &sp.Post); err != nil {
-			return nil, err
-		}
-		out = append(out, sp)
-	}
-	return out, rows.Err()
+	return s.listEntries(ctx, entries, untilID, limit, xUserID, withDeleted)
 }
 
 // --- 取りに行く ---
@@ -550,6 +542,20 @@ func (p *poller) FetchProfileFeed(ctx context.Context, xUserID, handle string, f
 		if err := p.store.SavePost(ctx, q.Author.ID, q, false, now); err != nil {
 			return err
 		}
+	}
+	// この人のリポスト (reposted_by がこの人) を記録する。返信先として一緒に返る
+	// 他人のポストは、並びの手掛かりにしない。
+	var items []listItem
+	for _, q := range posts {
+		switch {
+		case q.Author.ID == xUserID:
+			items = append(items, listItem{postID: q.ID, created: q.CreatedAt, known: true})
+		case q.RepostedByID == xUserID:
+			items = append(items, listItem{postID: q.ID, created: q.CreatedAt, repost: true, known: true})
+		}
+	}
+	if err := p.recordReposts(ctx, xUserID, items, now); err != nil {
+		return err
 	}
 	return p.store.MarkProfileFeed(ctx, xUserID, feed, "", now)
 }

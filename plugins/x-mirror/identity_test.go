@@ -36,7 +36,7 @@ func timelineIDs(t *testing.T, s *store, userID string) []string {
 	}
 	ids := []string{}
 	for _, p := range posts {
-		ids = append(ids, p.ID)
+		ids = append(ids, p.Post.ID)
 	}
 	slices.Sort(ids)
 	return ids
@@ -467,13 +467,22 @@ func TestMigrationMovesAccountsToIDs(t *testing.T) {
 			('14', 'carol', $4, $7, $7, false),
 			('15', 'alice_old', $5, $7, $8, true),
 			('16', 'zoe', $6, $7, $7, true),
+			-- alice が bob (購読先) のポストをリポストしたもの。
+			('21', 'alice', $11, $7, $7, true),
 			-- dan は前の人 (404) が手放し、今は別の人 (405) が使っている。
 			('17', 'dan', $9, $7, $8, false),
 			('18', 'dan', $10, $7, $7, false)`,
 			[]any{postJSON("11", "Alice", alice), postJSON("12", "carol", carol), postJSON("13", "bob", bob), postJSON("14", "carol", carol),
 				postJSON("15", "alice_old", alice), postJSON("16", "zoe", ""), t0, t0.Add(-time.Hour),
-				postJSON("17", "dan", "404"), postJSON("18", "dan", "405")}},
+				postJSON("17", "dan", "404"), postJSON("18", "dan", "405"), postJSON("21", "bob", bob)}},
 		{`INSERT INTO xm_reaction (post_id, user_id, reaction, created_at) VALUES ('11', 'u1', '👍', $1)`, []any{t0}},
+		// データを消して止めたときに、中身を空にして残した行 (migration 6 で印が付く) と、
+		// 作者名と本文が空でも画像のあるポスト (印は付かない)。
+		{`INSERT INTO xm_post (post_id, handle, payload, posted_at, fetched_at, in_timeline, state, hidden_reason) VALUES
+			('19', 'alice', $1, $3, $3, true, 'hidden', 'moderator'),
+			('20', 'alice', $2, $3, $3, true, 'visible', NULL)`,
+			[]any{`{"id":"19","author":{"id":"101","name":"","screenName":"alice"},"text":"","photos":[],"hasVideo":false,"sensitive":false,"counts":{"likes":0,"reposts":0,"replies":0,"quotes":0}}`,
+				`{"id":"20","author":{"id":"101","name":"","screenName":"alice"},"text":"","photos":[{"url":"https://pbs.twimg.com/media/x.jpg"}],"hasVideo":false,"sensitive":false,"counts":{"likes":0,"reposts":0,"replies":0,"quotes":0}}`, t0}},
 		{`INSERT INTO xm_block (handle, reason, blocked_by, blocked_at) VALUES ('bob', 'spam', 'mod', $1), ('nobody', '', 'mod', $1)`, []any{t0}},
 		{`INSERT INTO xm_profile_feed (handle, feed, fetched_at) VALUES ('alice', 'posts', $1)`, []any{t0}},
 	} {
@@ -510,10 +519,20 @@ func TestMigrationMovesAccountsToIDs(t *testing.T) {
 	if got := rows(`SELECT user_id, x_user_id FROM xm_subscription ORDER BY user_id, x_user_id`); !slices.Equal(got, []string{"u1=101", "u2=101", "u2=202"}) {
 		t.Fatalf("subscriptions = %v", got)
 	}
-	// 本人のポストは作者のIDで、リポストは一覧の持ち主のIDで持つ。作者のIDも持ち主も
-	// 分からないものは落ちる。
-	if got := rows(`SELECT post_id, owner_id FROM xm_post ORDER BY post_id`); !slices.Equal(got, []string{"11=101", "12=101", "13=202", "14=303", "15=101", "17=404", "18=405"}) {
+	// ポストは作者のIDで持ち、リポスト (alice が carol のポストを) は migration 6 で
+	// リポストの表へ移る。作者のIDも持ち主も分からないものは落ちる。
+	if got := rows(`SELECT post_id, owner_id FROM xm_post ORDER BY post_id`); !slices.Equal(got, []string{"11=101", "12=303", "13=202", "14=303", "15=101", "17=404", "18=405", "19=101", "20=101", "21=202"}) {
 		t.Fatalf("posts = %v", got)
+	}
+	if got := rows(`SELECT post_id, content_purged::text FROM xm_post WHERE post_id IN ('11', '19', '20') ORDER BY post_id`); !slices.Equal(got, []string{"11=false", "19=true", "20=false"}) {
+		t.Fatalf("purged = %v", got)
+	}
+	if got := rows(`SELECT reposter_id, post_id FROM xm_repost ORDER BY post_id`); !slices.Equal(got, []string{"101=12", "101=21"}) {
+		t.Fatalf("reposts = %v", got)
+	}
+	// リポストした元のポストは、作者も購読先なら、作者のタイムラインに残る。
+	if got := rows(`SELECT post_id, in_timeline::text FROM xm_post WHERE post_id IN ('12', '21') ORDER BY post_id`); !slices.Equal(got, []string{"12=false", "21=true"}) {
+		t.Fatalf("in timeline = %v", got)
 	}
 	if got := rows(`SELECT post_id, reaction FROM xm_reaction`); !slices.Equal(got, []string{"11=👍"}) {
 		t.Fatalf("reactions = %v", got)
@@ -540,7 +559,8 @@ func TestMigrationMovesAccountsToIDs(t *testing.T) {
 	if b, err := s.BlockedFor(ctx, bob, "bob_renamed"); err != nil || b == nil {
 		t.Fatalf("block = %+v, %v", b, err)
 	}
-	if posts, err := s.ProfilePosts(ctx, alice, feedReplies, "", false, 10); err != nil || len(posts) != 3 {
+	// alice のポスト 11・15・20 (隠した 19 は出ない) と、リポストした 12・21。
+	if posts, err := s.ProfilePosts(ctx, alice, feedReplies, "", false, 10); err != nil || len(posts) != 5 {
 		t.Fatalf("profile posts = %d, %v", len(posts), err)
 	}
 }

@@ -119,7 +119,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 						Xから一覧を取得できなかったため、Elythiaに取り込み済みのポストだけを表示しています。
 					</div>
 					<div v-if="posts.length === 0" :class="$style.empty">表示できるポストはありません。</div>
-					<XNote v-for="post in posts" :key="post.id" :post="post" :class="$style.post"/>
+					<XNote v-for="post in posts" :key="post.entryId ?? post.id" :post="post" :class="$style.post"/>
 					<div v-if="more" :class="$style.more">
 						<button class="_button" :class="$style.moreButton" :disabled="loadingMore" @click="loadMore">もっと見る</button>
 					</div>
@@ -381,7 +381,7 @@ async function loadMore(): Promise<void> {
 	const list = posts.value;
 	if (list == null || list.length === 0) return;
 	loadingMore.value = true;
-	await loadPosts(props.handle, feed.value, list[list.length - 1].id);
+	await loadPosts(props.handle, feed.value, list[list.length - 1].entryId ?? list[list.length - 1].id);
 	loadingMore.value = false;
 }
 

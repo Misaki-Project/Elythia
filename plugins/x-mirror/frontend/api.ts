@@ -26,6 +26,10 @@ export type XPost = {
 	state: 'visible' | 'deleted' | 'hidden';
 	quote?: XPost;
 	reactions?: LocalReactions;
+	// 一覧でだけ付く。entryId は一覧の中で一意な値で、続きを読むときに渡す
+	// (リポストは元のポストと別の値になる)。
+	entryId?: string;
+	repostedBy?: { xUserId: string; handle: string; name: string };
 };
 
 // FxTwitter から取れた項目だけが入る。固定ポストと関連アカウントは取れないので無い。

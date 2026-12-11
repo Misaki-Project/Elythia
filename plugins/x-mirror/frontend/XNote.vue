@@ -11,6 +11,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 <article v-else :class="[$style.root, { [$style.inner]: inner, [$style.detailed]: detailed }]" :data-x-post="post.id">
 	<div v-if="state === 'deleted'" :class="$style.modNote"><i class="ti ti-shield"></i> 削除済み(モデレーターにだけ表示)</div>
 	<div v-else-if="state === 'hidden'" :class="$style.modNote"><i class="ti ti-shield"></i> 非表示(モデレーターにだけ表示)</div>
+	<div v-if="post.repostedBy && !inner" :class="$style.repostedBy" data-testid="x-post-reposted-by">
+		<i class="ti ti-repeat"></i>
+		<MkA :to="profilePath(post.repostedBy.handle)">@{{ post.repostedBy.handle }}</MkA>
+		がリポスト
+	</div>
 	<div v-if="post.replyToHandle && !inner && !hideReplyTo" :class="$style.replyTo">
 		<i class="ti ti-arrow-back-up"></i>
 		<MkA v-if="post.replyToId" :to="postPath(post.replyToId)">@{{ post.replyToHandle }}</MkA>
@@ -128,7 +133,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 // 画像の並べ方は fxtwitter-preview と揃える(x-mirror は preview を必須にしている)。
 import FxMediaGrid from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import XMedia from './XMedia.vue';
-import { api, fetchMediaBlob, linkParts, openMedia, postPath, profilePath, quickReactions, shortCount as short, viewer } from './api.js';
+import { XMirrorApiError, api, fetchMediaBlob, linkParts, openMedia, postPath, profilePath, quickReactions, shortCount as short, viewer } from './api.js';
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import type { LocalReactions, XPost } from './api.js';
 import { MkA, MkTime } from '@/plugin-api.js';
@@ -283,9 +288,17 @@ async function setHidden(hidden: boolean): Promise<void> {
 	try {
 		await api('admin/posts/visibility', { postId: props.post.id, hidden });
 		state.value = hidden ? 'hidden' : 'visible';
-		done.value = hidden ? '非表示にしました' : '表示に戻しました';
-	} catch {
-		error.value = '変更できませんでした';
+		// 取得を止めたときに中身を消したポストは、サーバーが取り直してから戻す。
+		// 手元の表示は空のままなので、開き直すよう伝える。
+		const emptied = !hidden && props.post.author.name === '' && props.post.text === '';
+		done.value = hidden ? '非表示にしました' : emptied ? '中身を取り直して表示に戻しました。開き直すと出ます' : '表示に戻しました';
+	} catch (err) {
+		const reasons: Record<string, string> = {
+			ACCOUNT_BLOCKED: '作者の取得を止めているため、中身を取り直せません。取得を再開してから戻してください',
+			NO_SUCH_POST: 'Xでこのポストが見つからないため、表示に戻せません',
+			FETCH_UNAVAILABLE: 'いまは中身を取り直せないため、表示に戻せません。しばらくしてからやり直してください',
+		};
+		error.value = (err instanceof XMirrorApiError ? reasons[err.code] : undefined) ?? '変更できませんでした';
 	}
 }
 
@@ -340,6 +353,16 @@ async function copyLink(): Promise<void> {
 	margin-bottom: 8px;
 	font-size: 0.85em;
 	color: var(--MI_THEME-error);
+}
+
+.repostedBy {
+	margin: 0 0 8px 72px;
+	font-size: 0.85em;
+	color: var(--MI_THEME-renote);
+
+	@container (max-width: 500px) {
+		margin-left: 54px;
+	}
 }
 
 .replyTo {

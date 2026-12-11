@@ -37,6 +37,9 @@ type post struct {
 	QuoteID       string    `json:"quoteId,omitempty"`
 	Counts        counts    `json:"counts"`
 	Sensitive     bool      `json:"sensitive"`
+	// RepostedByID is who reposted this post, when it came in a timeline as a
+	// repost (FxTwitter の reposted_by)。保存しない (リポストは xm_repost に持つ)。
+	RepostedByID string `json:"-"`
 }
 
 type author struct {

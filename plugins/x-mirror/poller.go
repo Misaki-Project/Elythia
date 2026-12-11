@@ -88,8 +88,10 @@ func (p *poller) pollFailed(ctx context.Context, account dueAccount, err error, 
 // fetchedStatus is a post fetched one by one from a feed, kept until the whole
 // feed is known to be the account's.
 type fetchedStatus struct {
-	post  post
-	quote *post
+	post     post
+	quote    *post
+	index    int    // 一覧の中の位置
+	repostID string // 「RT @…」の形なら、リポスト自体のID
 }
 
 func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.Time) error {
@@ -157,22 +159,33 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 			profile = &a
 		}
 	}
+	heads, err := p.store.PostHeads(ctx, ids)
+	if err != nil {
+		return err
+	}
+	// items は一覧の順 (新しい順) に、リポストの時刻を見積もるための手掛かりを持つ。
+	items := make([]listItem, len(ids))
 	fetched := 0
 	stopReason := error(nil)
 	var fromFeed []fetchedStatus
-	for _, id := range ids {
+	for i, id := range ids {
+		// 保存済みのものは取りに行かない。作者が本人でなければ、本人のリポスト
+		// (フィードの、元のポストへのリンクの形) として記録する。
+		if h, ok := heads[id]; ok {
+			// リポスト自体のIDが分かっているもの (自分のポストのリポストも) は、その時刻を使う。
+			item := listItem{postID: h.PostID, created: h.PostedAt, repost: h.AuthorID != account.XUserID, known: true}
+			if at, ok := snowflakeTime(h.RepostID); ok {
+				item.repostID, item.exact = h.RepostID, &at
+			}
+			items[i] = item
+			continue
+		}
 		if fetched == p.cfg.NewPostsPerPoll {
 			break
 		}
-		exists, err := p.store.HasPost(ctx, id)
-		if err != nil {
-			return err
-		}
-		if exists {
-			continue
-		}
-		// 返信を含むタイムラインから取った分は、IDで引いた一覧なのでこの人のもので、
-		// ポストの中身まで手元にある。status を取りに行かない (fxtwitter-preview の枠も使わない)。
+		// 返信を含むタイムラインから取った分は、IDで引いた一覧なのでこの人のもの
+		// (と、この人のリポスト) で、ポストの中身まで手元にある。status を取りに
+		// 行かない (fxtwitter-preview の枠も使わない)。
 		if got, ok := prefetched[id]; ok {
 			fetched++
 			if q, ok := quotedByID[got.QuoteID]; ok {
@@ -180,10 +193,12 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 					return err
 				}
 			}
-			if err := p.store.SavePost(ctx, account.XUserID, got, true, now); err != nil {
+			repost := got.Author.ID != account.XUserID
+			if err := p.store.SavePost(ctx, got.Author.ID, got, !repost, now); err != nil {
 				return err
 			}
 			own(got)
+			items[i] = listItem{postID: id, created: got.CreatedAt, repost: repost, known: true}
 			continue
 		}
 		decision, err := p.lender.Borrow(ctx, "poll")
@@ -199,7 +214,7 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 			break
 		}
 		fetched++
-		got, quote, err := p.client.Status(ctx, id)
+		got, quote, repostID, err := p.client.FeedStatus(ctx, id)
 		if err != nil {
 			if stop := p.handle429(ctx, err); stop != nil {
 				stopReason = stop
@@ -208,7 +223,7 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 			p.log.Info("x-mirror skipped a post", "postId", id, "class", errorClass(err))
 			continue
 		}
-		fromFeed = append(fromFeed, fetchedStatus{post: got, quote: quote})
+		fromFeed = append(fromFeed, fetchedStatus{post: got, quote: quote, index: i, repostID: repostID})
 	}
 	// ハンドルで引いたフィードに、そのハンドルを名乗る別の人(別のID)のポストが
 	// あれば、ハンドルは別の人に渡っている。何も取り込まずにIDで引き直す。
@@ -235,10 +250,21 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 				return err
 			}
 		}
-		if err := p.store.SavePost(ctx, account.XUserID, f.post, true, now); err != nil {
+		// 作者が本人でないもの (元のポストへのリンクの形) と、リポスト自体のIDを
+		// 指していたもの (「RT @…」の形) は、本人のリポスト。ポストは作者のものとして保存する。
+		repost := f.repostID != "" || f.post.Author.ID != account.XUserID
+		if err := p.store.SavePost(ctx, f.post.Author.ID, f.post, !repost, now); err != nil {
 			return err
 		}
 		own(f.post)
+		item := listItem{postID: f.post.ID, created: f.post.CreatedAt, repost: repost, known: true}
+		if at, ok := snowflakeTime(f.repostID); ok {
+			item.repostID, item.exact = f.repostID, &at
+		}
+		items[f.index] = item
+	}
+	if err := p.recordReposts(ctx, account.XUserID, items, now); err != nil {
+		return err
 	}
 	// 全部を取り切れなかったときは最新の印を進めない(次の回に同じフィードから続きを取る)。
 	if stopReason != nil {

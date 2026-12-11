@@ -18,6 +18,10 @@ const (
 	// handleLookupRefresh is how long a handle→ID answer is trusted before
 	// asking FxTwitter again.
 	handleLookupRefresh = 12 * time.Hour
+	// handleMissingRefresh is how long "no such account" is trusted. FxTwitter
+	// の名前での問い合わせは、実在するアカウントにも一時的に404を返すことがある
+	// ので、「無い」は短い間だけ信じる。
+	handleMissingRefresh = 10 * time.Minute
 	// identityRefresh is how often a subscribed account's current handle is
 	// checked by ID even when nothing looked wrong. フィードはハンドルで引くので、
 	// 改名した人が何も投稿しないと、気付く手掛かりがこれしか無い。
@@ -27,6 +31,14 @@ const (
 type handleLookup struct {
 	XUserID   string // 空なら、Xに無かった
 	CheckedAt time.Time
+}
+
+// fresh reports whether the answer can be used without asking again.
+func (l handleLookup) fresh(now time.Time) bool {
+	if l.XUserID == "" {
+		return now.Sub(l.CheckedAt) < handleMissingRefresh
+	}
+	return now.Sub(l.CheckedAt) < handleLookupRefresh
 }
 
 func (l handleLookup) answer() (string, error) {
@@ -110,7 +122,7 @@ func (p *poller) resolveHandle(ctx context.Context, handle, scope string, now ti
 	if err != nil {
 		return "", err
 	}
-	if cached != nil && now.Sub(cached.CheckedAt) < handleLookupRefresh {
+	if cached != nil && cached.fresh(now) {
 		return cached.answer()
 	}
 	stale := func() (string, error) {
@@ -144,6 +156,13 @@ func (p *poller) resolveHandle(ctx context.Context, handle, scope string, now ti
 	case p.handle429(ctx, err) != nil:
 		return stale()
 	case errorClass(err) == "not_found":
+		// 前にこの名前のIDを知っていれば、名前での問い合わせが落ちているだけかも
+		// しれないので、IDで引いて、その人がまだこの名前を使っているかを確かめる。
+		if cached != nil && cached.XUserID != "" {
+			if id, ok, err := p.stillUses(ctx, cached.XUserID, handle, scope, now); err != nil || ok {
+				return id, err
+			}
+		}
 		if err := p.store.MarkHandleMissing(ctx, handle, now); err != nil {
 			return "", err
 		}
@@ -151,6 +170,27 @@ func (p *poller) resolveHandle(ctx context.Context, handle, scope string, now ti
 	}
 	p.log.Info("x-mirror could not look up a handle", "handle", handle, "class", errorClass(err))
 	return stale()
+}
+
+// stillUses checks by ID whether xUserID still uses handle. 確かめられなかった
+// ときは ok を false にし、呼び出し側は名前での答え (404) を使う。
+func (p *poller) stillUses(ctx context.Context, xUserID, handle, scope string, now time.Time) (string, bool, error) {
+	if ok, err := p.spend(ctx, scope, now); err != nil || !ok {
+		return "", false, err
+	}
+	got, err := p.client.ProfileByID(ctx, xUserID)
+	if err != nil {
+		_ = p.handle429(ctx, err)
+		return "", false, nil
+	}
+	if err := p.saveFetchedProfile(ctx, got, now); err != nil {
+		return "", false, err
+	}
+	if normalizedScreenName(got.ScreenName) != handle {
+		return "", false, nil
+	}
+	p.log.Info("x-mirror kept a handle that FxTwitter could not look up by name", "handle", handle, "xUserId", xUserID)
+	return xUserID, true, nil
 }
 
 // knownID returns the ID handle was last seen with, however old. 取りに行かない。

@@ -224,4 +224,38 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	ALTER TABLE xm_block DROP CONSTRAINT xm_block_pkey;
 	CREATE UNIQUE INDEX xm_block_account_idx ON xm_block (x_user_id) WHERE x_user_id IS NOT NULL;
 	CREATE UNIQUE INDEX xm_block_handle_idx ON xm_block (handle) WHERE x_user_id IS NULL;
+`}, {Version: 6, SQL: `
+	-- データを消して取得を止めたとき、モデレーターが隠した行だけは中身を消して残す。
+	-- その行に印を付け、再表示の前に取り直す(中身の空の行を表示しない)。
+	ALTER TABLE xm_post ADD COLUMN content_purged boolean NOT NULL DEFAULT false;
+	-- 印の無かった版で中身を消した行は、消したときの形(作者名・本文・画像が空で、
+	-- 数がすべて0)で見分ける。
+	UPDATE xm_post SET content_purged = true
+	WHERE payload->'author'->>'name' = '' AND payload->>'text' = ''
+	  AND payload->'photos' = '[]'::jsonb AND NOT COALESCE((payload->>'hasVideo')::boolean, false)
+	  AND payload->'counts' = '{"likes":0,"reposts":0,"replies":0,"quotes":0}'::jsonb;
+
+	-- リポストは、誰が(reposter_id)・どのポストを(post_id)・いつリポストしたかで持つ。
+	-- ポストそのものは xm_post に、投稿IDで1行だけ持つ(持ち主は作者)。リポスト自体の
+	-- IDは、FxTwitter が返したとき(フィードの「RT @…」の形)だけ持つ。
+	CREATE TABLE xm_repost (
+		reposter_id text NOT NULL CHECK (reposter_id ~ '^[0-9]{1,20}$'),
+		post_id text NOT NULL REFERENCES xm_post (post_id) ON DELETE CASCADE,
+		repost_id text CHECK (repost_id ~ '^[0-9]{2,20}$'),
+		reposted_at timestamptz NOT NULL,
+		fetched_at timestamptz NOT NULL,
+		PRIMARY KEY (reposter_id, post_id)
+	);
+	CREATE INDEX xm_repost_timeline_idx ON xm_repost (reposter_id, reposted_at DESC);
+	CREATE INDEX xm_repost_post_idx ON xm_repost (post_id);
+	-- これまでは、リポストを、リポストした人のタイムラインのポスト(作者と違う持ち主)
+	-- として持っていた。リポストの表へ移し、ポストの持ち主を作者に戻す。リポストした
+	-- 時刻は分からないので、ポストの時刻にする。作者も購読先なら、作者のタイムライン
+	-- にも入っていたとみなす(作者の巡回で見ていても、持ち主は先に保存した側のままだった)。
+	INSERT INTO xm_repost (reposter_id, post_id, reposted_at, fetched_at)
+	SELECT owner_id, post_id, posted_at, fetched_at FROM xm_post
+	WHERE in_timeline AND payload->'author'->>'id' ~ '^[0-9]{1,20}$' AND owner_id <> payload->'author'->>'id';
+	UPDATE xm_post p SET owner_id = p.payload->'author'->>'id',
+		in_timeline = EXISTS (SELECT 1 FROM xm_account a WHERE a.x_user_id = p.payload->'author'->>'id')
+	WHERE p.post_id IN (SELECT post_id FROM xm_repost);
 `}}

@@ -98,7 +98,10 @@ func (s *store) Block(ctx context.Context, xUserID, handle, reason, actor string
 				'author', jsonb_build_object('id', COALESCE(payload->'author'->'id', '""'::jsonb), 'name', '', 'screenName', payload->'author'->'screenName'),
 				'text', '', 'photos', '[]'::jsonb, 'hasVideo', false, 'sensitive', false,
 				'counts', jsonb_build_object('likes', 0, 'reposts', 0, 'replies', 0, 'quotes', 0)
-			) WHERE owner_id = $1 AND state = 'hidden' AND hidden_reason = 'moderator'`,
+			), content_purged = true WHERE owner_id = $1 AND state = 'hidden' AND hidden_reason = 'moderator'`,
+			// この人のリポストの記録も消す (この人のポストへの他人のリポストは、
+			// ポストを消したときに一緒に消える)。
+			`DELETE FROM xm_repost WHERE reposter_id = $1`,
 			`DELETE FROM xm_profile WHERE x_user_id = $1`,
 			`DELETE FROM xm_profile_feed WHERE x_user_id = $1`,
 		} {
@@ -200,6 +203,11 @@ func (srv *server) adminPostVisibility(req plugin.Request) (any, error) {
 	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) {
 		return nil, badRequest("invalid postId")
 	}
+	if !body.Hidden {
+		if err := srv.refetchPurged(req.Context(), body.PostID); err != nil {
+			return nil, err
+		}
+	}
 	err := srv.store.SetPostHidden(req.Context(), body.PostID, req.UserID(), body.Hidden, time.Now())
 	if errors.Is(err, errNotFound) {
 		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "no post to change", "NO_SUCH_POST")
@@ -221,6 +229,33 @@ func (srv *server) adminPostVisibility(req plugin.Request) (any, error) {
 	}
 	srv.modlogEntry(req, entry)
 	return nil, nil
+}
+
+// refetchPurged fetches the content of a post again when a purging block
+// emptied it. 中身が空のまま表示に戻さないよう、取り直せなければ戻さない。
+func (srv *server) refetchPurged(ctx context.Context, postID string) error {
+	stored, err := srv.store.Post(ctx, postID)
+	if err != nil || stored == nil || !stored.Purged {
+		return err
+	}
+	// 作者の取得をまだ止めていれば、取り直せない (止めたアカウントのポストは保存しない)。
+	author := stored.Post.Author
+	if b, err := srv.store.BlockedFor(ctx, author.ID, normalizedScreenName(author.ScreenName)); err != nil {
+		return err
+	} else if b != nil {
+		return plugin.NewCodedStatusError(http.StatusConflict, "fetching the author's posts is blocked", "ACCOUNT_BLOCKED")
+	}
+	fetched, err := srv.poller.FetchForDetail(ctx, postID, time.Now())
+	if err != nil && !errors.Is(err, errFetchUnavailable) {
+		return err
+	}
+	if fetched == nil {
+		if err == nil && srv.poller.cfg.ExternalFetchEnabled {
+			return plugin.NewCodedStatusError(http.StatusNotFound, "the post is gone from X", "NO_SUCH_POST")
+		}
+		return plugin.NewCodedStatusError(http.StatusServiceUnavailable, "could not fetch the post again now", "FETCH_UNAVAILABLE")
+	}
+	return nil
 }
 
 // mediaCount is how many photos and videos the post has (動画は 1 件まで持つ)。

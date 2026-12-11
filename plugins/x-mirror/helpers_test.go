@@ -130,6 +130,9 @@ type fakeX struct {
 	renamed  map[string]string // ID → 今のハンドル (改名した人)
 	owner    map[string]string // ハンドル → 今使っている人のID (別の人に渡ったもの)
 	missing  map[string]bool   // Xに無いハンドル
+	// nameDown makes every profile lookup by handle answer 404, the way
+	// FxTwitter did for a while (IDでの問い合わせは答える)。
+	nameDown bool
 }
 
 func newFakeX() *fakeX {
@@ -193,6 +196,9 @@ func (x *fakeX) client() *http.Client {
 		url := x.translate(raw)
 		x.requests = append(x.requests, url)
 		x.raw = append(x.raw, raw)
+		if rest, ok := strings.CutPrefix(raw, profileEndpoint); ok && x.nameDown && !strings.HasPrefix(rest, "id:") && strings.HasSuffix(rest, "?about_account=1") {
+			return response(404, "application/json", `{"code":404,"message":"User not found"}`), nil
+		}
 		for _, key := range []string{raw, url} {
 			if code, ok := x.status[key]; ok {
 				res := response(code, "application/json", `{}`)
@@ -260,6 +266,13 @@ func replyTo(handle, id string) statusOpt {
 	return func(m map[string]any) {
 		m["replying_to"] = handle
 		m["replying_to_status"] = id
+	}
+}
+
+// repostedBy marks a status as a repost by handle, as FxTwitter's timelines do.
+func repostedBy(handle string) statusOpt {
+	return func(m map[string]any) {
+		m["reposted_by"] = map[string]any{"id": xid(handle), "name": strings.ToUpper(handle), "screen_name": handle}
 	}
 }
 
