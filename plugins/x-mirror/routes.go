@@ -48,6 +48,9 @@ type postDTO struct {
 	State     string          `json:"state"`
 	Quote     *postDTO        `json:"quote,omitempty"`
 	Reactions *localReactions `json:"reactions,omitempty"`
+	// ContentPurged tells moderators that a purging block emptied the content
+	// (表示に戻すと取り直す)。
+	ContentPurged bool `json:"contentPurged,omitempty"`
 	// EntryID and RepostedBy are set in lists. EntryID は一覧の中で一意な値で、
 	// 続きを読むときの untilId に使う (リポストは元のポストのIDと別になる)。
 	EntryID    string    `json:"entryId,omitempty"`
@@ -430,6 +433,7 @@ func (srv *server) show(req plugin.Request) (any, error) {
 		return map[string]any{"post": &postDTO{post: post{ID: id}, State: stored.State}}, nil
 	}
 	main := publicPost(stored.Post, stored.State)
+	main.ContentPurged = stored.Purged
 	if err := srv.attachQuote(ctx, main, moderator); err != nil {
 		return nil, err
 	}

@@ -29,6 +29,8 @@ export type XPost = {
 	// 一覧でだけ付く。entryId は一覧の中で一意な値で、続きを読むときに渡す
 	// (リポストは元のポストと別の値になる)。
 	entryId?: string;
+	// 詳細でだけ付く。取得を止めたときに中身を消したポスト (モデレーターに見える)。
+	contentPurged?: boolean;
 	repostedBy?: { xUserId: string; handle: string; name: string };
 };
 

@@ -4,13 +4,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <template>
-<article v-if="state !== 'visible' && post.text === ''" :class="[$style.root, $style.gone, { [$style.inner]: inner }]">
+<article v-if="state !== 'visible' && post.text === '' && !isModerator" :class="[$style.root, $style.gone, { [$style.inner]: inner }]">
 	<template v-if="state === 'hidden'"><i class="ti ti-eye-off"></i> このポストはモデレーターによって非表示にされています</template>
 	<template v-else><i class="ti ti-trash"></i> このポストは削除されました</template>
 </article>
 <article v-else :class="[$style.root, { [$style.inner]: inner, [$style.detailed]: detailed }]" :data-x-post="post.id">
 	<div v-if="state === 'deleted'" :class="$style.modNote"><i class="ti ti-shield"></i> 削除済み(モデレーターにだけ表示)</div>
-	<div v-else-if="state === 'hidden'" :class="$style.modNote"><i class="ti ti-shield"></i> 非表示(モデレーターにだけ表示)</div>
+	<div v-else-if="state === 'hidden'" :class="$style.modNote">
+		<i class="ti ti-shield"></i> 非表示(モデレーターにだけ表示)
+		<template v-if="post.contentPurged">。取得を止めたときに中身を消しました。表示に戻すと、Xから取り直します</template>
+	</div>
 	<div v-if="post.repostedBy && !inner" :class="$style.repostedBy" data-testid="x-post-reposted-by">
 		<i class="ti ti-repeat"></i>
 		<MkA :to="profilePath(post.repostedBy.handle)">@{{ post.repostedBy.handle }}</MkA>
@@ -290,7 +293,7 @@ async function setHidden(hidden: boolean): Promise<void> {
 		state.value = hidden ? 'hidden' : 'visible';
 		// 取得を止めたときに中身を消したポストは、サーバーが取り直してから戻す。
 		// 手元の表示は空のままなので、開き直すよう伝える。
-		const emptied = !hidden && props.post.author.name === '' && props.post.text === '';
+		const emptied = !hidden && props.post.contentPurged === true;
 		done.value = hidden ? '非表示にしました' : emptied ? '中身を取り直して表示に戻しました。開き直すと出ます' : '表示に戻しました';
 	} catch (err) {
 		const reasons: Record<string, string> = {

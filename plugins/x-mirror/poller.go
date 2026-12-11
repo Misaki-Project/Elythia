@@ -165,6 +165,7 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 	}
 	// items は一覧の順 (新しい順) に、リポストの時刻を見積もるための手掛かりを持つ。
 	items := make([]listItem, len(ids))
+	var ownStored []string
 	fetched := 0
 	stopReason := error(nil)
 	var fromFeed []fetchedStatus
@@ -172,12 +173,18 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 		// 保存済みのものは取りに行かない。作者が本人でなければ、本人のリポスト
 		// (フィードの、元のポストへのリンクの形) として記録する。
 		if h, ok := heads[id]; ok {
-			// リポスト自体のIDが分かっているもの (自分のポストのリポストも) は、その時刻を使う。
-			item := listItem{postID: h.PostID, created: h.PostedAt, repost: h.AuthorID != account.XUserID, known: true}
+			// リポスト自体のIDとして記録したもの (自分のポストのリポストも) はリポストで、
+			// その時刻を使う。
+			item := listItem{postID: h.PostID, created: h.PostedAt, repost: h.RepostID != "" || h.AuthorID != account.XUserID, known: true}
 			if at, ok := snowflakeTime(h.RepostID); ok {
 				item.repostID, item.exact = h.RepostID, &at
 			}
 			items[i] = item
+			// 本人のポストが、ほかの購読先のリポストなどで先に (タイムラインの外として)
+			// 保存されていたら、本人の一覧に出てきたのでタイムラインに入れる。
+			if !item.repost {
+				ownStored = append(ownStored, h.PostID)
+			}
 			continue
 		}
 		if fetched == p.cfg.NewPostsPerPoll {
@@ -262,6 +269,9 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 			item.repostID, item.exact = f.repostID, &at
 		}
 		items[f.index] = item
+	}
+	if err := p.store.MarkInTimeline(ctx, account.XUserID, ownStored); err != nil {
+		return err
 	}
 	if err := p.recordReposts(ctx, account.XUserID, items, now); err != nil {
 		return err

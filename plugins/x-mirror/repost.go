@@ -41,9 +41,10 @@ type listItem struct {
 // repostTimes estimates when each entry got its place in the list.
 //
 // ポストはポストの時刻、IDの分かるリポストはその時刻。分からないリポストは、
-// すぐ下 (古い側) の項目の時刻を下限とし、元のポストの時刻より前にはしない。
+// すぐ下 (古い側) の項目より後 (1ミリ秒後) とし、元のポストの時刻より前にはしない。
 // 一覧はこの時刻の順に並んでいるので、下の項目より古くはなく、どの項目にも当たる
-// 下限から見積もると、最初にまとめて取り込んだときも並びが崩れない。
+// 下限から見積もると、最初にまとめて取り込んだときも並びが崩れない。下の項目と
+// 同じ時刻にすると、同じ時刻の並びが一覧のキーの順になり、一覧と逆になりうる。
 func repostTimes(items []listItem) []time.Time {
 	out := make([]time.Time, len(items))
 	var below time.Time
@@ -56,8 +57,8 @@ func repostTimes(items []listItem) []time.Time {
 		switch {
 		case it.exact != nil:
 			at = *it.exact
-		case it.repost && below.After(at):
-			at = below
+		case it.repost && !at.After(below):
+			at = below.Add(time.Millisecond)
 		}
 		out[i] = at
 		below = at

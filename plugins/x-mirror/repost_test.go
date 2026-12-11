@@ -42,7 +42,9 @@ func TestRepostTimesFollowTheListOrder(t *testing.T) {
 		{created: t0.Add(-6 * time.Hour), known: true},
 		{repost: true, created: t0.Add(-10 * time.Hour), known: true}, // 下に何も無ければ元のポストの時刻
 	})
-	want := []time.Time{t0.Add(-time.Hour), t0.Add(-time.Hour), exact, t0.Add(-4 * time.Hour), {}, t0.Add(-4 * time.Hour),
+	// 下の項目と同じ時刻にはせず、1ミリ秒後にする (同じ時刻だと一覧と逆に並びうる)。
+	ms := time.Millisecond
+	want := []time.Time{t0.Add(-time.Hour + ms), t0.Add(-time.Hour), exact, t0.Add(-4*time.Hour + ms), {}, t0.Add(-4 * time.Hour),
 		t0.Add(-2 * time.Hour), t0.Add(-6 * time.Hour), t0.Add(-10 * time.Hour)}
 	for i := range want {
 		if !got[i].Equal(want[i]) {
@@ -121,7 +123,8 @@ func TestPollRecordsRepostsFromTheFeed(t *testing.T) {
 	x.feeds["alice"] = []string{"1600", rtID, selfRT, "3000", "1500", "2900"}
 	x.statuses["1600"] = statusJSON(t, statusMap("bob", "1600", "reposted later", at(base.Add(-3*time.Hour))))
 	x.statuses["2900"] = statusJSON(t, statusMap("alice", "2900", "own", at(base.Add(-time.Hour))))
-	want = append([]string{want[0], "r" + alice + "_1600 by @alice"}, want[1], want[2], "2900", want[3], want[4])
+	// 1600 は一覧の先頭なので、すぐ下の「RT @…」(IDの分かるリポスト) の後に並ぶ。
+	want = append([]string{"r" + alice + "_1600 by @alice"}, want[0], want[1], want[2], "2900", want[3], want[4])
 	statuses := x.count(statusEndpoint) + 2
 	lastActive(t, s, "u1", now.Add(3*time.Hour))
 	if err := p.RunDue(ctx, now.Add(3*time.Hour)); err != nil {
@@ -134,8 +137,8 @@ func TestPollRecordsRepostsFromTheFeed(t *testing.T) {
 		t.Fatalf("timeline after the next poll = %v, want %v", got, want)
 	}
 	var later time.Time
-	if err := s.db.QueryRow(`SELECT reposted_at FROM xm_repost WHERE post_id = '1600'`).Scan(&later); err != nil || !later.Equal(repostedAt) {
-		t.Fatalf("estimated = %v, want %v (%v)", later, repostedAt, err)
+	if err := s.db.QueryRow(`SELECT reposted_at FROM xm_repost WHERE post_id = '1600'`).Scan(&later); err != nil || !later.Equal(repostedAt.Add(time.Millisecond)) {
+		t.Fatalf("estimated = %v, want just after %v (%v)", later, repostedAt, err)
 	}
 	// IDの分からない経路で同じリポストを見ても、分かったIDは消さない
 	// (消すと、次の回にリポスト自体のIDをまた取りに行く)。
@@ -357,6 +360,11 @@ func TestRevealFetchesAPurgedPostAgain(t *testing.T) {
 	if got, _ := e.store.Post(ctx, "1001"); got == nil || !got.Purged || got.State != "hidden" {
 		t.Fatalf("purged row = %+v", got)
 	}
+	// モデレーターには、中身を消したことを伝える (表示に戻すと取り直す)。
+	show := plugintest.Request{UserID: "mod", Moderator: true, Body: `{"postId":"1001"}`}
+	if post := e.call(t, "POST /show", show)["post"].(map[string]any); post["contentPurged"] != true || post["state"] != "hidden" {
+		t.Fatalf("show = %v", post)
+	}
 
 	// 取り直せないあいだは、表示に戻さない。
 	e.api.paused = true
@@ -378,6 +386,9 @@ func TestRevealFetchesAPurgedPostAgain(t *testing.T) {
 	got, _ := e.store.Post(ctx, "1001")
 	if got.State != "visible" || got.Purged || got.Post.Text != "back again" || got.Post.Author.Name == "" {
 		t.Fatalf("revealed = %+v", got)
+	}
+	if post := e.call(t, "POST /show", show)["post"].(map[string]any); post["contentPurged"] != nil {
+		t.Fatalf("show after reveal = %v", post)
 	}
 }
 
@@ -450,5 +461,69 @@ func TestMissingHandlesAreTrustedOnlyBriefly(t *testing.T) {
 	x.renamed[xid("hana")] = "hana_new"
 	if _, err := p.resolveHandle(ctx, "hana", "feed", now); err != errNoSuchAccount {
 		t.Fatalf("renamed away = %v", err)
+	}
+}
+
+func TestAuthorsPollPutsRepostedPostsIntoTheirTimeline(t *testing.T) {
+	x := newFakeX()
+	p, s := newTestPoller(t, x, &fakeAPI{grants: -1})
+	ctx := context.Background()
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	approvedAccount(t, s, "alice", nil, "u1")
+	approvedAccount(t, s, "carol", nil, "u2")
+	lastActive(t, s, "u1", now)
+	lastActive(t, s, "u2", now)
+	// alice が carol のポストをリポストし、carol より先に alice を巡回した。
+	x.feeds["alice"] = []string{"8100"}
+	x.feeds["carol"] = []string{"8100"}
+	x.statuses["8100"] = statusJSON(t, statusMap("carol", "8100", "by carol", at(now.Add(-time.Hour))))
+	due := dueFor("alice")
+	if err := p.pollAccount(ctx, due, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := timelineEntries(t, s, "u2", "", 10); len(got) != 0 {
+		t.Fatalf("carol's timeline before her poll = %v", got)
+	}
+	// carol の巡回で自分の一覧に出てきたら、保存済みでも carol のタイムラインに入れる。
+	if err := p.pollAccount(ctx, dueFor("carol"), now); err != nil {
+		t.Fatal(err)
+	}
+	if got := timelineEntries(t, s, "u2", "", 10); !slices.Equal(got, []string{"8100"}) {
+		t.Fatalf("carol's timeline = %v", got)
+	}
+	// alice の一覧ではリポストのまま (alice の巡回では、タイムラインに入れない)。
+	if _, err := s.db.Exec(`UPDATE xm_post SET in_timeline = false WHERE post_id = '8100'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.pollAccount(ctx, due, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := timelineEntries(t, s, "u2", "", 10); len(got) != 0 {
+		t.Fatalf("alice's poll put carol's post into her timeline: %v", got)
+	}
+}
+
+func TestEntriesAtTheSameTimeFollowTheirKeys(t *testing.T) {
+	s := newStore(migratedDB(t))
+	ctx := context.Background()
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	approvedAccount(t, s, "alice", nil, "u1")
+	alice := xid("alice")
+	if err := s.SavePost(ctx, alice, testPost("alice", "6100", now), true, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SavePost(ctx, xid("bob"), testPost("bob", "6050", now.Add(-time.Hour)), false, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordRepost(ctx, alice, "6050", "", now, now); err != nil {
+		t.Fatal(err)
+	}
+	// 同じ時刻なら一覧のキーの順。続きを読む位置もキーで決まるので、ずれない。
+	want := []string{"r" + alice + "_6050 by @alice", "6100"}
+	if got := timelineEntries(t, s, "u1", "", 10); !slices.Equal(got, want) {
+		t.Fatalf("timeline = %v", got)
+	}
+	if got := timelineEntries(t, s, "u1", "r"+alice+"_6050", 10); !slices.Equal(got, want[1:]) {
+		t.Fatalf("next page = %v", got)
 	}
 }

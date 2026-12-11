@@ -545,6 +545,15 @@ func (s *store) RecordRepost(ctx context.Context, reposterID, postID, repostID s
 	return err
 }
 
+// MarkInTimeline puts already stored posts of ownerID into its timeline.
+func (s *store) MarkInTimeline(ctx context.Context, ownerID string, postIDs []string) error {
+	if len(postIDs) == 0 {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE xm_post SET in_timeline = true WHERE owner_id = $1 AND post_id = ANY($2) AND NOT in_timeline`, ownerID, postIDs)
+	return err
+}
+
 // storedHead is what the poller needs to know about a post it already has.
 type storedHead struct {
 	PostID   string // フィードのIDがリポスト自体のIDなら、元のポストのID
