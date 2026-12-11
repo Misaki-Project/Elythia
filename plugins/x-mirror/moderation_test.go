@@ -174,7 +174,7 @@ func TestBlockStopsFetchingAndHidesAccount(t *testing.T) {
 
 	// 取得を止める: 定期の取得、プロフィール、一覧、詳細からの取得、保存のどれもしない。
 	before := len(e.x.requests)
-	p := &poller{store: e.store, client: newFxClient(e.x.client(), testCfg()), lender: lender{api: e.api, name: lenderPlugin}, cfg: testCfg(), log: slog.Default()}
+	p := &poller{store: e.store, client: newFxClient(e.x.client(), testCfg()), lender: lender{api: e.api, name: lenderPlugin}, cfg: testCfg(), log: slog.Default(), fallback: &feedFallback{}}
 	p.cfg.ExternalFetchEnabled = true
 	if err := p.FetchProfile(ctx, "alice", now.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)

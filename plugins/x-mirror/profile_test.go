@@ -310,6 +310,26 @@ func TestProfileRoutes(t *testing.T) {
 	if sub, _ := got["subscription"].(map[string]any); sub["handle"] != "alice" {
 		t.Fatalf("subscription = %v", got["subscription"])
 	}
+	if got["poll"] != nil {
+		t.Fatalf("a working account shows a poll failure: %v", got["poll"])
+	}
+	// 巡回が失敗していれば、購読していない人にも出す。成功すれば消える。
+	ctx := context.Background()
+	polledAt := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	if err := e.store.MarkPolled(ctx, "alice", "", false, nil, "upstream_5xx", polledAt); err != nil {
+		t.Fatal(err)
+	}
+	other := plugintest.Request{UserID: "u9", Body: `{"handle":"alice"}`}
+	poll, _ := e.call(t, "POST /profile", other)["poll"].(map[string]any)
+	if poll["failing"] != true || poll["lastPolledAt"] == nil {
+		t.Fatalf("poll failure = %v", poll)
+	}
+	if err := e.store.MarkPolled(ctx, "alice", "", false, nil, "", polledAt.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.call(t, "POST /profile", other); got["poll"] != nil {
+		t.Fatalf("the poll failure stayed after a success: %v", got["poll"])
+	}
 	if got := e.call(t, "POST /profile", with(`{"handle":"nobody"}`)); got["state"] != "not_found" || got["profile"] != nil || got["subscription"] != nil {
 		t.Fatalf("missing = %v", got)
 	}

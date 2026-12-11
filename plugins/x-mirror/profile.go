@@ -480,7 +480,22 @@ func (p *poller) FetchProfileFeed(ctx context.Context, handle string, feed profi
 	if ok, err := p.spend(ctx, now); err != nil || !ok {
 		return err
 	}
-	posts, quoted, err := p.client.ProfileFeed(ctx, handle, feed)
+	// 「ポスト」のタブは既定のタイムラインを使う。既定が落ちている間は、返信を含む
+	// 方を取って保存し、一覧の側で返信を除いて出す (ProfilePosts は返信を出さない)。
+	source := feed
+	fallback := p.feedFallback()
+	if feed == feedPosts && fallback.active(now) {
+		source = feedReplies
+	}
+	posts, quoted, err := p.client.ProfileFeed(ctx, handle, source)
+	if err != nil && source == feedPosts && fallbackWorthy(errorClass(err)) {
+		p.log.Warn("x-mirror switched to the timeline with replies", "handle", handle, "class", errorClass(err), "for", feedFallbackWindow)
+		fallback.start(now)
+		if ok, spendErr := p.spend(ctx, now); spendErr != nil || !ok {
+			return spendErr
+		}
+		posts, quoted, err = p.client.ProfileFeed(ctx, handle, feedReplies)
+	}
 	if err != nil {
 		if stop := p.handle429(ctx, err); stop != nil {
 			return nil

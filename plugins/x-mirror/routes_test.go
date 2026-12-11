@@ -26,6 +26,10 @@ func newRouteEnv(t *testing.T, config map[string]any) routeEnv {
 	db := migratedDB(t)
 	x := newFakeX()
 	api := &fakeAPI{grants: -1}
+	// ルートの poller はプロセスで共有する切り替えの状態を使う。テストの間で漏れないよう
+	// 始めと終わりに戻す (-shuffle で順序が変わっても、ほかのテストに効かない)。
+	resetSharedFeedFallback()
+	t.Cleanup(resetSharedFeedFallback)
 	h := plugintest.New(t).WithName("x-mirror").WithDB(db).WithAPI(api).WithHTTPClient(x.client()).WithConfig(config)
 	return routeEnv{routes: h.Routes(Plugin), store: newStore(db), x: x, api: api, h: h}
 }

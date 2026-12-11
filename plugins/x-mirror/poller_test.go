@@ -135,7 +135,7 @@ func newTestPoller(t *testing.T, x *fakeX, api *fakeAPI) (*poller, *store) {
 	t.Helper()
 	s := newStore(migratedDB(t))
 	cfg := testCfg()
-	return &poller{store: s, client: newFxClient(x.client(), cfg), lender: lender{api: api, name: lenderPlugin}, cfg: cfg, log: slog.Default()}, s
+	return &poller{store: s, client: newFxClient(x.client(), cfg), lender: lender{api: api, name: lenderPlugin}, cfg: cfg, log: slog.Default(), fallback: &feedFallback{}}, s
 }
 
 func TestPollFetchesOnlyNewPostsAndSharesQuotes(t *testing.T) {

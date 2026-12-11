@@ -79,6 +79,19 @@ func (srv *server) profile(req plugin.Request) (any, error) {
 	if blocked != nil {
 		out["blocked"] = blocked
 	}
+	// 購読しているアカウントの巡回が失敗していれば、タイムラインに新しいポストが
+	// 入らない理由として、購読していない人にも出す (原因の分類は管理画面だけ)。
+	failing, lastPolled, err := srv.store.PollFailing(ctx, body.Handle)
+	if err != nil {
+		return nil, err
+	}
+	if failing {
+		poll := map[string]any{"failing": true}
+		if lastPolled != nil {
+			poll["lastPolledAt"] = lastPolled
+		}
+		out["poll"] = poll
+	}
 	subs, err := srv.store.Subscriptions(ctx, req.UserID())
 	if err != nil {
 		return nil, err

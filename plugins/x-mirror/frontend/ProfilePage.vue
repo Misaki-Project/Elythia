@@ -77,6 +77,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<div v-else-if="data.stale && data.fetchedAt" :class="$style.notice">
 						最新の情報を取得できなかったため、<MkTime :time="data.fetchedAt"/>に取得した情報を表示しています。
 					</div>
+					<div v-if="data.state !== 'blocked' && data.poll?.failing" :class="$style.notice" data-testid="x-profile-poll-failing">
+						<i class="ti ti-alert-triangle"></i> このアカウントの新しいポストを、いまXから取得できていません。自動で取り直します。<template v-if="data.poll.lastPolledAt">(最後に確かめた時刻: <MkTime :time="data.poll.lastPolledAt"/>)</template>
+					</div>
 
 					<p v-if="p?.description" :class="$style.description"><template v-for="(part, i) in linkParts(p.description)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener noreferrer" :class="$style.link">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></p>
 
@@ -212,6 +215,7 @@ type ProfileResponse = {
 	profile?: XProfile;
 	fetchedAt?: string;
 	stale?: boolean;
+	poll?: { failing: boolean; lastPolledAt?: string };
 	subscription?: Subscription;
 };
 type Feed = 'posts' | 'replies' | 'media';

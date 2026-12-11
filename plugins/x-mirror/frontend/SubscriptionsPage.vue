@@ -29,6 +29,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 						<div :class="$style.who">
 							<span :class="$style.name">{{ s.displayName || s.handle }}</span>
 							<span :class="$style.muted">@{{ s.handle }}</span>
+							<!-- 購読中でも、直近の巡回が失敗していれば新しいポストは入らない。黙って空のままにしない。 -->
+							<span v-if="s.status === 'approved' && s.fetchFailing" :class="$style.failing" data-testid="x-subscription-failing">
+								<i class="ti ti-alert-triangle"></i> いまは新しいポストを取得できていません。自動で取り直します。
+							</span>
 						</div>
 						<span :class="[$style.badge, $style[s.status]]">{{ statusLabel[s.status] }}</span>
 						<button class="_button" :class="$style.remove" title="購読をやめる" @click="remove(s.handle)"><i class="ti ti-x"></i></button>
@@ -164,6 +168,7 @@ definePage(() => ({ title: 'Xの購読', icon: 'ti ti-brand-x' }));
 	flex: 1;
 	min-width: 0;
 	display: flex;
+	flex-wrap: wrap;
 	gap: 6px;
 	align-items: baseline;
 }
@@ -175,6 +180,12 @@ definePage(() => ({ title: 'Xの購読', icon: 'ti ti-brand-x' }));
 .muted {
 	color: var(--MI_THEME-fgTransparentWeak);
 	font-size: 0.9em;
+}
+
+.failing {
+	flex-basis: 100%;
+	font-size: 0.85em;
+	color: var(--MI_THEME-warn);
 }
 
 .badge {

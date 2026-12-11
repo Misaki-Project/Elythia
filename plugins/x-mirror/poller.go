@@ -18,6 +18,8 @@ type poller struct {
 	lender lender
 	cfg    config
 	log    *slog.Logger
+	// fallback is nil in production (sharedFeedFallback を使う)。テストは自分の分を持つ。
+	fallback *feedFallback
 }
 
 // newerID compares two status IDs as numbers without parsing them.
@@ -81,11 +83,16 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 	if !ok {
 		return errBudgetExceeded
 	}
-	ids, err := p.client.Feed(ctx, account.Handle)
+	ids, prefetched, quotedByID, err := p.timelineIDs(ctx, account.Handle, now)
 	if err != nil {
 		if stop := p.handle429(ctx, err); stop != nil {
 			return stop
 		}
+		if errors.Is(err, errBudgetExceeded) {
+			return err
+		}
+		// 失敗はDBの記録だけだと気付けないので、ログにも出す。
+		p.log.Info("x-mirror could not poll an account", "handle", account.Handle, "class", errorClass(err))
 		return p.store.MarkPolled(ctx, account.Handle, "", false, nil, errorClass(err), now)
 	}
 	newest := ""
@@ -115,6 +122,24 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 			return err
 		}
 		if exists {
+			continue
+		}
+		// 返信を含むタイムラインから取った分は、ポストの中身まで手元にあるので、
+		// status を取りに行かない (fxtwitter-preview の枠も使わない)。
+		if got, ok := prefetched[id]; ok {
+			fetched++
+			if q, ok := quotedByID[got.QuoteID]; ok {
+				if err := p.store.SavePost(ctx, normalizedScreenName(q.Author.ScreenName), q, false, now); err != nil {
+					return err
+				}
+			}
+			if err := p.store.SavePost(ctx, account.Handle, got, true, now); err != nil {
+				return err
+			}
+			if profile == nil && normalizedScreenName(got.Author.ScreenName) == account.Handle {
+				a := got.Author
+				profile = &a
+			}
 			continue
 		}
 		decision, err := p.lender.Borrow(ctx, "poll")
@@ -160,6 +185,53 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 		return err
 	}
 	return stopReason
+}
+
+// timelineIDs returns the post IDs of an account's timeline, newest first.
+//
+// まず既定のフィードを使う。既定が落ちたら (fallbackWorthy)、返信を含むタイムラインを
+// JSON で取り、他人への返信を落として使う。こちらはポストの中身まで返すので、
+// prefetched に入れて status の取得を省く。切り替えた後は feedFallbackWindow の間、
+// 既定を試さずに返信を含む方だけを使う。
+func (p *poller) timelineIDs(ctx context.Context, handle string, now time.Time) (ids []string, prefetched map[string]post, quotedByID map[string]post, err error) {
+	fallback := p.feedFallback()
+	var primaryErr error
+	if !fallback.active(now) {
+		ids, err := p.client.Feed(ctx, handle)
+		if err == nil || !fallbackWorthy(errorClass(err)) {
+			return ids, nil, nil, err
+		}
+		primaryErr = err
+		p.log.Warn("x-mirror switched to the timeline with replies", "handle", handle, "class", errorClass(err), "for", feedFallbackWindow)
+		fallback.start(now)
+		// 2回目の取得も、このプラグインのフィードの枠から使う。
+		ok, err := p.store.TakeBudget(ctx, "feed", p.cfg.FeedPerHour, now)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if !ok {
+			return nil, nil, nil, errBudgetExceeded
+		}
+	}
+	posts, quoted, err := p.client.ProfileFeed(ctx, handle, feedReplies)
+	if err != nil {
+		// 両方とも落ちたら、記録には既定の方の失敗 (元の原因) を残す。返信を含む方の
+		// 404 などを残すと、アカウントが無いように見える。429 は止める合図なので返す。
+		if primaryErr != nil && errorClass(err) != "upstream_429" {
+			return nil, nil, nil, primaryErr
+		}
+		return nil, nil, nil, err
+	}
+	prefetched = map[string]post{}
+	for _, got := range ownTimeline(handle, posts) {
+		ids = append(ids, got.ID)
+		prefetched[got.ID] = got
+	}
+	quotedByID = map[string]post{}
+	for _, q := range quoted {
+		quotedByID[q.ID] = q
+	}
+	return ids, prefetched, quotedByID, nil
 }
 
 // FetchForDetail fetches one missing post for the detail view.

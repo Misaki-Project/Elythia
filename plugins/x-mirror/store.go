@@ -28,6 +28,9 @@ type subscription struct {
 	Status      string     `json:"status"`
 	DisplayName string     `json:"displayName,omitempty"`
 	LastPolled  *time.Time `json:"lastPolledAt,omitempty"`
+	// FetchFailing is true while the last poll of an approved account failed.
+	// 原因の分類は管理画面にだけ出し、利用者には取れていないことだけを伝える。
+	FetchFailing bool `json:"fetchFailing,omitempty"`
 }
 
 // Subscribe adds handle to userID's subscriptions. 承認制では新しいアカウントは
@@ -109,7 +112,8 @@ func (s *store) Unsubscribe(ctx context.Context, userID, handle string) error {
 
 func (s *store) Subscriptions(ctx context.Context, userID string) ([]subscription, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.handle, a.status, COALESCE(a.display_name, ''), a.last_polled_at
+		SELECT a.handle, a.status, COALESCE(a.display_name, ''), a.last_polled_at,
+		       a.status = 'approved' AND COALESCE(a.last_error, '') <> ''
 		FROM xm_subscription s JOIN xm_account a ON a.handle = s.handle
 		WHERE s.user_id = $1 ORDER BY s.created_at
 	`, userID)
@@ -120,12 +124,32 @@ func (s *store) Subscriptions(ctx context.Context, userID string) ([]subscriptio
 	out := []subscription{}
 	for rows.Next() {
 		var sub subscription
-		if err := rows.Scan(&sub.Handle, &sub.Status, &sub.DisplayName, &sub.LastPolled); err != nil {
+		if err := rows.Scan(&sub.Handle, &sub.Status, &sub.DisplayName, &sub.LastPolled, &sub.FetchFailing); err != nil {
 			return nil, err
 		}
 		out = append(out, sub)
 	}
 	return out, rows.Err()
+}
+
+// PollFailing reports whether the last poll of an approved account failed, and
+// when it last succeeded. 購読されていない・承認されていないアカウントでは false。
+func (s *store) PollFailing(ctx context.Context, handle string) (bool, *time.Time, error) {
+	var failing bool
+	var lastPolled *time.Time
+	err := s.db.QueryRowContext(ctx, `
+		SELECT status = 'approved' AND COALESCE(last_error, '') <> '', last_polled_at FROM xm_account WHERE handle = $1
+	`, handle).Scan(&failing, &lastPolled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	if !failing {
+		return false, nil, nil
+	}
+	return true, lastPolled, nil
 }
 
 // --- アカウントの審査 ---

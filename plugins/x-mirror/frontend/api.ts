@@ -50,7 +50,7 @@ export type XProfile = {
 	about?: { basedIn?: string; locationAccurate?: boolean; source?: string; usernameChanges?: number; lastRenamedAt?: string };
 };
 
-export type Subscription = { handle: string; status: 'pending' | 'approved' | 'rejected'; displayName?: string; lastPolledAt?: string };
+export type Subscription = { handle: string; status: 'pending' | 'approved' | 'rejected'; displayName?: string; lastPolledAt?: string; fetchFailing?: boolean };
 
 export type Tier = { minOnline: number; minActive: number; intervalMinutes: number };
 export type Settings = {
