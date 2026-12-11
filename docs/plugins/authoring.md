@@ -1234,6 +1234,37 @@ if !ok || caller != "x-mirror" {
 ```
 
 テストでは `plugintest.Request{InternalCaller: "x-mirror"}` で呼び出し元を渡せる。
+### モデレーションログに残す
+
+モデレーターの操作 (投稿の削除、アカウントの停止など) は、`plugin.LogModeration` で本体の
+モデレーションログ (`admin/show-moderation-logs`) に残す。管理画面の「モデレーションログ」に、
+種類 `pluginAction` の行として出る。
+
+```go
+if err := plugin.LogModeration(ctx, req.Context(), plugin.ModerationLogEntry{
+	ModeratorID: req.UserID(),
+	Action:      "deleteCache",  // 英字で始まる英数字 64 文字まで
+	Target:      postID,          // 任意。行の見出しに出る
+	Reason:      reason,          // 任意
+	Info:        map[string]any{"target": "both", "deleted": n}, // 任意。JSON にできる値だけ
+}); err != nil {
+	ctx.Logger().Warn("could not record the moderation log", "error", err)
+}
+```
+
+- `info` には `{plugin, action, target, reason, details}` が入る。**`plugin` は本体が入れる**ので、
+  別のプラグインの名前を騙れない
+- 書き込みは非同期。返る error は、エントリが不正なとき (`ModerationLogEntry.Validate`) と、本体が
+  記録の口を持たないとき (`ErrModerationLogUnavailable`) だけ。記録できないなら操作もしない作りに
+  するなら、操作の前に呼ぶ
+- 行の見出しには、frontend の `definePlugin` の `moderationLogActions` で `Action` ごとの表示名を
+  付ける (無ければ `Action` をそのまま出す)
+- 対象がポストなら、`Preview` に本文とメディアの件数を渡す。本体が本文の空白をまとめて
+  `ModerationLogPreviewRunes` (32) 文字に縮め、`info.preview` (`{text, truncated, mediaCount}`) に
+  残す。**縮めるのは本体**なので、全文を渡してよい (モデレーションログは消えないので、削除依頼で
+  消した本文の全体をそこへ写さないため)。消す操作では、消す前に読んで渡す。メディアの件数が
+  分からないときは `ModerationLogMediaUnknown` を渡す (`mediaCount` を書かない。0 は「メディアなし」)
+- テストでは `plugintest.Harness.ModerationLogs()` で記録した内容を読める
 
 ## 他のインスタンスとやりとりする
 
@@ -1649,6 +1680,32 @@ type CheckedUserRolePolicyContext interface
   Context
   CheckedUserRolePolicies(string, ...string) (map[string]any, error)
 
+type ModerationLogContext interface
+  Context
+  LogModeration(context.Context, ModerationLogEntry) error
+
+type ModerationLogEntry struct
+  ModeratorID string
+  Action string
+  Target string
+  Reason string
+  Info map[string]any
+  Preview *ModerationLogPreview
+
+type ModerationLogPreview struct
+  Text string
+  MediaCount int
+
+func (ModerationLogEntry) Validate() error
+func (ModerationLogPreview) Shortened() (string, bool)
+const ModerationLogPreviewRunes
+const ModerationLogMediaUnknown
+func LogModeration(Context, context.Context, ModerationLogEntry) error
+const MaxModerationLogTarget
+const MaxModerationLogReason
+const MaxModerationLogInfoBytes
+var ErrModerationLogUnavailable error
+
 type Peer interface
   Send(context.Context, string, any) (string, error)
   Handle(PeerHandler)
@@ -1795,7 +1852,7 @@ func Registered() []Definition
 ```
 definePlugin(def)
 host.name / host.me
-definePlugin({ name, pages?, timelines?, setup })
+definePlugin({ name, pages?, timelines?, moderationLogActions?, setup })
 host.slot(name, renderer)
 host.preview.register(provider)
 host.api<T>(endpoint, params, { signal? })

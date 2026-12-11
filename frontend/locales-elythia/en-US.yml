@@ -431,6 +431,12 @@ _federationCheck:
     inbox: "Delivery endpoint (inbox)"
     signature: "Signature method"
     delivery: "Recent deliveries"
+_pluginModerationLog:
+  content: "Content"
+  mediaCount: "{n} media"
+  noText: "No text"
+  plugin: "Plugin"
+  reason: "Reason"
 _moderationLogTypes:
   listBackups: "Backups listed"
   takeBackup: "Backup taken"
@@ -441,6 +447,7 @@ _moderationLogTypes:
   rollbackBackup: "Rolled back to a kept database"
   listKeptDatabases: "Kept databases listed"
   resetEmojiApplicationQuota: "Emoji request quota reset"
+  pluginAction: "Plugin action"
   cleanGoneInstance: "Cleaned up follows with a gone server"
   closeDeliveryBreaker: "Resumed delivery to a server"
   approveSignupApplication: "Approved a signup application"

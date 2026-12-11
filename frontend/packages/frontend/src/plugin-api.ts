@@ -502,6 +502,15 @@ export type PluginDefinition = {
 	 */
 	timelines?: PluginTimeline[];
 
+	/**
+	 * Display names of the actions this plugin records in the moderation log.
+	 *
+	 * サーバー側の `plugin.LogModeration` に渡した Action をキーにする。管理画面の
+	 * モデレーションログが、種類 `pluginAction` の行の見出しに使う。無い Action は
+	 * 名前をそのまま出す。
+	 */
+	moderationLogActions?: Record<string, string>;
+
 	setup: (host: PluginHost) => void | Promise<void>;
 };
 
@@ -801,6 +810,51 @@ export function timelineSettings(tl: PluginTimeline, saved: Record<string, strin
 		}
 	}
 	return out;
+}
+
+/**
+ * 対象のポストの冒頭。本文は本体が32文字に縮めて残す。mediaCount はプラグインが
+ * 件数を知らないとき null (0 は「メディアなし」)。
+ */
+export type PluginModerationLogPreview = { text: string; truncated: boolean; mediaCount: number | null };
+
+/** One `pluginAction` row of the moderation log, as the admin page shows it. */
+export type PluginModerationLogLine = {
+	plugin: string;
+	action: string;
+	target: string;
+	reason: string;
+	details: Record<string, unknown>;
+	preview: PluginModerationLogPreview | null;
+};
+
+/**
+ * Builds the heading of a `pluginAction` moderation log row.
+ *
+ * `info.plugin` は本体が入れた値。表示名はそのプラグインが宣言したものだけを
+ * 使う (別のプラグインの宣言で上書きされないように、名前で引く)。プラグインを
+ * 外した後の行も読めるよう、見つからなければ名前をそのまま返す。
+ */
+export function describePluginModerationLog(plugins: PluginDefinition[], info: unknown): PluginModerationLogLine {
+	const i = (info ?? {}) as { plugin?: unknown; action?: unknown; target?: unknown; reason?: unknown; details?: unknown; preview?: unknown };
+	const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+	const plugin = text(i.plugin);
+	const action = text(i.action);
+	const labels = plugins.find(p => p.name === plugin)?.moderationLogActions ?? {};
+	const label = Object.hasOwn(labels, action) ? labels[action] : action;
+	const details = i.details != null && typeof i.details === 'object' && !Array.isArray(i.details) ? i.details as Record<string, unknown> : {};
+	return { plugin, action: label, target: text(i.target), reason: text(i.reason), details, preview: readPreview(i.preview) };
+}
+
+function readPreview(v: unknown): PluginModerationLogPreview | null {
+	if (v == null || typeof v !== 'object' || Array.isArray(v)) return null;
+	const p = v as { text?: unknown; truncated?: unknown; mediaCount?: unknown };
+	const count = p.mediaCount;
+	return {
+		text: typeof p.text === 'string' ? p.text : '',
+		truncated: p.truncated === true,
+		mediaCount: typeof count === 'number' && Number.isInteger(count) && count >= 0 ? count : null,
+	};
 }
 
 /** Returns the mounts registered for a slot, ordered by plugin name. */
