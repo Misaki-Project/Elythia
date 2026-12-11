@@ -36,19 +36,20 @@ func TestCatalogKeysAreSortedAndUnique(t *testing.T) {
 
 func TestFxTwitterQuotaConstantsRequireBoundedIntegers(t *testing.T) {
 	for _, tt := range []struct {
-		key string
-		max int
+		key      string
+		min, max int
 	}{
-		{"fxTwitterColdFetchesPerHour", 10000},
-		{"fxTwitterColdFetchesPerDay", 100000},
+		{"fxTwitterColdFetchesPerHour", 1, 10000},
+		{"fxTwitterColdFetchesPerDay", 1, 100000},
+		{"xMirrorSubscriptionLimit", 0, 1000},
 	} {
 		t.Run(tt.key, func(t *testing.T) {
-			for _, value := range []any{1, tt.max, float64(tt.max)} {
+			for _, value := range []any{tt.min, tt.max, float64(tt.max)} {
 				if _, err := defaultCatalog.NormalizeConst(tt.key, value); err != nil {
 					t.Fatalf("valid quota %v rejected: %v", value, err)
 				}
 			}
-			for _, value := range []any{0, tt.max + 1, "1", 1.5} {
+			for _, value := range []any{tt.min - 1, tt.max + 1, "1", 1.5} {
 				if _, err := defaultCatalog.NormalizeConst(tt.key, value); err == nil {
 					t.Fatalf("invalid quota %v accepted", value)
 				}
