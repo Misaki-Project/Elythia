@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxtext"
 	"github.com/elythia-network/elythia/plugin"
 	"github.com/elythia-network/elythia/plugin/plugintest"
 )
@@ -675,5 +676,24 @@ func TestSmallImageKeepsTheImageAndAsksForTheSmallSize(t *testing.T) {
 	got := publicPost(p, "visible")
 	if got.Photos[0].Thumb != "/api/plugin/x-mirror/media/78/thumb/0" || got.Photos[0].URL != "/api/plugin/x-mirror/media/78/photo/0" || p.Photos[0].Thumb != "" {
 		t.Fatalf("photos = %+v (stored %+v)", got.Photos, p.Photos)
+	}
+}
+
+// #91 より前に保存した行には textEntities が無い。返すときに本文から作り、
+// 引用先のURLを消してハッシュタグを拾う。作った後の行はそのまま返す。
+func TestPublicPostBuildsTextForRowsSavedBeforeEntities(t *testing.T) {
+	p := testPost("alice", "78", time.Now())
+	p.Text = "見て #タグ https://x.com/carol/status/1100"
+	p.QuoteID = "1100"
+	got := publicPost(p, "visible")
+	if got.Text != "見て #タグ" || len(got.TextEntities) != 1 || got.TextEntities[0].Tag != "タグ" {
+		t.Fatalf("text=%q entities=%+v", got.Text, got.TextEntities)
+	}
+
+	// 保存時に作ったリンクは作り直さない(facet のリンクは本文だけからは作れない)。
+	p.Text = "見て https://example.com/a"
+	p.TextEntities = []fxtext.Entity{{Kind: "url", Start: 3, End: 24, Href: "https://example.com/a", Display: "https://example.com/a"}}
+	if got := publicPost(p, "visible"); got.Text != p.Text || len(got.TextEntities) != 1 || got.TextEntities[0].Kind != "url" {
+		t.Fatalf("saved entities were rebuilt: %+v", got)
 	}
 }

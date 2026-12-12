@@ -42,7 +42,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</header>
 
 			<div :class="$style.body">
-				<p v-if="post.text !== ''" :class="$style.text"><template v-for="(part, i) in parts" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener noreferrer">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></p>
+				<!-- 本文は fxtwitter-preview のカードと同じ部品で出す。詳細では全文、一覧では省略する (#91)。 -->
+				<FxRichText v-if="post.text !== ''" :text="post.text" :entities="post.textEntities" :truncate="!detailed" :moreTo="postPath(post.id)" :textClass="$style.text" :moreClass="$style.more"/>
 				<div v-if="post.photos.length > 0 || post.hasVideo" :class="$style.media">
 					<FxMediaGrid :images="images" :videoCount="post.hasVideo ? 1 : 0" :isSensitive="post.sensitive" @open="openPhoto">
 						<template #video>
@@ -135,8 +136,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 // 画像の並べ方は fxtwitter-preview と揃える(x-mirror は preview を必須にしている)。
 import FxMediaGrid from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
+import FxRichText from '../../fxtwitter-preview/frontend/FxRichText.vue';
 import XMedia from './XMedia.vue';
-import { XMirrorApiError, api, fetchMediaBlob, linkParts, openMedia, postPath, profilePath, quickReactions, shortCount as short, viewer } from './api.js';
+import { XMirrorApiError, api, fetchMediaBlob, openMedia, postPath, profilePath, quickReactions, shortCount as short, viewer } from './api.js';
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import type { LocalReactions, XPost } from './api.js';
 import { MkA, MkTime } from '@/plugin-api.js';
@@ -161,8 +163,6 @@ const error = ref<string | null>(null);
 
 const reactionEntries = computed(() => Object.entries(reactions.value.counts).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]));
 const reactionTotal = computed(() => reactionEntries.value.reduce((sum, [, n]) => sum + n, 0));
-
-const parts = computed(() => linkParts(props.post.text));
 
 // 画像は認証付きで取り、Blob を保持して、開くときはホストのビューアに渡す。
 const blobs = ref<(Blob | null)[]>([]);
@@ -477,10 +477,13 @@ async function copyLink(): Promise<void> {
 	margin: 0;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+}
 
-	a {
-		color: var(--MI_THEME-link);
-	}
+.more {
+	display: block;
+	width: max-content;
+	margin-top: 4px;
+	color: var(--MI_THEME-accent);
 }
 
 .media {
