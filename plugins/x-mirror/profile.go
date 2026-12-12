@@ -323,6 +323,21 @@ type storedProfile struct {
 	LastError string
 }
 
+// ProfileIDByHandle returns the account whose stored profile last used handle,
+// or "" (#96)。FxTwitter が名前での問い合わせに一時的に404を返したときに、
+// 保存済みのプロフィールを出すため。
+func (s *store) ProfileIDByHandle(ctx context.Context, handle string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT x_user_id FROM xm_profile WHERE handle = $1 AND payload IS NOT NULL AND x_user_id IS NOT NULL
+		ORDER BY fetched_at DESC LIMIT 1
+	`, normalizedScreenName(handle)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 func (s *store) Profile(ctx context.Context, xUserID string) (*storedProfile, error) {
 	var raw []byte
 	var out storedProfile

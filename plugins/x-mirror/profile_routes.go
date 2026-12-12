@@ -82,9 +82,19 @@ func (srv *server) profile(req plugin.Request) (any, error) {
 	out := map[string]any{"handle": body.Handle, "state": "unavailable", "url": "https://x.com/" + body.Handle}
 	xUserID, stored, err := srv.profileAccount(ctx, body.Handle, time.Now())
 	switch {
-	case errors.Is(err, errNoSuchAccount):
-		out["state"] = "not_found"
-	case errors.Is(err, errFetchUnavailable):
+	case errors.Is(err, errNoSuchAccount), errors.Is(err, errFetchUnavailable):
+		// FxTwitter は実在するアカウントにも一時的に404を返すので、404だけで「無い」と
+		// 決めない (#96)。保存済みのプロフィールがあれば、古い中身として出す。無ければ
+		// 「いまは表示できない」にする (画面はしばらくしてから開き直すよう案内する)。
+		if xUserID, err = srv.store.ProfileIDByHandle(ctx, body.Handle); err != nil {
+			return nil, err
+		}
+		if xUserID != "" {
+			if stored, err = srv.store.Profile(ctx, xUserID); err != nil {
+				return nil, err
+			}
+		}
+		out["stale"] = true
 	case err != nil:
 		return nil, err
 	}
@@ -105,7 +115,7 @@ func (srv *server) profile(req plugin.Request) (any, error) {
 	out["xUserId"] = xUserID
 	if stored != nil {
 		out["fetchedAt"] = stored.FetchedAt
-		out["stale"] = stored.LastError != ""
+		out["stale"] = out["stale"] == true || stored.LastError != ""
 		if stored.State == "not_found" {
 			out["state"] = "not_found"
 		} else if stored.Profile != nil {

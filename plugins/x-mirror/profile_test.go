@@ -370,9 +370,23 @@ func TestProfileRoutes(t *testing.T) {
 	if got := e.call(t, "POST /profile", other); got["poll"] != nil {
 		t.Fatalf("the poll failure stayed after a success: %v", got["poll"])
 	}
+	// FxTwitter は実在するアカウントにも一時的に404を返すので、名前で引けなくても
+	// 「無い」とは返さない (#96)。手元に何も無ければ「いまは表示できない」。
 	e.x.missing["nobody"] = true
-	if got := e.call(t, "POST /profile", with(`{"handle":"nobody"}`)); got["state"] != "not_found" || got["profile"] != nil || got["subscription"] != nil {
+	if got := e.call(t, "POST /profile", with(`{"handle":"nobody"}`)); got["state"] != "unavailable" || got["stale"] != true || got["profile"] != nil || got["subscription"] != nil {
 		t.Fatalf("missing = %v", got)
+	}
+	// 前に取れたプロフィールがあれば、名前で引けなくなっても古い中身として出す。
+	e.x.missing["alice"] = true
+	if err := e.store.MarkHandleMissing(context.Background(), "alice", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.call(t, "POST /profile", with(`{"handle":"alice"}`)); got["state"] != "ok" || got["stale"] != true || got["profile"] == nil {
+		t.Fatalf("404 with a stored profile = %v", got)
+	}
+	delete(e.x.missing, "alice")
+	if err := e.store.LearnHandle(context.Background(), xid("alice"), "alice", time.Now()); err != nil {
+		t.Fatal(err)
 	}
 	off := newRouteEnv(t, map[string]any{})
 	if got := off.call(t, "POST /profile", with(`{"handle":"carol"}`)); got["state"] != "unavailable" || got["url"] != "https://x.com/carol" {

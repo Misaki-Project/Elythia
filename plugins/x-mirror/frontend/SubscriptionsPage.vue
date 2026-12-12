@@ -63,8 +63,9 @@ const errorLabel: Record<string, string> = {
 	ACCOUNT_REJECTED: 'このアカウントは購読できません。',
 	INVALID_REQUEST: 'ユーザー名の形式が正しくありません。',
 	ACCOUNT_BLOCKED: 'このアカウントは、モデレーターが取得を止めています。',
-	NO_SUCH_ACCOUNT: 'このユーザー名のアカウントは、Xにありません。',
-	FETCH_UNAVAILABLE: 'いまはアカウントを確かめられません。しばらくしてからやり直してください。',
+	// FxTwitter は実在するアカウントにも一時的に404を返すので、「無い」とは言い切らない (#96)。
+	NO_SUCH_ACCOUNT: 'いまはこのアカウントを購読できませんでした。Xが一時的に答えないことがあるので、しばらく経ってから購読し直してください。',
+	FETCH_UNAVAILABLE: 'いまはこのアカウントを購読できませんでした。Xが一時的に答えないことがあるので、しばらく経ってから購読し直してください。',
 	NOT_ALLOWED_BY_ROLE: 'あなたのロールでは、Xアカウントを購読できません。',
 };
 
