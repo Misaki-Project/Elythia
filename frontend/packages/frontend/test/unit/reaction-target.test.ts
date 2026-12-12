@@ -14,8 +14,8 @@ vi.mock('@/i.js', () => ({
 	notesCount: 0,
 }));
 const mocks = vi.hoisted(() => ({
-	misskeyApi: vi.fn(() => new Promise(() => {})),
-	confirm: vi.fn(async () => ({ canceled: false })),
+	misskeyApi: vi.fn((..._args: unknown[]) => new Promise(() => {})),
+	confirm: vi.fn(async (..._args: unknown[]) => ({ canceled: false })),
 }));
 const { misskeyApi, confirm } = mocks;
 vi.mock('@/utility/misskey-api.js', () => ({ misskeyApi: (...args: unknown[]) => mocks.misskeyApi(...args), misskeyApiGet: (...args: unknown[]) => mocks.misskeyApi(...args) }));

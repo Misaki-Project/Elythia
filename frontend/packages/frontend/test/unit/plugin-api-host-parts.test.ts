@@ -7,7 +7,7 @@ import { expect, test, vi } from 'vitest';
 import { defineComponent, h, inject } from 'vue';
 import { render } from '@testing-library/vue';
 
-const mocks = vi.hoisted(() => ({ popupMenu: vi.fn(async () => {}), show: vi.fn() }));
+const mocks = vi.hoisted(() => ({ popupMenu: vi.fn(async (..._args: unknown[]) => {}), show: vi.fn((..._args: unknown[]) => {}) }));
 vi.mock('@/os.js', () => ({ popupMenu: (...args: unknown[]) => mocks.popupMenu(...args) }));
 vi.mock('@/utility/reaction-picker.js', () => ({ reactionPicker: { show: (...args: unknown[]) => mocks.show(...args) } }));
 vi.mock('@/server-plugins.generated.js', () => ({ serverPlugins: [] }));
