@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 import { expect, test } from 'vitest';
-import { byEngagement, xRenoteVisibility } from './api.js';
+import { byEngagement, noteGone, xRenoteVisibility } from './api.js';
 
 const note = (id: string, reactions: Record<string, number>, renoteCount: number, createdAt: string) => ({ id, reactions, renoteCount, repliesCount: 99, createdAt });
 
@@ -24,4 +24,13 @@ test('renotes of X posts never use the specified visibility', () => {
 	expect(xRenoteVisibility('specified')).toBe('followers');
 	expect(xRenoteVisibility('home')).toBe('home');
 	expect(xRenoteVisibility('public')).toBe('public');
+});
+
+// 記録を消してもらうのは、ノートが消えていたときだけ (#93)。見られないだけのものは残す。
+test('only a missing note counts as gone', () => {
+	expect(noteGone({ code: 'NO_SUCH_NOTE' })).toBe(true);
+	expect(noteGone({ code: 'NO_SUCH_NOTE_X' })).toBe(false);
+	expect(noteGone({ code: 'CREDENTIAL_REQUIRED' })).toBe(false);
+	expect(noteGone(new Error('network'))).toBe(false);
+	expect(noteGone(null)).toBe(false);
 });

@@ -175,6 +175,7 @@ func (srv *server) register(r plugin.Router) {
 	r.GET("/profile-media/:xUserId/:kind", srv.profileMedia)
 	r.POST("/renote", srv.renote)
 	r.POST("/unrenote", srv.unrenote)
+	r.POST("/local-quotes/prune", srv.pruneQuotes)
 	r.GET("/media/:postId/:kind/:index", srv.media)
 	r.POST("/admin/settings", srv.adminSettings)
 	r.POST("/admin/settings/update", srv.adminUpdateSettings)
@@ -519,9 +520,6 @@ func (srv *server) show(req plugin.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if quotes, err = srv.pruneGoneQuotes(ctx, quotes); err != nil {
-		return nil, err
-	}
 	return map[string]any{
 		"post":        main,
 		"ancestors":   chain,
@@ -592,29 +590,51 @@ func (srv *server) reactions(req plugin.Request) (any, error) {
 
 const maxRelatedPosts = 40
 
-// pruneGoneQuotes drops the records of notes that no longer exist (#93)。
-// ノートの削除の知らせは届かないことがある (上限を超えた、止まった) ので、詳細を
-// 開いたときに本体に聞いて確かめる。記録するのは誰でも見られるノートだけなので、
-// 見ている人ではなく匿名で聞く (見ている人のブロックなどで消してしまわない)。
-// 消えたと分かったもの (NO_SUCH_NOTE) だけを消し、ほかの失敗では残す。
-func (srv *server) pruneGoneQuotes(ctx context.Context, quotes []localQuote) ([]localQuote, error) {
-	out := make([]localQuote, 0, len(quotes))
+// noteIDPattern is the shape of an Elythia note ID (aidx などの小文字英数字)。
+var noteIDPattern = regexp.MustCompile(`^[0-9a-z]{1,32}$`)
+
+// pruneQuotes drops the records of notes that no longer exist (#93)。
+// ノートの削除の知らせは届かないことがある (上限を超えた、止まった) ので、詳細の
+// 画面がノートを読めなかったものを知らせてくる。画面は記録したノートをどのみち
+// 読むので、サーバーが詳細を返すたびに全件を確かめ直すことはしない。知らされた
+// うちこのポストの記録だけを、見ている人ではなく匿名で本体に聞き (見ている人の
+// ブロックなどで消してしまわない)、消えたと分かったもの (NO_SUCH_NOTE) だけを
+// 消す。ほかの失敗では残す。
+func (srv *server) pruneQuotes(req plugin.Request) (any, error) {
+	if _, err := allow(req, canAny, "x-mirror"); err != nil {
+		return nil, err
+	}
+	var body struct {
+		PostID  string   `json:"postId"`
+		NoteIDs []string `json:"noteIds"`
+	}
+	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) || len(body.NoteIDs) == 0 || len(body.NoteIDs) > maxLocalQuotes {
+		return nil, badRequest("invalid prune")
+	}
+	for _, id := range body.NoteIDs {
+		if !noteIDPattern.MatchString(id) {
+			return nil, badRequest("invalid prune")
+		}
+	}
+	ctx := req.Context()
+	known, err := srv.store.KnownLocalQuotes(ctx, body.PostID, body.NoteIDs)
+	if err != nil {
+		return nil, err
+	}
 	var gone []string
-	for _, q := range quotes {
-		_, err := srv.api.Anonymous().Call(ctx, "notes/show", map[string]any{"noteId": q.NoteID})
+	for _, id := range known {
+		_, err := srv.api.Anonymous().Call(ctx, "notes/show", map[string]any{"noteId": id})
 		var apiErr *plugin.APIError
 		if errors.As(err, &apiErr) && strings.Contains(string(apiErr.Body), `"NO_SUCH_NOTE"`) {
-			gone = append(gone, q.NoteID)
-			continue
+			gone = append(gone, id)
 		}
-		out = append(out, q)
 	}
 	if len(gone) > 0 {
 		if err := srv.store.ForgetLocalQuotes(ctx, gone); err != nil {
 			return nil, err
 		}
 	}
-	return out, nil
+	return map[string]any{"pruned": len(gone)}, nil
 }
 
 // maxLocalQuotes is how many Elythia notes about a post the detail returns.
