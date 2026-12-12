@@ -1049,6 +1049,31 @@ await host.canRevealSensitiveMedia(isSensitive);   // 表示してよいか (確
 `plugin-api.ts`の最上位ではなく`host`に置いているのは、判定が設定とダイアログを読み、
 `plugin-api.ts`を読み込むだけでそれらを初期化しないためである。
 
+### 本体のメニューとリアクション (#92)
+
+メニュー、リアクションのピッカー、リアクションの表示は、本体のノートと同じものを
+`@/plugin-api.js`から使う。プラグインの中で吹き出しを自作しない (開いているかを
+部品ごとに持つと、別の場所のメニューと同時に開いてしまう)。
+
+```ts
+import { MkReactionsViewer, popupMenu, provideReactionTarget, showReactionPicker } from '@/plugin-api.js';
+import type { MenuItem } from '@/plugin-api.js';
+
+// 本体の os.popupMenu。開いている間は他のメニューを開けない。
+void popupMenu([{ text: '開く', icon: 'ti ti-external-link', action: () => {} }] satisfies MenuItem[], ev.currentTarget);
+
+// 本体のリアクションのピッカー。選ばれた文字列は Unicode 絵文字か `:name:`。
+void showReactionPicker(buttonEl, reaction => { /* 送る */ });
+
+// ノートではないものに本体のリアクションの部品を使うときは、同じ部品の
+// <script setup> の中で送り先を差し替える。数と自分のリアクションは props で渡し直す。
+provideReactionTarget({ create: async reaction => {}, delete: async () => {}, users: async reaction => [] });
+```
+
+`MkReactionsViewer`には、ノートと同じく`noteId` (対象のID)、`reactions`、`reactionEmojis`、
+`myReaction`を渡す。ローカルのカスタム絵文字は、本体のリアクションと同じく`:name@.:`の形で
+渡すと絵文字の画像で出る。
+
 ### プレビュー provider
 
 ノート内のURLカードをプラグイン独自の表示へ差し替える場合は、`setup`で

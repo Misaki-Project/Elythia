@@ -57,6 +57,8 @@ const props = defineProps<{
 }>();
 
 const mock = inject(DI.mock, false);
+// mk-go: ノートではないものへのリアクションでは、ノートの API の代わりにこれを呼ぶ (#92)。
+const target = inject(DI.reactionTarget, null);
 
 const emit = defineEmits<{
 	(ev: 'reactionToggled', emoji: string, newCount: number): void;
@@ -152,6 +154,13 @@ async function sendReaction(reaction: string, ownChip: boolean) {
 			return;
 		}
 
+		if (target != null) {
+			void target.delete().then(async () => {
+				if (oldReaction !== reaction) await target.create(reaction);
+			});
+			return;
+		}
+
 		misskeyApi('notes/reactions/delete', {
 			noteId: props.noteId,
 		}).then(() => {
@@ -191,6 +200,11 @@ async function sendReaction(reaction: string, ownChip: boolean) {
 
 		if (mock) {
 			if (ownChip) emit('reactionToggled', reaction, (props.count + 1));
+			return;
+		}
+
+		if (target != null) {
+			void target.create(reaction);
 			return;
 		}
 
@@ -381,13 +395,15 @@ if (!mock) {
 	useTooltip(buttonEl, async (showing) => {
 		if (buttonEl.value == null) return;
 
-		const reactions = await misskeyApi('notes/reactions', {
-			noteId: props.noteId,
-			type: props.reaction,
-			limit: 10,
-		});
+		const users = target != null ? await target.users(props.reaction) : await (async () => {
+			const reactions = await misskeyApi('notes/reactions', {
+				noteId: props.noteId,
+				type: props.reaction,
+				limit: 10,
+			});
 
-		const users = reactions.map(x => x.user);
+			return reactions.map(x => x.user);
+		})();
 
 		const { dispose } = os.popup(XDetails, {
 			showing,
