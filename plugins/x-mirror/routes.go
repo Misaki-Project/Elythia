@@ -93,10 +93,12 @@ func mediaPath(postID, kind string, index int) string {
 // Xへ直接リクエストを出させない。
 func publicPost(p post, state string) *postDTO {
 	out := &postDTO{post: p, State: state}
-	if p.TextEntities == nil {
+	if p.TextVersion < textVersionFxtext && p.TextEntities == nil {
 		// #91 より前に保存した行。本文から作る (引用のURLを消し、ハッシュタグを拾う)。
 		out.Text, out.TextEntities = fxtext.Text(p.Text, fxtext.RawText{}, p.QuoteID)
 	}
+	// 印は保存用で、応答には出さない。
+	out.TextVersion = 0
 	if p.Author.AvatarURL != "" {
 		out.Author.AvatarURL = mediaPath(p.ID, "avatar", 0)
 	}

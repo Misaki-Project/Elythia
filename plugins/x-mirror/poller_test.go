@@ -491,6 +491,9 @@ func TestToPostBuildsTextLikeFxtwitterPreview(t *testing.T) {
 	if p.Text != "見て #タグ" || len(p.TextEntities) != 1 || p.TextEntities[0].Kind != "hashtag" || p.TextEntities[0].Tag != "タグ" {
 		t.Fatalf("text=%q entities=%+v", p.Text, p.TextEntities)
 	}
+	if p.TextVersion != textVersionFxtext {
+		t.Fatalf("textVersion = %d", p.TextVersion)
+	}
 
 	// 大きすぎる facet の並びは受け取らない(fxtwitter-preview と同じ上限)。
 	m["raw_text"] = map[string]any{"text": "x", "facets": make([]map[string]any, maxFacets+1)}

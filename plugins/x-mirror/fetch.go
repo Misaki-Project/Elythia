@@ -287,6 +287,7 @@ func (st fxStatus) toPost(wantID string) (post, error) {
 	}
 	// 本文とリンクは fxtwitter-preview のカードと同じ作り方にする (#91)。
 	p.Text, p.TextEntities = fxtext.Text(st.Text, st.RawText, p.QuoteID)
+	p.TextVersion = textVersionFxtext
 	if st.RepostedBy != nil && userIDPattern.MatchString(st.RepostedBy.ID) {
 		p.RepostedByID = st.RepostedBy.ID
 	}
