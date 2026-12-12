@@ -489,6 +489,9 @@ func (srv *server) show(req plugin.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if quotes, err = srv.pruneGoneQuotes(ctx, quotes); err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		"post":        main,
 		"ancestors":   chain,
@@ -558,6 +561,31 @@ func (srv *server) reactions(req plugin.Request) (any, error) {
 }
 
 const maxRelatedPosts = 40
+
+// pruneGoneQuotes drops the records of notes that no longer exist (#93)。
+// ノートの削除の知らせは届かないことがある (上限を超えた、止まった) ので、詳細を
+// 開いたときに本体に聞いて確かめる。記録するのは誰でも見られるノートだけなので、
+// 見ている人ではなく匿名で聞く (見ている人のブロックなどで消してしまわない)。
+// 消えたと分かったもの (NO_SUCH_NOTE) だけを消し、ほかの失敗では残す。
+func (srv *server) pruneGoneQuotes(ctx context.Context, quotes []localQuote) ([]localQuote, error) {
+	out := make([]localQuote, 0, len(quotes))
+	var gone []string
+	for _, q := range quotes {
+		_, err := srv.api.Anonymous().Call(ctx, "notes/show", map[string]any{"noteId": q.NoteID})
+		var apiErr *plugin.APIError
+		if errors.As(err, &apiErr) && strings.Contains(string(apiErr.Body), `"NO_SUCH_NOTE"`) {
+			gone = append(gone, q.NoteID)
+			continue
+		}
+		out = append(out, q)
+	}
+	if len(gone) > 0 {
+		if err := srv.store.ForgetLocalQuotes(ctx, gone); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
 
 // maxLocalQuotes is how many Elythia notes about a post the detail returns.
 // 画面は反応の多い順に並べ直すので、新しい20件に絞ると古くて反応の多いものが

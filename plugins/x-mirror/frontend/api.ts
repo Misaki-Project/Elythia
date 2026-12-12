@@ -190,3 +190,9 @@ export function byEngagement(a: EngagementNote, b: EngagementNote): number {
 function engagement(note: EngagementNote): number {
 	return Object.values(note.reactions).reduce((sum, n) => sum + n, 0) + note.renoteCount;
 }
+
+// Xのポストのリノートの公開範囲 (#93)。宛先を指定する形は選べない(宛先が無い)ので、
+// 一番狭いフォロワー限定にする。ほかは本体のリノートの決め方のまま。
+export function xRenoteVisibility(v: 'public' | 'home' | 'followers' | 'specified'): 'public' | 'home' | 'followers' {
+	return v === 'specified' ? 'followers' : v;
+}

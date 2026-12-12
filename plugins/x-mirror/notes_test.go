@@ -21,6 +21,9 @@ func TestLinkedPost(t *testing.T) {
 		{"これ見て https://x.com/alice/status/1001", "1001", false},
 		{"https://example.com/a https://x.com/alice/status/1001", "1001", false},
 		{"「https://x.com/alice/status/1001」", "1001", false},
+		{"見て https://x.com/alice/status/1001。", "1001", false},
+		{"https://x.com/alice/status/1001.", "1001", false},
+		{"(https://x.com/alice/status/1001)", "1001", false},
 		{"https://x.com/alice", "", false},
 		{"リンクなし", "", false},
 		{"", "", false},
@@ -54,6 +57,7 @@ func TestNoteEventsRecordLinkedNotes(t *testing.T) {
 		{ID: "n-renote", UserID: "u1", Text: "https://x.com/alice/status/1001", Visibility: "public"},
 		{ID: "n-quote", UserID: "u2", Text: "これ見て https://x.com/alice/status/1001", Visibility: "home"},
 		{ID: "n-dm", UserID: "u3", Text: "https://x.com/alice/status/1001", Visibility: "specified"},
+		{ID: "n-followers", UserID: "u3", Text: "これ https://x.com/alice/status/1001", Visibility: "followers"},
 		{ID: "n-unknown", UserID: "u1", Text: "https://x.com/alice/status/4242", Visibility: "public"},
 		{ID: "n-plain", UserID: "u1", Text: "ただの本文", Visibility: "public"},
 	} {
@@ -140,5 +144,30 @@ func TestRenotePassesVisibilityAndLocalOnly(t *testing.T) {
 	e.call(t, "POST /renote", plugintest.Request{UserID: "u1", Body: `{"postId":"1001","visibility":"home","localOnly":true}`})
 	if n := e.api.notes[0]; n["visibility"] != "home" || n["localOnly"] != true {
 		t.Fatalf("note = %v", n)
+	}
+}
+
+// 削除の知らせが届かなかったノートの記録は、詳細を開いたときに本体に聞いて消す (#93)。
+// 消えたと分かったものだけを消し、聞けなかったものは残す。
+func TestShowPrunesQuotesOfGoneNotes(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{})
+	seedTimeline(t, e)
+	ctx := context.Background()
+	for _, id := range []string{"alive1", "gone1", "broken1"} {
+		if err := e.store.RecordLocalQuote(ctx, id, "1001", "u1", "quote", time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := e.call(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"1001"}`})
+	ids := map[string]bool{}
+	for _, q := range got["localQuotes"].([]any) {
+		ids[q.(map[string]any)["noteId"].(string)] = true
+	}
+	if len(ids) != 2 || !ids["alive1"] || !ids["broken1"] {
+		t.Fatalf("localQuotes = %v", ids)
+	}
+	left, _ := e.store.LocalQuotes(ctx, "1001", 100)
+	if len(left) != 2 {
+		t.Fatalf("records after pruning = %v", left)
 	}
 }

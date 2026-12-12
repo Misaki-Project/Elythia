@@ -14,6 +14,10 @@ import (
 // URLに使われない文字。
 var urlInText = regexp.MustCompile(`https?://[^\s<>"'()（）「」]+`)
 
+// trailingProse is the sentence punctuation that may follow a URL in prose
+// (「…/status/1。」の「。」など)。URLの終わりから外してから読む。
+const trailingProse = ".,!?;:。、！？；：…)）]】』」"
+
 // linkedPost returns the first X post the text links to, and whether the text
 // is nothing but that link (リノート) or has more (引用)。
 //
@@ -21,6 +25,7 @@ var urlInText = regexp.MustCompile(`https?://[^\s<>"'()（）「」]+`)
 // 区別しない (#93)。
 func linkedPost(text string) (postID string, onlyLink bool) {
 	for _, loc := range urlInText.FindAllStringIndex(text, -1) {
+		loc[1] = loc[0] + len(strings.TrimRight(text[loc[0]:loc[1]], trailingProse))
 		id := fxtext.StatusIDOfURL(text[loc[0]:loc[1]])
 		if id == "" {
 			continue
@@ -37,8 +42,9 @@ func noteEvents(ctx plugin.Context) (plugin.NoteEventsRegistration, error) {
 	s := newStore(ctx.Storage().DB())
 	return plugin.NoteEventsRegistration{
 		Created: func(c context.Context, n plugin.NoteEvent) error {
-			// 宛先を指定したノートは数えない (一覧に出せないのに数だけ見えてしまう)。
-			if n.Visibility == "specified" {
+			// 誰でも見られるノート (パブリックとホーム) だけを数える。フォロワー限定や
+			// 宛先を指定したノートは、見られない人にも「あること」と作者が伝わってしまう。
+			if n.Visibility != "public" && n.Visibility != "home" {
 				return nil
 			}
 			postID, onlyLink := linkedPost(n.Text)
