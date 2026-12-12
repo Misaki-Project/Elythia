@@ -109,16 +109,27 @@ type include struct {
 	// all includes every disabled plugin. CI がサンプルを検証し続けるための
 	// 経路 (make plugins-all)。
 	all bool
-	// dir includes only the plugin at this repo-relative directory.
+	// dirs includes only the plugins at these repo-relative directories.
 	// plugin-dev が**監視対象だけ**を含めるための経路。all にしてしまうと、
 	// disabled で退避中の壊れたプラグインまで巻き込んで、無関係な開発の
 	// 生成・ビルドが止まる。
-	dir string
+	//
+	// 複数を受けるのは、image のビルドで disabled の同梱プラグインを
+	// 依存ごと名指しするため (x-mirror は fxtwitter-preview の取得枠を借りる)。
+	dirs []string
 }
 
 // covers reports whether a disabled plugin at rel should be included anyway.
 func (in include) covers(rel string) bool {
-	return in.all || (in.dir != "" && filepath.Clean(in.dir) == filepath.Clean(rel))
+	if in.all {
+		return true
+	}
+	for _, d := range in.dirs {
+		if filepath.Clean(d) == filepath.Clean(rel) {
+			return true
+		}
+	}
+	return false
 }
 
 func main() {
@@ -140,9 +151,18 @@ func parseArgs(args []string) (root, dir string, inc include) {
 	rootFlag := fs.String("root", ".", "リポジトリのルート")
 	dirFlag := fs.String("dir", "plugins", "プラグインを探すディレクトリ")
 	includeDisabled := fs.Bool("include-disabled", false, "disabled: true のプラグインも含める (CI がサンプルを検証するための経路)")
-	includeDisabledDir := fs.String("include-disabled-dir", "", "このディレクトリのプラグインだけは disabled でも含める (plugin-dev が監視対象を動かすための経路)")
+	var dirs []string
+	fs.Func("include-disabled-dir", "このディレクトリのプラグインだけは disabled でも含める。繰り返し指定できる (plugin-dev が監視対象を動かす経路と、image に disabled の同梱プラグインを入れる経路)", func(v string) error {
+		// 空の値は「指定なし」として読み捨てる。空の build arg から
+		// `-include-disabled-dir ""` が渡ってくる呼び出し元がある。
+		// 残すと filepath.Clean("") が "." になり、照合の意味が変わる。
+		if v != "" {
+			dirs = append(dirs, v)
+		}
+		return nil
+	})
 	_ = fs.Parse(args) // ExitOnError なので失敗時は Parse の中で終了する
-	return *rootFlag, *dirFlag, include{all: *includeDisabled, dir: *includeDisabledDir}
+	return *rootFlag, *dirFlag, include{all: *includeDisabled, dirs: dirs}
 }
 
 func run(root, pluginDir string, inc include) error {

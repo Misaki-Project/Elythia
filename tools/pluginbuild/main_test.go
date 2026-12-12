@@ -28,7 +28,23 @@ func TestParseArgs(t *testing.T) {
 		})
 		assert.Equal(t, "/repo", root)
 		assert.Equal(t, "extra", dir)
-		assert.Equal(t, include{all: true, dir: "plugins/x"}, inc)
+		assert.Equal(t, include{all: true, dirs: []string{"plugins/x"}}, inc)
+	})
+
+	// image のビルドは disabled の同梱プラグインを依存ごと名指しする
+	// (x-mirror は fxtwitter-preview を要る)。最後の 1 つだけが残ると、
+	// 片方が黙って外れた image ができる。
+	t.Run("repeated include-disabled-dir", func(t *testing.T) {
+		_, _, inc := parseArgs([]string{
+			"-include-disabled-dir", "plugins/fxtwitter-preview", "-include-disabled-dir", "plugins/x-mirror",
+		})
+		assert.Equal(t, include{dirs: []string{"plugins/fxtwitter-preview", "plugins/x-mirror"}}, inc)
+	})
+
+	// 空の build arg から渡る `-include-disabled-dir ""` は指定なしとして扱う。
+	t.Run("empty include-disabled-dir is ignored", func(t *testing.T) {
+		_, _, inc := parseArgs([]string{"-include-disabled-dir", ""})
+		assert.Equal(t, include{}, inc)
 	})
 }
 
@@ -831,7 +847,7 @@ func TestDiscover_IncludeDisabledDir(t *testing.T) {
 	// ので検証されず、エラーにもならないこと。
 	writePlugin(t, root, "parked", "", "name: parked\napiVersion: 999\ndisabled: true\n")
 
-	found, err := discover(root, "", include{dir: "target"})
+	found, err := discover(root, "", include{dirs: []string{"target"}})
 	require.NoError(t, err)
 	require.Len(t, found, 1)
 	assert.Equal(t, "example.com/target", found[0].modulePath)
@@ -841,9 +857,28 @@ func TestDiscover_IncludeDisabledDir(t *testing.T) {
 func TestInclude_Covers(t *testing.T) {
 	assert.True(t, include{all: true}.covers("plugins/x"))
 	// 末尾スラッシュ (シェル補完由来) を正規化して照合する。
-	assert.True(t, include{dir: "plugins/x/"}.covers("plugins/x"))
-	assert.False(t, include{dir: "plugins/y"}.covers("plugins/x"))
+	assert.True(t, include{dirs: []string{"plugins/x/"}}.covers("plugins/x"))
+	assert.False(t, include{dirs: []string{"plugins/y"}}.covers("plugins/x"))
 	assert.False(t, include{}.covers("plugins/x"))
+	// 複数を名指ししたら、どれに当たっても含める。
+	both := include{dirs: []string{"plugins/y", "plugins/x"}}
+	assert.True(t, both.covers("plugins/x"))
+	assert.True(t, both.covers("plugins/y"))
+	assert.False(t, both.covers("plugins/z"))
+}
+
+// 名指しした disabled プラグインを全て含め、名指ししていないものは含めない。
+func TestDiscover_IncludeDisabledDirs(t *testing.T) {
+	root := t.TempDir()
+	writePlugin(t, root, "fx", "example.com/fx", validMarker()+"disabled: true\n")
+	writePlugin(t, root, "mirror", "example.com/mirror", validMarker()+"disabled: true\n")
+	writePlugin(t, root, "parked", "", "name: parked\napiVersion: 999\ndisabled: true\n")
+
+	found, err := discover(root, "", include{dirs: []string{"fx", "mirror"}})
+	require.NoError(t, err)
+	require.Len(t, found, 2)
+	assert.Equal(t, "example.com/fx", found[0].modulePath)
+	assert.Equal(t, "example.com/mirror", found[1].modulePath)
 }
 
 // **frontend 付きプラグインを disabled にしたら frontend 生成物も戻す。**
