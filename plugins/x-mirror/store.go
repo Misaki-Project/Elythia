@@ -745,6 +745,26 @@ func (s *store) ForgetLocalQuotes(ctx context.Context, noteIDs []string) error {
 	return nil
 }
 
+// KnownLocalQuotes returns the IDs among noteIDs recorded for the post.
+func (s *store) KnownLocalQuotes(ctx context.Context, postID string, noteIDs []string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT note_id FROM xm_local_quote WHERE post_id = $1 AND note_id = ANY($2) ORDER BY note_id
+	`, postID, noteIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 type localQuote struct {
 	NoteID    string    `json:"noteId"`
 	UserID    string    `json:"userId"`

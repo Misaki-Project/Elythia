@@ -147,27 +147,42 @@ func TestRenotePassesVisibilityAndLocalOnly(t *testing.T) {
 	}
 }
 
-// 削除の知らせが届かなかったノートの記録は、詳細を開いたときに本体に聞いて消す (#93)。
-// 消えたと分かったものだけを消し、聞けなかったものは残す。
-func TestShowPrunesQuotesOfGoneNotes(t *testing.T) {
+// 削除の知らせが届かなかったノートの記録は、詳細の画面が読めなかったノートを
+// 知らせてきたときに本体に聞いて消す (#93)。消えたと分かったものだけを消し、聞け
+// なかったものや別のポストの記録は残す。詳細を返すたびには確かめない。
+func TestPruneQuotesForgetsOnlyGoneNotesOfThePost(t *testing.T) {
 	e := newRouteEnv(t, map[string]any{})
 	seedTimeline(t, e)
 	ctx := context.Background()
+	at := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	for _, id := range []string{"alive1", "gone1", "broken1"} {
-		if err := e.store.RecordLocalQuote(ctx, id, "1001", "u1", "quote", time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)); err != nil {
+		if err := e.store.RecordLocalQuote(ctx, id, "1001", "u1", "quote", at); err != nil {
 			t.Fatal(err)
 		}
 	}
-	got := e.call(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"1001"}`})
-	ids := map[string]bool{}
-	for _, q := range got["localQuotes"].([]any) {
-		ids[q.(map[string]any)["noteId"].(string)] = true
+	if err := e.store.RecordLocalQuote(ctx, "gone2", "900", "u1", "quote", at); err != nil {
+		t.Fatal(err)
 	}
-	if len(ids) != 2 || !ids["alive1"] || !ids["broken1"] {
-		t.Fatalf("localQuotes = %v", ids)
+	if got := e.call(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"1001"}`})["localQuotes"].([]any); len(got) != 3 {
+		t.Fatalf("show must not prune by itself: %v", got)
+	}
+	got := e.call(t, "POST /local-quotes/prune", plugintest.Request{UserID: "u1", Body: `{"postId":"1001","noteIds":["alive1","gone1","broken1","gone2","unknown"]}`})
+	if got["pruned"] != float64(1) && got["pruned"] != 1 {
+		t.Fatalf("pruned = %v", got)
 	}
 	left, _ := e.store.LocalQuotes(ctx, "1001", 100)
-	if len(left) != 2 {
-		t.Fatalf("records after pruning = %v", left)
+	ids := map[string]bool{}
+	for _, q := range left {
+		ids[q.NoteID] = true
+	}
+	if len(ids) != 2 || !ids["alive1"] || !ids["broken1"] {
+		t.Fatalf("records after pruning = %v", ids)
+	}
+	if other, _ := e.store.LocalQuotes(ctx, "900", 100); len(other) != 1 {
+		t.Fatalf("a record of another post was pruned: %v", other)
+	}
+	for _, bad := range []string{`{"postId":"1001","noteIds":[]}`, `{"postId":"1001","noteIds":["A/B"]}`, `{"postId":"x","noteIds":["a"]}`} {
+		_, err := e.do(t, "POST /local-quotes/prune", plugintest.Request{UserID: "u1", Body: bad})
+		wantStatus(t, err, http.StatusBadRequest)
 	}
 }

@@ -179,6 +179,12 @@ export function callCore<T>(endpoint: string, params: Record<string, unknown> = 
 	return coreApi<T>(endpoint, params);
 }
 
+// noteGone reports whether a notes/show failure means the note no longer exists.
+// 見る権限が無いだけのとき (公開範囲など) は別のエラーになる。
+export function noteGone(err: unknown): boolean {
+	return typeof err === 'object' && err != null && (err as { code?: unknown }).code === 'NO_SUCH_NOTE';
+}
+
 type EngagementNote = { reactions: Record<string, number>; renoteCount: number; createdAt: string };
 
 // 「Elythiaでの反応」の並び (#93)。反応の多い順(リアクションとリノートの数の和。

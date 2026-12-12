@@ -106,7 +106,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
 import XNote from './XNote.vue';
-import { api, byEngagement, callCore, deniedByRole, shortCount, XMirrorApiError } from './api.js';
+import { api, byEngagement, callCore, deniedByRole, noteGone, shortCount, XMirrorApiError } from './api.js';
 import type { XPost } from './api.js';
 import { MkA, MkAvatar, MkLoading, MkNote, MkTime, MkUserName, PageWithHeader, definePage } from '@/plugin-api.js';
 
@@ -248,9 +248,16 @@ function withoutPostUrl(note: CoreNote, url: string): CoreNote {
 	return { ...note, text: note.text.replace(pattern, '').trim() };
 }
 
-async function loadQuotes(quotes: Detail['localQuotes'], url: string): Promise<void> {
+async function loadQuotes(postId: string, quotes: Detail['localQuotes'], url: string): Promise<void> {
 	quoteNotes.value = null;
-	const got = await Promise.all(quotes.map(q => callCore<CoreNote>('notes/show', { noteId: q.noteId }).then(note => ({ note, kind: q.kind })).catch(() => null)));
+	const gone: string[] = [];
+	const got = await Promise.all(quotes.map(q => callCore<CoreNote>('notes/show', { noteId: q.noteId }).then(note => ({ note, kind: q.kind })).catch((err: unknown) => {
+		if (noteGone(err)) gone.push(q.noteId);
+		return null;
+	})));
+	// 消えていたノートの記録は、サーバーに確かめてもらって消す (#93)。削除の知らせが
+	// 届かなかったものが、数に残り続けないようにする。失敗しても表示は続ける。
+	if (gone.length > 0) void api('local-quotes/prune', { postId, noteIds: gone }).catch(() => undefined);
 	const visible = got.filter((x): x is { note: CoreNote; kind: Detail['localQuotes'][number]['kind'] } => x != null);
 	// URLだけのリノートは本文が空になるので、ノートとしてではなく「誰がリノートしたか」で出す。
 	// 件数はノートの数のまま。アイコンと「○人」は、同じ人の重複をまとめて数える。
@@ -267,7 +274,7 @@ async function loadQuotes(quotes: Detail['localQuotes'], url: string): Promise<v
 	renoters.value = [...byUser.values()].sort((a, b) => b.note.createdAt.localeCompare(a.note.createdAt));
 	// 反応の多い順(リアクションとリノートの数の和。返信は入れない)、同じなら新しい順 (#93)。
 	quoteNotes.value = visible.filter(x => x.kind === 'quote').map(x => withoutPostUrl(x.note, url)).sort(byEngagement);
-	hiddenQuotes.value = got.length - visible.length;
+	hiddenQuotes.value = got.length - visible.length - gone.length;
 }
 
 watch(() => props.postId, async id => {
@@ -284,7 +291,7 @@ watch(() => props.postId, async id => {
 			ancestors: res.ancestors ?? [],
 			localQuotes: res.localQuotes ?? [],
 		};
-		void loadQuotes(detail.value.localQuotes, res.post.url);
+		void loadQuotes(res.post.id, detail.value.localQuotes, res.post.url);
 	} catch (err) {
 		error.value = detailError(err);
 	}
@@ -298,7 +305,7 @@ async function reloadQuotes(): Promise<void> {
 	try {
 		const res = await api<{ localQuotes?: Detail['localQuotes'] }>('show', { postId: d.post.id });
 		d.localQuotes = res.localQuotes ?? [];
-		void loadQuotes(d.localQuotes, d.post.url);
+		void loadQuotes(d.post.id, d.localQuotes, d.post.url);
 	} catch {
 		// 読み直せなくても、今の一覧のままにする。
 	}
@@ -308,7 +315,7 @@ function onRenoted(created: { noteId: string; kind: 'renote' | 'quote' }): void 
 	const d = detail.value;
 	if (d == null || d.localQuotes.some(q => q.noteId === created.noteId)) return;
 	d.localQuotes = [{ noteId: created.noteId, userId: '', kind: created.kind, createdAt: new Date().toISOString() }, ...d.localQuotes];
-	void loadQuotes(d.localQuotes, d.post.url);
+	void loadQuotes(d.post.id, d.localQuotes, d.post.url);
 }
 
 function detailError(err: unknown): string {
