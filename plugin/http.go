@@ -130,6 +130,28 @@ type CheckedRolePolicyRequest interface {
 	CheckedRolePolicies(keys ...string) (map[string]any, error)
 }
 
+// InternalCallerRequest is an optional request extension reporting which
+// plugin dispatched the request in-process through [Context.API].
+type InternalCallerRequest interface {
+	Request
+	InternalCaller() (name string, ok bool)
+}
+
+// InternalCaller reports the name of the plugin that dispatched req in-process
+// through [Context.API]. ok is false for requests that arrived over the network
+// and for hosts that do not implement [InternalCallerRequest].
+//
+// プラグイン間でだけ使わせたい内部ルートは、これで呼び出し元を確かめる。
+// 名前はプロセス内の呼び出しにだけ本体が載せるもので、ヘッダーなど外から
+// 届く値では偽装できない。
+func InternalCaller(req Request) (name string, ok bool) {
+	r, isCaller := req.(InternalCallerRequest)
+	if !isCaller {
+		return "", false
+	}
+	return r.InternalCaller()
+}
+
 // StatusError lets a handler choose the HTTP status of an error response.
 // Plain errors become 500 with a generic message.
 type StatusError struct {

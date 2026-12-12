@@ -68,6 +68,10 @@ type Harness struct {
 	peerHandler plugin.PeerHandler
 	peerReply   plugin.PeerReplyHandler
 
+	// モデレーションログ (plugin.LogModeration) の記録。本体と同じく、
+	// 不正なエントリは記録せずに error を返す。
+	moderationLogs []plugin.ModerationLogEntry
+
 	// キュー (#2818) の記録。**実際には積まない**ので、テストが Redis を
 	// 要求しない。ハンドラは JobSet.Run から直接叩く。
 	enqueued []Enqueued
@@ -203,6 +207,16 @@ func (h *Harness) PeerSends() []PeerSend {
 	defer h.mu.Unlock()
 	out := make([]PeerSend, len(h.peerSends))
 	copy(out, h.peerSends)
+	return out
+}
+
+// ModerationLogs returns the entries the plugin recorded through
+// [plugin.LogModeration], in order.
+func (h *Harness) ModerationLogs() []plugin.ModerationLogEntry {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]plugin.ModerationLogEntry, len(h.moderationLogs))
+	copy(out, h.moderationLogs)
 	return out
 }
 
@@ -516,6 +530,9 @@ type Request struct {
 	Administrator bool
 	// Ctx overrides the request context.
 	Ctx context.Context
+	// InternalCaller is the plugin name plugin.InternalCaller reports. 空文字は
+	// ネットワークから届いたリクエストを表す。
+	InternalCaller string
 }
 
 func (r Request) build() plugin.Request {
@@ -528,6 +545,7 @@ func (r Request) build() plugin.Request {
 		ctx: ctx, userID: r.UserID, body: body, params: r.Params, query: r.Query,
 		moderator: r.Moderator || r.Administrator, administrator: r.Administrator,
 		checkedRolePolicies: r.CheckedRolePolicies, checkedRolePolicyError: r.CheckedRolePolicyError,
+		internalCaller: r.InternalCaller,
 	}
 }
 
@@ -553,6 +571,17 @@ func (c *fakeContext) CheckedUserRolePolicies(userID string, keys ...string) (ma
 		}
 	}
 	return policies, nil
+}
+
+// LogModeration records the entry for [Harness.ModerationLogs].
+func (c *fakeContext) LogModeration(_ context.Context, e plugin.ModerationLogEntry) error {
+	if err := e.Validate(); err != nil {
+		return err
+	}
+	c.h.mu.Lock()
+	defer c.h.mu.Unlock()
+	c.h.moderationLogs = append(c.h.moderationLogs, e)
+	return nil
 }
 func (c *fakeContext) Storage() plugin.Storage {
 	return &fakeStorage{db: c.h.db}
@@ -712,6 +741,7 @@ type fakeRequest struct {
 	query                  map[string]string
 	moderator              bool
 	administrator          bool
+	internalCaller         string
 }
 
 func (r *fakeRequest) Context() context.Context { return r.ctx }
@@ -720,6 +750,10 @@ func (r *fakeRequest) Param(k string) string    { return r.params[k] }
 func (r *fakeRequest) IsModerator() bool        { return r.moderator }
 func (r *fakeRequest) IsAdministrator() bool    { return r.administrator }
 func (r *fakeRequest) Query(k string) string    { return r.query[k] }
+
+func (r *fakeRequest) InternalCaller() (string, bool) {
+	return r.internalCaller, r.internalCaller != ""
+}
 
 func (r *fakeRequest) CheckedRolePolicies(keys ...string) (map[string]any, error) {
 	if r.userID == "" {

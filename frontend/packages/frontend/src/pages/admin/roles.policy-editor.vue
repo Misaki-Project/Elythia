@@ -641,6 +641,31 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<template #valueText>{{ fxTwitterColdFetchesPerDay }}</template>
 			<template #default="{ disabled }"><MkInput v-model="fxTwitterColdFetchesPerDay" type="number" :min="1" :max="100000" :step="1" :disabled="disabled"><template #caption>{{ i18n.ts._mkgoRolePolicy.fxTwitterColdFetchesPerDay_caption }}</template></MkInput></template>
 		</XFolder>
+		<XFolder v-if="matchQuery([i18n.ts._mkgoRolePolicy.canUseXMirrorTimeline, 'canUseXMirrorTimeline'])" v-model:policyMeta="canUseXMirrorTimelineMeta" :isBaseRole="isBaseRole" :readonly="readonly" :levelConfig="levelConfig" policyKey="canUseXMirrorTimeline" data-policy-key="canUseXMirrorTimeline">
+			<template #label>{{ i18n.ts._mkgoRolePolicy.canUseXMirrorTimeline }}</template>
+			<template #valueText>{{ canUseXMirrorTimeline ? i18n.ts.yes : i18n.ts.no }}</template>
+			<template #default="{ disabled }"><MkSwitch v-model="canUseXMirrorTimeline" :disabled="disabled"><template #label>{{ i18n.ts.enable }}</template><template #caption>{{ i18n.ts._mkgoRolePolicy.canUseXMirrorTimeline_caption }}</template></MkSwitch></template>
+		</XFolder>
+		<XFolder v-if="matchQuery([i18n.ts._mkgoRolePolicy.canViewXMirrorPost, 'canViewXMirrorPost'])" v-model:policyMeta="canViewXMirrorPostMeta" :isBaseRole="isBaseRole" :readonly="readonly" :levelConfig="levelConfig" policyKey="canViewXMirrorPost" data-policy-key="canViewXMirrorPost">
+			<template #label>{{ i18n.ts._mkgoRolePolicy.canViewXMirrorPost }}</template>
+			<template #valueText>{{ canViewXMirrorPost ? i18n.ts.yes : i18n.ts.no }}</template>
+			<template #default="{ disabled }"><MkSwitch v-model="canViewXMirrorPost" :disabled="disabled"><template #label>{{ i18n.ts.enable }}</template><template #caption>{{ i18n.ts._mkgoRolePolicy.canViewXMirrorPost_caption }}</template></MkSwitch></template>
+		</XFolder>
+		<XFolder v-if="matchQuery([i18n.ts._mkgoRolePolicy.canViewXMirrorProfile, 'canViewXMirrorProfile'])" v-model:policyMeta="canViewXMirrorProfileMeta" :isBaseRole="isBaseRole" :readonly="readonly" :levelConfig="levelConfig" policyKey="canViewXMirrorProfile" data-policy-key="canViewXMirrorProfile">
+			<template #label>{{ i18n.ts._mkgoRolePolicy.canViewXMirrorProfile }}</template>
+			<template #valueText>{{ canViewXMirrorProfile ? i18n.ts.yes : i18n.ts.no }}</template>
+			<template #default="{ disabled }"><MkSwitch v-model="canViewXMirrorProfile" :disabled="disabled"><template #label>{{ i18n.ts.enable }}</template><template #caption>{{ i18n.ts._mkgoRolePolicy.canViewXMirrorProfile_caption }}</template></MkSwitch></template>
+		</XFolder>
+		<XFolder v-if="matchQuery([i18n.ts._mkgoRolePolicy.canSubscribeXMirror, 'canSubscribeXMirror'])" v-model:policyMeta="canSubscribeXMirrorMeta" :isBaseRole="isBaseRole" :readonly="readonly" :levelConfig="levelConfig" policyKey="canSubscribeXMirror" data-policy-key="canSubscribeXMirror">
+			<template #label>{{ i18n.ts._mkgoRolePolicy.canSubscribeXMirror }}</template>
+			<template #valueText>{{ canSubscribeXMirror ? i18n.ts.yes : i18n.ts.no }}</template>
+			<template #default="{ disabled }"><MkSwitch v-model="canSubscribeXMirror" :disabled="disabled"><template #label>{{ i18n.ts.enable }}</template><template #caption>{{ i18n.ts._mkgoRolePolicy.canSubscribeXMirror_caption }}</template></MkSwitch></template>
+		</XFolder>
+		<XFolder v-if="matchQuery([i18n.ts._mkgoRolePolicy.xMirrorSubscriptionLimit, 'xMirrorSubscriptionLimit'])" v-model:policyMeta="xMirrorSubscriptionLimitMeta" :isBaseRole="isBaseRole" :readonly="readonly" :levelConfig="levelConfig" policyKey="xMirrorSubscriptionLimit" data-policy-key="xMirrorSubscriptionLimit">
+			<template #label>{{ i18n.ts._mkgoRolePolicy.xMirrorSubscriptionLimit }}</template>
+			<template #valueText>{{ xMirrorSubscriptionLimit }}</template>
+			<template #default="{ disabled }"><MkInput v-model="xMirrorSubscriptionLimit" type="number" :min="0" :max="1000" :step="1" :disabled="disabled"><template #caption>{{ i18n.ts._mkgoRolePolicy.xMirrorSubscriptionLimit_caption }}</template></MkInput></template>
+		</XFolder>
 	</div>
 </template>
 
@@ -739,6 +764,11 @@ const mkGoPolicyMetaKeys: string[] = [
 	'canUseFxTwitterPreview',
 	'fxTwitterColdFetchesPerHour',
 	'fxTwitterColdFetchesPerDay',
+	'canUseXMirrorTimeline',
+	'canViewXMirrorPost',
+	'canViewXMirrorProfile',
+	'canSubscribeXMirror',
+	'xMirrorSubscriptionLimit',
 ];
 
 function setPolicyMeta(incoming: Partial<PolicyMetaRecord> | undefined): PolicyMetaRecord {
@@ -843,6 +873,18 @@ const fxTwitterColdFetchesPerHourMeta = mkGoPolicyMeta('fxTwitterColdFetchesPerH
 const fxTwitterColdFetchesPerDayModel = mkGoPolicyValue('fxTwitterColdFetchesPerDay', 600);
 const fxTwitterColdFetchesPerDay = computed({ get: () => fxTwitterColdFetchesPerDayModel.value, set: (value: number) => { if (Number.isInteger(value) && value >= 1 && value <= 100000) fxTwitterColdFetchesPerDayModel.value = value; } });
 const fxTwitterColdFetchesPerDayMeta = mkGoPolicyMeta('fxTwitterColdFetchesPerDay');
+// 同梱プラグイン x-mirror (擬似X) のポリシー。
+const canUseXMirrorTimeline = mkGoPolicyValue('canUseXMirrorTimeline', true);
+const canUseXMirrorTimelineMeta = mkGoPolicyMeta('canUseXMirrorTimeline');
+const canViewXMirrorPost = mkGoPolicyValue('canViewXMirrorPost', true);
+const canViewXMirrorPostMeta = mkGoPolicyMeta('canViewXMirrorPost');
+const canViewXMirrorProfile = mkGoPolicyValue('canViewXMirrorProfile', true);
+const canViewXMirrorProfileMeta = mkGoPolicyMeta('canViewXMirrorProfile');
+const canSubscribeXMirror = mkGoPolicyValue('canSubscribeXMirror', true);
+const canSubscribeXMirrorMeta = mkGoPolicyMeta('canSubscribeXMirror');
+const xMirrorSubscriptionLimitModel = mkGoPolicyValue('xMirrorSubscriptionLimit', 20);
+const xMirrorSubscriptionLimit = computed({ get: () => xMirrorSubscriptionLimitModel.value, set: (value: number) => { if (Number.isInteger(value) && value >= 0 && value <= 1000) xMirrorSubscriptionLimitModel.value = value; } });
+const xMirrorSubscriptionLimitMeta = mkGoPolicyMeta('xMirrorSubscriptionLimit');
 
 const genshinRefreshIntervalModel = mkGoPolicyValue('genshinRefreshIntervalMinutes', 10);
 const genshinRefreshIntervalMinutes = computed({

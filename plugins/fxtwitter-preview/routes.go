@@ -6,11 +6,13 @@ package fxtwitterpreview
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/elythia-network/elythia/plugin"
 )
@@ -22,6 +24,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 	}
 	s := newStore(ctx.Storage().DB(), cfg)
 	registerPublishedMediaRoutes(ctx, r, s, cfg)
+	registerLendRoutes(r, s, cfg)
 
 	requireUser := func(req plugin.Request) error {
 		if req.UserID() == "" {
@@ -361,9 +364,31 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 			strings.TrimSpace(body.Reason) == "" || !body.Confirm {
 			return nil, plugin.Errorf(http.StatusBadRequest, "target, selection, reason, and confirmation are required")
 		}
-		count, err := s.Delete(req.Context(), req.UserID(), body.Target, body.PostID, body.SnapshotID, strings.TrimSpace(body.Reason))
+		reason := strings.TrimSpace(body.Reason)
+		// 消した後では読めないので、モデレーションログに残す本文の冒頭は先に読む。
+		// 読めなくても削除は止めない (プレビューは記録の補足)。
+		preview, previewErr := s.DeletePreview(req.Context(), body.PostID, body.SnapshotID)
+		if previewErr != nil {
+			ctx.Logger().Warn("fxtwitter-preview could not read the post for the moderation log", "error", previewErr)
+		}
+		count, err := s.Delete(req.Context(), req.UserID(), body.Target, body.PostID, body.SnapshotID, reason)
 		if err != nil {
 			return nil, err
+		}
+		// 本体のモデレーションログにも残す(audit_delete_log はこのプラグインの表で、
+		// 管理画面のモデレーションログからは見えないため)。書けなくても削除は済んでいる。
+		target, info := body.PostID, map[string]any{"scope": body.Target, "deleted": count}
+		if body.SnapshotID != nil {
+			info["snapshotId"] = *body.SnapshotID
+			if target == "" {
+				target = fmt.Sprintf("snapshot %d", *body.SnapshotID)
+			}
+		}
+		if err := plugin.LogModeration(ctx, req.Context(), plugin.ModerationLogEntry{
+			ModeratorID: req.UserID(), Action: "deleteCache", Target: target, Reason: truncateReason(reason), Info: info,
+			Preview: preview,
+		}); err != nil {
+			ctx.Logger().Warn("fxtwitter-preview could not record the moderation log", "error", err)
 		}
 		return map[string]any{"deleted": count}, nil
 	})
@@ -372,7 +397,13 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 		if !req.IsModerator() {
 			return nil, plugin.Errorf(http.StatusForbidden, "moderator permission required")
 		}
+		// 今の1時間の取得の数・貸し出しの内訳・停止を、管理画面に出す。
+		usage, err := s.Usage(req.Context(), time.Now())
+		if err != nil {
+			return nil, err
+		}
 		return map[string]any{
+			"usage":                   usage,
 			"externalFetchEnabled":    cfg.ExternalFetchEnabled,
 			"refetchIntervalSeconds":  int(cfg.RefetchInterval.Seconds()),
 			"auditRetentionDays":      int(cfg.AuditRetention.Hours() / 24),
@@ -528,4 +559,17 @@ func checkedPreviewPolicy(req plugin.Request) (bool, coldFetchBudget, error) {
 		return false, coldFetchBudget{}, errors.New("checked FxTwitter role policies are invalid")
 	}
 	return allowed, coldFetchBudget{PerHour: hour, PerDay: day}, nil
+}
+
+// truncateReason fits a reason into the moderation log. 削除の理由は長さを
+// 制限していない(このプラグインの表は text)ので、モデレーションログの上限で切る。
+func truncateReason(reason string) string {
+	if len(reason) <= plugin.MaxModerationLogReason {
+		return reason
+	}
+	cut := plugin.MaxModerationLogReason
+	for cut > 0 && !utf8.RuneStart(reason[cut]) {
+		cut--
+	}
+	return reason[:cut]
 }

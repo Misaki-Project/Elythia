@@ -57,6 +57,11 @@ export { default as MkTime } from '@/components/global/MkTime.vue';
 export const MkA = defineAsyncComponent(() => import('@/components/global/MkA.vue'));
 export const MkUrl = defineAsyncComponent(() => import('@/components/global/MkUrl.vue'));
 export const MkSensitiveMediaGuard = defineAsyncComponent(() => import('@/components/MkSensitiveMediaGuard.vue'));
+/**
+ * Renders a note exactly as timelines do. 受け取るのは notes/show などの応答そのもの。
+ * プラグインがノートを本体と同じ見た目で並べるために公開する (x-mirror の反応集)。
+ */
+export const MkNote = defineAsyncComponent(() => import('@/components/MkNote.vue'));
 export { default as PageWithHeader } from '@/components/global/PageWithHeader.vue';
 /**
  * サーバープラグインの秘密の値 (API キーなど) の入力欄 (Elythia #3470)。
@@ -368,12 +373,53 @@ export type PluginPage = {
 	explore?: boolean;
 
 	/**
+	 * ログインしていないと開けないページにする。本体のページと同じく、開くと
+	 * ログインを求める表示に替わり、ナビの項目もログイン中だけ出す。
+	 *
+	 * **見せないのは UI の都合でしかない。** バックエンドは `Request.UserID()`
+	 * が空のときに必ず自分で断ること。
+	 */
+	loginRequired?: boolean;
+
+	/**
 	 * 管理画面として `/admin/plugin/<name>` の下に置く。
 	 *
 	 * 表示はモデレーター以上に限られるが、**それは UI の都合でしかない**。
 	 * バックエンドは `Request.IsModerator()` で必ず自分で守ること。
 	 */
 	admin?: boolean;
+};
+
+/** A per-column choice a plugin timeline offers in the deck (#75). */
+export type PluginTimelineSetting = {
+	key: string;
+	label: string;
+	options: { value: string; label: string }[];
+	/** 省くと options の先頭。 */
+	default?: string;
+};
+
+/**
+ * A timeline a plugin adds next to home / local / social / global (#75).
+ *
+ * タイムラインのタブと、デッキの専用のカラムの両方に出る。中身は component が
+ * 描き、`settings` (デッキではカラムごとの値、タブでは既定値) と `inDeck` を
+ * props で受け取る。
+ */
+export type PluginTimeline = {
+	/** プラグインの中で一意なキー。英小文字・数字・`-` だけ。 */
+	key: string;
+	title: string;
+	icon: string;
+	component: SlotComponent;
+	/** 表示してよいか。省くとログイン中だけ表示する。 */
+	available?: (me: SlotUser | null) => boolean;
+	settings?: PluginTimelineSetting[];
+};
+
+export type PluginTimelineProps = {
+	settings: Record<string, string>;
+	inDeck: boolean;
 };
 
 export type PluginHost = {
@@ -456,6 +502,23 @@ export type PluginDefinition = {
 	 * しない。
 	 */
 	pages?: PluginPage[];
+
+	/**
+	 * Timelines this plugin adds to the timeline tabs and deck columns (#75).
+	 *
+	 * pages と同じく宣言で渡す。保存されたタブやカラムを起動時に復元するので、
+	 * setup を待たずに解決できる必要がある。
+	 */
+	timelines?: PluginTimeline[];
+
+	/**
+	 * Display names of the actions this plugin records in the moderation log.
+	 *
+	 * サーバー側の `plugin.LogModeration` に渡した Action をキーにする。管理画面の
+	 * モデレーションログが、種類 `pluginAction` の行の見出しに使う。無い Action は
+	 * 名前をそのまま出す。
+	 */
+	moderationLogActions?: Record<string, string>;
 
 	setup: (host: PluginHost) => void | Promise<void>;
 };
@@ -698,6 +761,109 @@ export function collectPages(plugins: PluginDefinition[], admin: boolean): PageR
 /** 公開ページのうち、明示的に「見つける」へ追加したものだけを返す。 */
 export function collectExplorePages(plugins: PluginDefinition[]): PageRegistration[] {
 	return collectPages(plugins, false).filter(page => page.explore && page.navTitle);
+}
+
+export type TimelineRegistration = PluginTimeline & {
+	plugin: string;
+	/** 保存に使う識別子。`plugin:<プラグイン名>:<キー>`。 */
+	id: `plugin:${string}`;
+};
+
+const timelineKeyPattern = /^[a-z0-9-]{1,64}$/;
+
+export function pluginTimelineId(plugin: string, key: string): `plugin:${string}` {
+	return `plugin:${plugin}:${key}`;
+}
+
+export function isPluginTimelineId(src: string): src is `plugin:${string}` {
+	return src.startsWith('plugin:');
+}
+
+/**
+ * Collects the timelines the given user may see, ordered by plugin name.
+ *
+ * キーの形が正しくないものや重複は捨てる(保存した値と照合できなくなるため)。
+ */
+export function collectTimelines(plugins: PluginDefinition[], me: SlotUser | null): TimelineRegistration[] {
+	const out: TimelineRegistration[] = [];
+	const seen = new Set<string>();
+	for (const p of [...plugins].sort((a, b) => a.name.localeCompare(b.name))) {
+		for (const tl of p.timelines ?? []) {
+			const id = pluginTimelineId(p.name, tl.key);
+			if (!timelineKeyPattern.test(tl.key) || seen.has(id)) continue;
+			const visible = tl.available ? tl.available(me) : me != null;
+			if (!visible) continue;
+			seen.add(id);
+			out.push({ ...tl, plugin: p.name, id });
+		}
+	}
+	return out;
+}
+
+/** Finds a saved timeline id among the timelines the user may see. 無ければ null。 */
+export function resolvePluginTimeline(plugins: PluginDefinition[], me: SlotUser | null, id: string): TimelineRegistration | null {
+	if (!isPluginTimelineId(id)) return null;
+	return collectTimelines(plugins, me).find(tl => tl.id === id) ?? null;
+}
+
+/** Fills in defaults and drops values the timeline no longer offers. */
+export function timelineSettings(tl: PluginTimeline, saved: Record<string, string> | undefined): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const setting of tl.settings ?? []) {
+		const value = saved?.[setting.key];
+		const fallback = setting.default ?? setting.options[0]?.value;
+		if (value != null && setting.options.some(o => o.value === value)) {
+			out[setting.key] = value;
+		} else if (fallback != null) {
+			out[setting.key] = fallback;
+		}
+	}
+	return out;
+}
+
+/**
+ * 対象のポストの冒頭。本文は本体が32文字に縮めて残す。mediaCount はプラグインが
+ * 件数を知らないとき null (0 は「メディアなし」)。
+ */
+export type PluginModerationLogPreview = { text: string; truncated: boolean; mediaCount: number | null };
+
+/** One `pluginAction` row of the moderation log, as the admin page shows it. */
+export type PluginModerationLogLine = {
+	plugin: string;
+	action: string;
+	target: string;
+	reason: string;
+	details: Record<string, unknown>;
+	preview: PluginModerationLogPreview | null;
+};
+
+/**
+ * Builds the heading of a `pluginAction` moderation log row.
+ *
+ * `info.plugin` は本体が入れた値。表示名はそのプラグインが宣言したものだけを
+ * 使う (別のプラグインの宣言で上書きされないように、名前で引く)。プラグインを
+ * 外した後の行も読めるよう、見つからなければ名前をそのまま返す。
+ */
+export function describePluginModerationLog(plugins: PluginDefinition[], info: unknown): PluginModerationLogLine {
+	const i = (info ?? {}) as { plugin?: unknown; action?: unknown; target?: unknown; reason?: unknown; details?: unknown; preview?: unknown };
+	const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+	const plugin = text(i.plugin);
+	const action = text(i.action);
+	const labels = plugins.find(p => p.name === plugin)?.moderationLogActions ?? {};
+	const label = Object.hasOwn(labels, action) ? labels[action] : action;
+	const details = i.details != null && typeof i.details === 'object' && !Array.isArray(i.details) ? i.details as Record<string, unknown> : {};
+	return { plugin, action: label, target: text(i.target), reason: text(i.reason), details, preview: readPreview(i.preview) };
+}
+
+function readPreview(v: unknown): PluginModerationLogPreview | null {
+	if (v == null || typeof v !== 'object' || Array.isArray(v)) return null;
+	const p = v as { text?: unknown; truncated?: unknown; mediaCount?: unknown };
+	const count = p.mediaCount;
+	return {
+		text: typeof p.text === 'string' ? p.text : '',
+		truncated: p.truncated === true,
+		mediaCount: typeof count === 'number' && Number.isInteger(count) && count >= 0 ? count : null,
+	};
 }
 
 /** Returns the mounts registered for a slot, ordered by plugin name. */

@@ -22,6 +22,7 @@ import (
 	apiadmin "github.com/elythia-network/elythia/internal/api/admin"
 	"github.com/elythia-network/elythia/internal/bgwork"
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
+	coremodlog "github.com/elythia-network/elythia/internal/core/moderationlog"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/pluginstore"
 	"github.com/elythia-network/elythia/internal/queue"
@@ -92,7 +93,7 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 				slog.String("plugin", def.Name),
 				slog.String("pluginVersion", def.Version),
 			),
-			api:    &pluginAPI{echo: s.echo, userRepo: s.userRepo, host: requestHostFor(s.config.URL)},
+			api:    &pluginAPI{echo: s.echo, userRepo: s.userRepo, host: requestHostFor(s.config.URL), name: def.Name},
 			config: pluginConfig(settings),
 			// **名前はここで固定する (#3468)。** 他のプラグインのアカウントを
 			// 操作できないようにする。
@@ -104,6 +105,7 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 			// **プラグイン名で絞った口だけを渡す (#3470)。** 名前を受け取る
 			// 口を渡すと、他のプラグインの値を名指しで読めてしまう。
 			secrets: s.pluginSecretService().ForPlugin(def.Name),
+			modLog:  s.pluginModLog,
 		}
 		if s.roleService != nil {
 			pctx.policyResolver = s.roleService
@@ -426,6 +428,7 @@ type pluginContext struct {
 	goGate         *pluginGoGate
 	goStart        func(func())
 	background     *bgwork.Group
+	modLog         *coremodlog.Service
 }
 
 func (c *pluginContext) Name() string            { return c.name }
@@ -446,6 +449,44 @@ func (c *pluginContext) CheckedUserRolePolicies(userID string, keys ...string) (
 }
 
 var _ plugin.CheckedUserRolePolicyContext = (*pluginContext)(nil)
+
+// LogModeration writes one plugin action to the moderation log.
+//
+// **プラグインの名前は本体が入れる。** 渡された値から取ると、別のプラグインの
+// 操作を騙れる。書き込みは Service.Log と同じく非同期で、失敗は警告のログになる。
+func (c *pluginContext) LogModeration(ctx context.Context, e plugin.ModerationLogEntry) error {
+	if err := e.Validate(); err != nil {
+		return err
+	}
+	if c.modLog == nil {
+		return plugin.ErrModerationLogUnavailable
+	}
+	details := e.Info
+	if details == nil {
+		details = map[string]any{}
+	}
+	info := map[string]any{
+		"plugin":  c.name,
+		"action":  e.Action,
+		"target":  e.Target,
+		"reason":  e.Reason,
+		"details": details,
+	}
+	// 本文はここで縮める。プラグインに任せると、縮め忘れた全文が永久に残る。
+	if e.Preview != nil {
+		text, truncated := e.Preview.Shortened()
+		preview := map[string]any{"text": text, "truncated": truncated}
+		// 件数が分からないときは書かない (0 と書くと「メディアなし」と読まれる)。
+		if e.Preview.MediaCount != plugin.ModerationLogMediaUnknown {
+			preview["mediaCount"] = e.Preview.MediaCount
+		}
+		info["preview"] = preview
+	}
+	c.modLog.Log(ctx, e.ModeratorID, coremodlog.LogPluginAction, info)
+	return nil
+}
+
+var _ plugin.ModerationLogContext = (*pluginContext)(nil)
 
 // Accounts は **常に非 nil** (Peer / Queue と同じ理由)。テストなどで
 // pluginContext を直接組んだときも、呼ぶとエラーを返す実装に倒す。
@@ -923,7 +964,12 @@ type pluginRequest struct {
 }
 
 func (r *pluginRequest) Context() context.Context { return r.c.Request().Context() }
-func (r *pluginRequest) Bind(v any) error         { return json.NewDecoder(r.c.Request().Body).Decode(v) }
+
+// InternalCaller reports the plugin that dispatched this request in-process.
+func (r *pluginRequest) InternalCaller() (string, bool) {
+	return middleware.InternalCaller(r.c.Request().Context())
+}
+func (r *pluginRequest) Bind(v any) error { return json.NewDecoder(r.c.Request().Body).Decode(v) }
 
 // BindStrict decodes exactly one JSON value from the request body.
 //
@@ -1018,6 +1064,9 @@ type pluginAPI struct {
 	echo     *echo.Echo
 	userRepo repository.UserRepository
 	host     string
+	// name は呼び出し元のプラグイン名。内部呼び出しの印に載せ、呼ばれた側の
+	// plugin.InternalCaller で読めるようにする。
+	name string
 }
 
 func (a *pluginAPI) Anonymous() plugin.Caller {
@@ -1073,7 +1122,7 @@ func (c *pluginCaller) Call(ctx context.Context, endpoint string, params any) (j
 	// **ただしこの IP は実在しない。** そのままだと利用者の `user_ip` に
 	// `127.0.0.1` が入って関連アカウント検索の材料が汚れ、レート制限の
 	// IP バケットも全利用者で共有される。印を付けて両方から外す。
-	req = middleware.MarkInternalCall(req)
+	req = middleware.MarkInternalCallFrom(req, c.api.name)
 
 	if c.userID != "" {
 		token, err := c.nativeToken()

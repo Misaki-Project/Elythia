@@ -11860,6 +11860,10 @@ export interface Locale extends ILocale {
          */
         "resetEmojiApplicationQuota": string;
         /**
+         * プラグインの操作
+         */
+        "pluginAction": string;
+        /**
          * 消えたサーバーとのフォロー関係を片付け
          */
         "cleanGoneInstance": string;
@@ -15062,6 +15066,28 @@ export interface Locale extends ILocale {
          */
         "invalidNameBulk": string;
     };
+    "_pluginModerationLog": {
+        /**
+         * 内容
+         */
+        "content": string;
+        /**
+         * メディア{n}件
+         */
+        "mediaCount": ParameterizedString<"n">;
+        /**
+         * 本文なし
+         */
+        "noText": string;
+        /**
+         * プラグイン
+         */
+        "plugin": string;
+        /**
+         * 理由
+         */
+        "reason": string;
+    };
     "_chunkedUpload": {
         /**
          * 分割アップロードの利用が許可されていません。
@@ -15271,6 +15297,46 @@ export interface Locale extends ILocale {
          * キャッシュにない投稿を1日に新規取得する上限です（既定600、1〜100000）。
          */
         "fxTwitterColdFetchesPerDay_caption": string;
+        /**
+         * 擬似Xのタイムラインを使える
+         */
+        "canUseXMirrorTimeline": string;
+        /**
+         * このロールで、x-mirrorプラグインのXのタイムライン(タブとデッキのカラム)を許可します。
+         */
+        "canUseXMirrorTimeline_caption": string;
+        /**
+         * 擬似Xのポスト詳細を見られる
+         */
+        "canViewXMirrorPost": string;
+        /**
+         * このロールで、Xのポストの詳細・返信・反応の一覧を見ることを許可します。
+         */
+        "canViewXMirrorPost_caption": string;
+        /**
+         * 擬似Xのプロフィールを見られる
+         */
+        "canViewXMirrorProfile": string;
+        /**
+         * このロールで、Xアカウントのプロフィールとポストの一覧を見ることを許可します。
+         */
+        "canViewXMirrorProfile_caption": string;
+        /**
+         * Xアカウントを購読できる
+         */
+        "canSubscribeXMirror": string;
+        /**
+         * このロールで、Xアカウントの購読を許可します。止めても、購読をやめることはできます。
+         */
+        "canSubscribeXMirror_caption": string;
+        /**
+         * Xアカウントの購読数の上限
+         */
+        "xMirrorSubscriptionLimit": string;
+        /**
+         * 1人が購読できるXアカウントの数です（既定20、0〜1000）。サーバー全体の上限は、x-mirrorの管理画面で決めます。
+         */
+        "xMirrorSubscriptionLimit_caption": string;
         /**
          * 原神のUID連携上限
          */

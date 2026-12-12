@@ -110,6 +110,11 @@ func (s *store) acquireFetchUsingBudget(ctx context.Context, postID, actorID str
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	if _, paused, err := pausedUntilTx(ctx, tx, now); err != nil {
+		return nil, err
+	} else if paused {
+		return nil, errRateLimited
+	}
 	if err := s.ensureRateLimitSettingsTx(ctx, tx); err != nil {
 		return nil, err
 	}
@@ -182,6 +187,11 @@ func (s *store) AcquireNativeMetadataRefreshWithBudget(ctx context.Context, post
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	if _, paused, err := pausedUntilTx(ctx, tx, now); err != nil {
+		return nil, err
+	} else if paused {
+		return nil, errRateLimited
+	}
 	if err := s.ensureRateLimitSettingsTx(ctx, tx); err != nil {
 		return nil, err
 	}

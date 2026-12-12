@@ -79,7 +79,7 @@ plugins:
 
 `enabled` は plugin の runtime 有効性、`externalFetchEnabled` は Fx の外部取得許可です。未指定時の外部取得は **false**。上の `linkOnly` は初回の段階設定として明示しています。実コードの動画モード省略時値は `officialEmbed` ですが、外部取得 OFF のままでは embed を発行しません。後から変更した設定の反映には、環境の既存手順で再起動／切替が必要です。
 
-初回の rate limit 設定は YAML の `authenticatedColdFetchesPerHour`、`authenticatedColdFetchesPerDay`、`globalColdFetchesPerHour`、`roleColdFetchLimits` を seed とし、未指定時はそれぞれ100/時、600/日、300/時、role別指定なしです。DB に設定が作られた後は管理画面に保存した値を使い、YAML を変えても保存値を上書きしません。外部許可・動画モード・再取得間隔・監査保持は runtime 設定です。初回後は管理画面で保存済みの rate limit も確認します。管理者の設定操作と moderator の監査閲覧権限は別です。
+初回の rate limit 設定は YAML の `authenticatedColdFetchesPerHour`、`authenticatedColdFetchesPerDay`、`globalColdFetchesPerHour`、`roleColdFetchLimits` を seed とし、未指定時はそれぞれ100/時、600/日、300/時、role別指定なしです。DB に設定が作られた後は管理画面に保存した値を使い、YAML を変えても保存値を上書きしません。外部許可・動画モード・再取得間隔・監査保持は runtime 設定です。他のプラグインへの取得枠の貸し出し (`lendBorrowers`、`lendReservePerHour`、`pauseAfter429Minutes`) も YAML で決め、既定では誰にも貸しません (`plugins/fxtwitter-preview/README.md` の「他のプラグインへの取得枠の貸し出し」)。初回後は管理画面で保存済みの rate limit も確認します。管理者の設定操作と moderator の監査閲覧権限は別です。
 
 60分は **詳細要求を契機にした投稿ごとの再取得間隔** で、cache の削除 TTL、自動巡回、削除検知の SLA ではありません。詳細画面要求がなければ再取得しません。`auditRetentionDays: 0` は自動 prune なしです。監査に保存するのは URL 展開・HTML entity decode・media facet 除去後の `normalized_text_v1` で、Fx 生 JSON や原文そのままの `raw_text` ではありません。公開 cache と moderator 用監査本文は別で、監査を公開 fallback に使いません。
 

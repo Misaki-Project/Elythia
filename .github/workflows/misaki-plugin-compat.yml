@@ -45,7 +45,7 @@ jobs:
       - name: Vet, race tests and build production plugins and selected Fx
         run: |
           set -euo pipefail
-          for dir in plugins/rolelevel plugins/genshin plugins/fedwatch plugins/hsr plugins/fxtwitter-preview; do
+          for dir in plugins/rolelevel plugins/genshin plugins/fedwatch plugins/hsr plugins/fxtwitter-preview plugins/x-mirror; do
             (
               cd "$dir"
               # 外部プラグインの依存台帳は本体SDKのreplaceに合わせて準備する。
@@ -86,6 +86,14 @@ jobs:
           node plugins/fxtwitter-preview/frontend/check-frontend.mjs lint
           node plugins/fxtwitter-preview/frontend/check-frontend.mjs spdx
           pnpm --dir frontend/packages/frontend exec vue-tsc --noEmit -p ../../../plugins/fxtwitter-preview/frontend/tsconfig.json
+      - name: Check x-mirror frontend source
+        run: |
+          set -euo pipefail
+          # x-mirror は fxtwitter-preview の部品 (FxMediaGrid) を import するので、上の生成物のまま型を見られる。
+          node plugins/x-mirror/frontend/check-frontend.mjs lint
+          node plugins/x-mirror/frontend/check-frontend.mjs spdx
+          node plugins/x-mirror/frontend/check-frontend.mjs css
+          pnpm --dir frontend/packages/frontend exec vue-tsc --noEmit -p ../../../plugins/x-mirror/frontend/tsconfig.json
       - name: Check integrated production frontend
         working-directory: frontend
         run: |

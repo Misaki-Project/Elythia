@@ -1,0 +1,151 @@
+<!--
+SPDX-FileCopyrightText: Elythia-Network
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+<template>
+<div :class="[$style.root, { [$style.inDeck]: inDeck }]">
+	<div v-if="!inDeck" :class="$style.bar">
+		<div :class="$style.scopes">
+			<button class="_button" :class="[$style.scope, { [$style.active]: scope === 'subscribed' }]" @click="scope = 'subscribed'">購読中</button>
+			<button class="_button" :class="[$style.scope, { [$style.active]: scope === 'all' }]" @click="scope = 'all'">すべて</button>
+		</div>
+		<MkA to="/plugin/x-mirror/subscriptions" :class="$style.manage"><i class="ti ti-settings"></i> 購読の管理</MkA>
+	</div>
+	<MkLoading v-if="posts == null && !denied"/>
+	<div v-else-if="denied" :class="$style.empty">あなたのロールでは、Xのタイムラインを使えません。</div>
+	<div v-else-if="posts == null || posts.length === 0" :class="$style.empty">
+		<template v-if="scope === 'subscribed'">
+			<p>購読中のアカウントのポストはまだありません。</p>
+			<MkA to="/plugin/x-mirror/subscriptions" :class="$style.link">購読するアカウントを追加する</MkA>
+		</template>
+		<p v-else>表示できるポストがありません。</p>
+	</div>
+	<div v-else :class="[$style.notes, { _panel: !inDeck }]">
+		<XNote v-for="p in posts" :key="p.entryId ?? p.id" :post="p" :class="$style.note"/>
+	</div>
+	<button v-if="more" class="_button" :class="$style.more" :disabled="loading" @click="load(true)">もっと見る</button>
+</div>
+</template>
+
+<script lang="ts" setup>
+import { ref, watch } from 'vue';
+import XNote from './XNote.vue';
+import { api, deniedByRole } from './api.js';
+import type { XPost } from './api.js';
+import { MkA, MkLoading } from '@/plugin-api.js';
+
+const props = defineProps<{ settings: Record<string, string>; inDeck: boolean }>();
+
+const scope = ref(props.settings.scope === 'all' ? 'all' : 'subscribed');
+const posts = ref<XPost[] | null>(null);
+const more = ref(false);
+const loading = ref(false);
+const denied = ref(false);
+const pageSize = 20;
+
+async function load(append: boolean): Promise<void> {
+	loading.value = true;
+	try {
+		const current = append ? posts.value ?? [] : [];
+		const last = current.at(-1);
+		const untilId = last != null ? last.entryId ?? last.id : '';
+		if (!append) posts.value = null;
+		const res = await api<{ posts: XPost[] }>('timeline', { scope: scope.value, untilId, limit: pageSize });
+		posts.value = [...current, ...res.posts];
+		more.value = res.posts.length === pageSize;
+	} catch (err) {
+		denied.value = deniedByRole(err);
+		if (!denied.value) console.error('[x-mirror] failed to load the timeline', err);
+		posts.value ??= [];
+	} finally {
+		loading.value = false;
+	}
+}
+
+watch(scope, () => { void load(false); }, { immediate: true });
+
+function reloadTimeline(): Promise<void> {
+	return load(false);
+}
+
+defineExpose({ reloadTimeline });
+</script>
+
+<style lang="scss" module>
+.root {
+	container-type: inline-size;
+}
+
+.bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: var(--MI-margin, 16px);
+	font-size: 0.9em;
+}
+
+.scopes {
+	display: flex;
+	gap: 4px;
+	padding: 4px;
+	border-radius: 999px;
+	background: var(--MI_THEME-panel);
+}
+
+.scope {
+	padding: 4px 14px;
+	border-radius: 999px;
+	opacity: 0.7;
+}
+
+.active {
+	background: var(--MI_THEME-accentedBg);
+	color: var(--MI_THEME-accent);
+	opacity: 1;
+}
+
+.manage {
+	color: var(--MI_THEME-link);
+}
+
+.notes {
+	overflow: clip;
+}
+
+.note:not(:last-child) {
+	border-bottom: solid 0.5px var(--MI_THEME-divider);
+}
+
+.inDeck .notes {
+	background: var(--MI_THEME-panel);
+}
+
+.empty {
+	padding: 32px 16px;
+	text-align: center;
+	color: var(--MI_THEME-fgTransparentWeak);
+
+	p {
+		margin: 0 0 8px;
+	}
+}
+
+.link {
+	color: var(--MI_THEME-link);
+}
+
+.more {
+	display: block;
+	width: 100%;
+	margin-top: var(--MI-margin, 16px);
+	padding: 12px;
+	border-radius: var(--MI-radius, 12px);
+	background: var(--MI_THEME-panel);
+}
+
+.inDeck .more {
+	margin-top: 0;
+	border-radius: 0;
+}
+</style>

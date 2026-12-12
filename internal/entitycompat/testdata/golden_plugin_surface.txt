@@ -37,6 +37,7 @@ plugin/plugintest:   field Request.Body string
 plugin/plugintest:   field Request.CheckedRolePolicies map[string]any
 plugin/plugintest:   field Request.CheckedRolePolicyError error
 plugin/plugintest:   field Request.Ctx context.Context
+plugin/plugintest:   field Request.InternalCaller string
 plugin/plugintest:   field Request.Moderator bool
 plugin/plugintest:   field Request.Params map[string]string
 plugin/plugintest:   field Request.Query map[string]string
@@ -51,6 +52,7 @@ plugin/plugintest: func (*Harness) EffectivePolicies(plugin.Definition) plugin.E
 plugin/plugintest: func (*Harness) Enqueues() []Enqueued
 plugin/plugintest: func (*Harness) Jobs(plugin.Definition) *JobSet
 plugin/plugintest: func (*Harness) ManagedAccounts() []ManagedAccount
+plugin/plugintest: func (*Harness) ModerationLogs() []plugin.ModerationLogEntry
 plugin/plugintest: func (*Harness) NoteDelivery(plugin.Definition) plugin.NoteDeliveryRegistration
 plugin/plugintest: func (*Harness) Notifications(plugin.Definition)
 plugin/plugintest: func (*Harness) Notify(plugin.Notification) error
@@ -127,6 +129,14 @@ plugin:   field Image.Data []byte
 plugin:   field Image.Filename string
 plugin:   field Migration.SQL string
 plugin:   field Migration.Version int
+plugin:   field ModerationLogEntry.Action string
+plugin:   field ModerationLogEntry.Info map[string]any
+plugin:   field ModerationLogEntry.ModeratorID string
+plugin:   field ModerationLogEntry.Preview *ModerationLogPreview
+plugin:   field ModerationLogEntry.Reason string
+plugin:   field ModerationLogEntry.Target string
+plugin:   field ModerationLogPreview.MediaCount int
+plugin:   field ModerationLogPreview.Text string
 plugin:   field NoteDeliveryPrepareRequest.NoteID string
 plugin:   field NoteDeliveryPrepareRequest.Option json.RawMessage
 plugin:   field NoteDeliveryPrepareRequest.UserID string
@@ -177,8 +187,10 @@ plugin:   method Context.Secrets() Secrets
 plugin:   method Context.Storage() Storage
 plugin:   method EffectivePolicyInvalidator.InvalidateRole(context.Context, string) error
 plugin:   method EffectivePolicyInvalidator.InvalidateUser(context.Context, string) error
+plugin:   method InternalCallerRequest.InternalCaller() (string, bool)
 plugin:   method Jobs.Handle(string, JobHandler)
 plugin:   method Jobs.Schedule(string, string, any)
+plugin:   method ModerationLogContext.LogModeration(context.Context, ModerationLogEntry) error
 plugin:   method Notifications.Handle(NotificationHandler)
 plugin:   method Peer.Handle(PeerHandler)
 plugin:   method Peer.Has(context.Context, string) (bool, error)
@@ -203,6 +215,11 @@ plugin:   method Storage.Migrate(context.Context, []Migration) error
 plugin: const APIVersion
 plugin: const DeliveryTargetsExclude
 plugin: const DeliveryTargetsInclude
+plugin: const MaxModerationLogInfoBytes
+plugin: const MaxModerationLogReason
+plugin: const MaxModerationLogTarget
+plugin: const ModerationLogMediaUnknown
+plugin: const ModerationLogPreviewRunes
 plugin: const NotificationChatMessage
 plugin: const NotificationFollow
 plugin: const NotificationFollowRequest
@@ -223,10 +240,14 @@ plugin: func (*StatusError) Error() string
 plugin: func (Definition) Validate() error
 plugin: func (DeliveryTargets) Allows(string) bool
 plugin: func (EffectivePolicyRegistration) Validate() error
+plugin: func (ModerationLogEntry) Validate() error
+plugin: func (ModerationLogPreview) Shortened() (string, bool)
 plugin: func BindStrict(Request, any) error
 plugin: func ErrNotFound(string, ...any) *StatusError
 plugin: func Errorf(int, string, ...any) *StatusError
 plugin: func ExtractStatusError(error) (*StatusError, string)
+plugin: func InternalCaller(Request) (string, bool)
+plugin: func LogModeration(Context, context.Context, ModerationLogEntry) error
 plugin: func NewCodedStatusError(int, string, string) error
 plugin: func NoRetry(error) error
 plugin: func Register(Definition)
@@ -257,9 +278,13 @@ plugin: type EnqueueOption func
 plugin: type EnqueueOptions struct
 plugin: type Handler func
 plugin: type Image struct
+plugin: type InternalCallerRequest interface
 plugin: type JobHandler func
 plugin: type Jobs interface
 plugin: type Migration struct
+plugin: type ModerationLogContext interface
+plugin: type ModerationLogEntry struct
+plugin: type ModerationLogPreview struct
 plugin: type NoteDeliveryPrepareRequest struct
 plugin: type NoteDeliveryRegistration struct
 plugin: type Notification struct
@@ -282,6 +307,7 @@ plugin: var ErrAccountSuspended
 plugin: var ErrBadNoteOption
 plugin: var ErrBadPeerPayload
 plugin: var ErrInvalidUsername
+plugin: var ErrModerationLogUnavailable
 plugin: var ErrNoRetry
 plugin: var ErrSecretNotSet
 plugin: var ErrSecretUnreadable

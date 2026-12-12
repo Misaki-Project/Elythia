@@ -8,10 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/elythia-network/elythia/plugin"
 	"github.com/elythia-network/elythia/plugin/plugintest"
@@ -182,6 +184,43 @@ func TestAdminAuditRoutesEnforceModeratorAndConfirmation(t *testing.T) {
 	deleteBody = `{"i":"native-token","target":"audit","postId":"1234567890","reason":"request","confirm":true}`
 	if _, err := routes.Call(t, "POST /admin/audit/delete", plugintest.Request{UserID: "mod", Moderator: true, Body: deleteBody}); err != nil {
 		t.Fatal(err)
+	}
+	// 削除は本体のモデレーションログにも残る(断った削除は残らない)。
+	logs := h.ModerationLogs()
+	if len(logs) != 1 {
+		t.Fatalf("moderation logs = %+v", logs)
+	}
+	got := logs[0]
+	if got.ModeratorID != "mod" || got.Action != "deleteCache" || got.Target != "1234567890" || got.Reason != "request" ||
+		got.Info["scope"] != "audit" || got.Info["deleted"] != int64(1) {
+		t.Fatalf("moderation log = %+v", got)
+	}
+	// 公開用のキャッシュが無いので、本文は監査用のもの、メディアの件数は分からない。
+	if p := got.Preview; p == nil || *p != (plugin.ModerationLogPreview{Text: "moderator only", MediaCount: plugin.ModerationLogMediaUnknown}) {
+		t.Fatalf("preview = %+v", got.Preview)
+	}
+
+	// スナップショットだけを指定した削除は、対象にスナップショットの番号を出す。
+	var snapshotID int64
+	if err := db.QueryRow(`INSERT INTO audit_body_snapshot (post_id, body, content_hash, observed_at)
+		VALUES ('1234567891', 'another', 'hash2', $1) RETURNING id`, time.Now().UTC()).Scan(&snapshotID); err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("理", plugin.MaxModerationLogReason)
+	body := fmt.Sprintf(`{"target":"audit","snapshotId":%d,"reason":%q,"confirm":true}`, snapshotID, long)
+	if _, err := routes.Call(t, "POST /admin/audit/delete", plugintest.Request{UserID: "mod", Moderator: true, Body: body}); err != nil {
+		t.Fatal(err)
+	}
+	logs = h.ModerationLogs()
+	if len(logs) != 2 || logs[1].Target != fmt.Sprintf("snapshot %d", snapshotID) || logs[1].Info["snapshotId"] != snapshotID {
+		t.Fatalf("snapshot log = %+v", logs)
+	}
+	if p := logs[1].Preview; p == nil || p.Text != "another" || p.MediaCount != plugin.ModerationLogMediaUnknown {
+		t.Fatalf("snapshot preview = %+v", logs[1].Preview)
+	}
+	// 長い理由はモデレーションログの上限で、文字の途中で切らずに切る。
+	if r := logs[1].Reason; len(r) > plugin.MaxModerationLogReason || !utf8.ValidString(r) || !strings.HasPrefix(long, r) || r == "" {
+		t.Fatalf("reason was not truncated safely: %d bytes", len(r))
 	}
 }
 
@@ -649,5 +688,32 @@ func TestExternalFetchKillSwitchStopsEmbedBeforeNativeLookup(t *testing.T) {
 	}
 	if a.endpoint != "" {
 		t.Fatalf("external-fetch kill switch called native API %q", a.endpoint)
+	}
+}
+
+func TestAdminStatusShowsUsageToModerators(t *testing.T) {
+	db := migratedDB(t)
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(map[string]any{})
+	routes := h.Routes(Plugin)
+	if _, err := routes.Call(t, "POST /admin/status", plugintest.Request{UserID: "u1"}); err == nil {
+		t.Fatal("a non-moderator read the status")
+	}
+	s := newStore(db, testConfig())
+	now := time.Now()
+	if _, err := s.Lend(context.Background(), "x-mirror", lendPoll, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pause(context.Background(), "x-mirror", now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	result, err := routes.Call(t, "POST /admin/status", plugintest.Request{UserID: "mod", Moderator: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := mustJSON(t, result)
+	for _, want := range []string{`"usage":`, `"lent":{"x-mirror":1}`, `"reportedBy":"x-mirror"`, `"globalPerHour":`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("status %s lacks %s", body, want)
+		}
 	}
 }

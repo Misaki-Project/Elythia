@@ -613,3 +613,41 @@ func TestHarness_WithHTTPClient(t *testing.T) {
 	defer res.Body.Close() //nolint:errcheck // テスト
 	assert.Equal(t, http.StatusOK, res.StatusCode)
 }
+
+func TestInternalCallerFake(t *testing.T) {
+	def := plugin.Definition{Routes: func(_ plugin.Context, router plugin.Router) error {
+		router.POST("/caller", func(req plugin.Request) (any, error) {
+			name, ok := plugin.InternalCaller(req)
+			return map[string]any{"name": name, "ok": ok}, nil
+		})
+		return nil
+	}}
+	h := plugintest.New(t).Routes(def)
+
+	got, err := h.Call(t, "POST /caller", plugintest.Request{InternalCaller: "x-mirror"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"name": "x-mirror", "ok": true}, got)
+
+	got, err = h.Call(t, "POST /caller", plugintest.Request{})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"name": "", "ok": false}, got)
+}
+
+func TestHarness_RecordsModerationLogs(t *testing.T) {
+	h := plugintest.New(t).WithName("demo")
+	ctx := h.Context()
+	if err := plugin.LogModeration(ctx, context.Background(), plugin.ModerationLogEntry{ModeratorID: "m", Action: "hidePost", Target: "123"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := plugin.LogModeration(ctx, context.Background(), plugin.ModerationLogEntry{Action: "hidePost"}); err == nil {
+		t.Fatal("an entry without a moderator was accepted")
+	}
+	// プラグインがメソッドを直接呼んでも、不正なエントリは記録しない。
+	if err := ctx.(plugin.ModerationLogContext).LogModeration(context.Background(), plugin.ModerationLogEntry{ModeratorID: "m", Action: "bad action"}); err == nil {
+		t.Fatal("an invalid action was accepted")
+	}
+	got := h.ModerationLogs()
+	if len(got) != 1 || got[0].Action != "hidePost" || got[0].Target != "123" {
+		t.Fatalf("logs = %+v", got)
+	}
+}
