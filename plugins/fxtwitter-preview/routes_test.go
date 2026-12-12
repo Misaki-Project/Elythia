@@ -651,3 +651,30 @@ func TestExternalFetchKillSwitchStopsEmbedBeforeNativeLookup(t *testing.T) {
 		t.Fatalf("external-fetch kill switch called native API %q", a.endpoint)
 	}
 }
+
+func TestAdminStatusShowsUsageToModerators(t *testing.T) {
+	db := migratedDB(t)
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(map[string]any{})
+	routes := h.Routes(Plugin)
+	if _, err := routes.Call(t, "POST /admin/status", plugintest.Request{UserID: "u1"}); err == nil {
+		t.Fatal("a non-moderator read the status")
+	}
+	s := newStore(db, testConfig())
+	now := time.Now()
+	if _, err := s.Lend(context.Background(), "x-mirror", lendPoll, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pause(context.Background(), "x-mirror", now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	result, err := routes.Call(t, "POST /admin/status", plugintest.Request{UserID: "mod", Moderator: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := mustJSON(t, result)
+	for _, want := range []string{`"usage":`, `"lent":{"x-mirror":1}`, `"reportedBy":"x-mirror"`, `"globalPerHour":`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("status %s lacks %s", body, want)
+		}
+	}
+}

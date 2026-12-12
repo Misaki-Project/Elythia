@@ -613,3 +613,22 @@ func TestHarness_WithHTTPClient(t *testing.T) {
 	defer res.Body.Close() //nolint:errcheck // テスト
 	assert.Equal(t, http.StatusOK, res.StatusCode)
 }
+
+func TestInternalCallerFake(t *testing.T) {
+	def := plugin.Definition{Routes: func(_ plugin.Context, router plugin.Router) error {
+		router.POST("/caller", func(req plugin.Request) (any, error) {
+			name, ok := plugin.InternalCaller(req)
+			return map[string]any{"name": name, "ok": ok}, nil
+		})
+		return nil
+	}}
+	h := plugintest.New(t).Routes(def)
+
+	got, err := h.Call(t, "POST /caller", plugintest.Request{InternalCaller: "x-mirror"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"name": "x-mirror", "ok": true}, got)
+
+	got, err = h.Call(t, "POST /caller", plugintest.Request{})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"name": "", "ok": false}, got)
+}

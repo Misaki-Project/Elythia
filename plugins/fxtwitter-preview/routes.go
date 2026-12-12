@@ -22,6 +22,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 	}
 	s := newStore(ctx.Storage().DB(), cfg)
 	registerPublishedMediaRoutes(ctx, r, s, cfg)
+	registerLendRoutes(r, s, cfg)
 
 	requireUser := func(req plugin.Request) error {
 		if req.UserID() == "" {
@@ -372,7 +373,13 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 		if !req.IsModerator() {
 			return nil, plugin.Errorf(http.StatusForbidden, "moderator permission required")
 		}
+		// 今の1時間の取得の数・貸し出しの内訳・停止を、管理画面に出す。
+		usage, err := s.Usage(req.Context(), time.Now())
+		if err != nil {
+			return nil, err
+		}
 		return map[string]any{
+			"usage":                   usage,
 			"externalFetchEnabled":    cfg.ExternalFetchEnabled,
 			"refetchIntervalSeconds":  int(cfg.RefetchInterval.Seconds()),
 			"auditRetentionDays":      int(cfg.AuditRetention.Hours() / 24),

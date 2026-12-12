@@ -7,6 +7,22 @@ SPDX-License-Identifier: AGPL-3.0-only
 <div :class="$style.page">
 	<h2>FxTwitter preview 管理</h2>
 
+	<section v-if="usage" :class="$style.section" data-testid="fx-usage">
+		<h3>今の1時間の取得</h3>
+		<p>
+			サーバー全体: <b>{{ usage.globalUsed }}</b> / {{ usage.globalPerHour }} 回
+			<span :class="$style.muted">(プレビュー用に {{ usage.reservePerHour }} 回を取っておき、残りを他のプラグインへ貸します)</span>
+		</p>
+		<p v-if="lentEntries.length === 0" :class="$style.muted">この1時間に、他のプラグインへは貸していません。</p>
+		<ul v-else :class="$style.lent">
+			<li v-for="[name, count] in lentEntries" :key="name">{{ name }} に {{ count }} 回貸しました</li>
+		</ul>
+		<p v-if="usage.pause" :class="$style.error">
+			FxTwitter から 429 を受けたため、{{ usage.pause.reportedBy }} の報告で {{ timeLabel(usage.pause.until) }} まで、すべての取得を止めています。
+		</p>
+		<p v-else :class="$style.muted">取得は止まっていません。</p>
+	</section>
+
 	<section :class="$style.section">
 		<h3>外部取得レート制限</h3>
 			<p>全体上限は、すべてのユーザーとサーバープロセスを合算した安全上限です。利用者・ロールごとの許可と取得上限は「ロール管理」で設定します。</p>
@@ -49,7 +65,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { computed, onMounted, ref } from 'vue';
 import { api } from './api.js';
-import type { AuditSnapshot, RateLimitSettings } from './api.js';
+import type { AuditSnapshot, FetchUsage, RateLimitSettings } from './api.js';
 import { MkButton, MkInput, MkLoading } from '@/plugin-api.js';
 
 const postId = ref('');
@@ -62,6 +78,13 @@ const loaded = ref(false);
 const error = ref('');
 const validPostId = computed(() => /^[0-9]{2,20}$/.test(postId.value));
 const canDelete = computed(() => validPostId.value && reason.value.trim() !== '' && confirmation.value === 'DELETE' && !loading.value);
+
+const usage = ref<FetchUsage | null>(null);
+const lentEntries = computed(() => Object.entries(usage.value?.lent ?? {}).sort((a, b) => b[1] - a[1]));
+
+function timeLabel(iso: string): string {
+	return new Date(iso).toLocaleString();
+}
 
 const settingsLoading = ref(true);
 const settingsSaving = ref(false);
@@ -93,7 +116,8 @@ async function loadSettings(): Promise<void> {
 	canManageSettings.value = false;
 	settingsError.value = '';
 	try {
-		const status = await api<{ canManageRateLimits: boolean }>('admin/status');
+		const status = await api<{ canManageRateLimits: boolean; usage?: FetchUsage }>('admin/status');
+		usage.value = status.usage ?? null;
 		if (status.canManageRateLimits !== true) return;
 		const settings = await api<RateLimitSettings>('admin/rate-limit-settings');
 		applySettings(settings);
@@ -134,6 +158,7 @@ onMounted(loadSettings);
 .section { display: grid; gap: 16px; padding: 20px; background: var(--MI_THEME-panel); border-radius: var(--MI-radius); }
 .section h3, .section h4, .section p { margin: 0; }
 .form { display: grid; gap: 16px; }
+.lent { margin: 0; padding-left: 1.2em; }
 .limitGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .timeline { display: grid; gap: 10px; border-left: 3px solid var(--MI_THEME-accent); padding-left: 16px; }
 .snapshot { border-bottom: 1px solid var(--MI_THEME-divider); padding-bottom: 12px; }
