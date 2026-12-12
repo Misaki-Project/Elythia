@@ -36,10 +36,14 @@ WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
+# disabled でも含める同梱プラグインのディレクトリ。空白で区切って複数を渡せる
+# (例: "plugins/fxtwitter-preview plugins/x-mirror")。
 ARG PLUGIN_INCLUDE_DISABLED_DIR=
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    GOWORK=off go run ./tools/pluginbuild -include-disabled-dir "$PLUGIN_INCLUDE_DISABLED_DIR" && \
+    set -f && args="" && \
+    for d in $PLUGIN_INCLUDE_DISABLED_DIR; do args="$args -include-disabled-dir $d"; done && \
+    GOWORK=off go run ./tools/pluginbuild $args && \
     mkdir -p /gen/src && \
     cp frontend/packages/frontend/src/server-plugins.generated.ts /gen/src/ && \
     if [ -f frontend/packages/frontend/mk-plugins.generated.json ]; then \

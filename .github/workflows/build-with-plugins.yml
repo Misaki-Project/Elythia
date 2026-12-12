@@ -70,6 +70,11 @@ on:
         required: false
         type: boolean
         default: false
+      include_x_mirror:
+        description: "disabled manifest の x-mirror を明示的に bundle に含める。FxTwitter preview の取得枠を借りるので include_fxtwitter も要る"
+        required: false
+        type: boolean
+        default: false
     secrets:
       plugin_token:
         description: "private なプラグインを clone するための token"
@@ -144,20 +149,58 @@ jobs:
           fi
           printf '%s\n' "$MK_PLUGINS" | go run ./tools/pluginresolve
 
+      # `disabled: true` の同梱プラグインのうち、image に入れるものを決める。
+      # ここで決めた一覧を、下の突き合わせと Dockerfile.bundled の build arg の
+      # 両方に渡す。別々に書くと、片方だけ直したときに「突き合わせは通るのに
+      # image には入っていない」状態になる。
+      #
+      # **x-mirror は fxtwitter-preview なしでは指定させない。** x-mirror は
+      # fxtwitter-preview の取得枠を借りて動くので、片方だけの image は
+      # 有効にしても動かない。
+      - name: Select bundled disabled plugins
+        id: bundled
+        env:
+          INCLUDE_FXTWITTER: ${{ inputs.include_fxtwitter }}
+          INCLUDE_X_MIRROR: ${{ inputs.include_x_mirror }}
+        run: |
+          set -eu
+          if [ "$INCLUDE_X_MIRROR" = "true" ] && [ "$INCLUDE_FXTWITTER" != "true" ]; then
+            echo "::error::include_x_mirror には include_fxtwitter も要ります (x-mirror は FxTwitter preview の取得枠を借ります)"
+            exit 1
+          fi
+          dirs=""
+          if [ "$INCLUDE_FXTWITTER" = "true" ]; then dirs="plugins/fxtwitter-preview"; fi
+          if [ "$INCLUDE_X_MIRROR" = "true" ]; then dirs="$dirs plugins/x-mirror"; fi
+          dirs=$(printf '%s' "$dirs" | sed 's/^ //')
+          echo "dirs=$dirs" >> "$GITHUB_OUTPUT"
+
       # プラグインの配線を生成し、要求したプラグインが実際に組み込まれるかを
       # 突き合わせる。生成は Dockerfile 側でも走る (冪等)。
       - name: Generate plugin wiring
         id: wiring
         env:
           MK_PLUGINS: ${{ inputs.plugins }}
+          BUNDLED_DIRS: ${{ steps.bundled.outputs.dirs }}
         run: |
           set -eu
-          if [ "${{ inputs.include_fxtwitter }}" = "true" ]; then
-            out=$(GOWORK=off go run ./tools/pluginbuild -include-disabled-dir plugins/fxtwitter-preview)
-          else
-            out=$(GOWORK=off go run ./tools/pluginbuild)
-          fi
+          set -f
+          args=""
+          for d in $BUNDLED_DIRS; do args="$args -include-disabled-dir $d"; done
+          # shellcheck disable=SC2086 # args は上で組んだフラグの並びで、分割させる
+          out=$(GOWORK=off go run ./tools/pluginbuild $args)
           printf '%s\n' "$out"
+
+          # **名指しした disabled の同梱プラグインも、実際に入ったかを突き合わせる。**
+          # ディレクトリの名前を間違えると、pluginbuild は何も含めずに exit 0 で終わる。
+          for d in $BUNDLED_DIRS; do
+            case "$out" in
+              *"dir=${d} "*) ;;
+              *)
+                echo "::error::同梱プラグイン ${d} が組み込まれませんでした"
+                exit 1
+                ;;
+            esac
+          done
 
           # **要求したプラグインが実際に組み込まれたかを突き合わせる。**
           # pluginbuild は elythia-plugin.yml が `disabled: true` のプラグインを
@@ -248,7 +291,7 @@ jobs:
           file: ./Dockerfile.bundled
           platforms: linux/amd64
           build-args: |
-            PLUGIN_INCLUDE_DISABLED_DIR=${{ inputs.include_fxtwitter && 'plugins/fxtwitter-preview' || '' }}
+            PLUGIN_INCLUDE_DISABLED_DIR=${{ steps.bundled.outputs.dirs }}
           push: ${{ inputs.push }}
           tags: ${{ steps.target.outputs.tags }}
           labels: |
