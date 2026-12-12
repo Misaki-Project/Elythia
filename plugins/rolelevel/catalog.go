@@ -183,6 +183,9 @@ func fxTwitterQuotaBounds(key string) (minimum, maximum float64, ok bool) {
 		return 1, 10000, true
 	case "fxTwitterColdFetchesPerDay":
 		return 1, 100000, true
+	// 同梱プラグイン x-mirror の購読数。範囲は host の validation.go と揃える。
+	case "xMirrorSubscriptionLimit":
+		return 0, 1000, true
 	default:
 		return 0, 0, false
 	}

@@ -20,11 +20,15 @@
     { "key": "canSearchIpHistory", "kind": "boolean" },
     { "key": "canSearchNotes", "kind": "boolean" },
     { "key": "canSearchUsers", "kind": "boolean" },
+    { "key": "canSubscribeXMirror", "kind": "boolean" },
     { "key": "canUpdateBioMedia", "kind": "boolean" },
     { "key": "canUseChunkedUpload", "kind": "boolean" },
     { "key": "canUseEmojiAsAvatarDecoration", "kind": "boolean" },
     { "key": "canUseFxTwitterPreview", "kind": "boolean" },
     { "key": "canUseTranslator", "kind": "boolean" },
+    { "key": "canUseXMirrorTimeline", "kind": "boolean" },
+    { "key": "canViewXMirrorPost", "kind": "boolean" },
+    { "key": "canViewXMirrorProfile", "kind": "boolean" },
     { "key": "chatAvailability", "kind": "string", "enum": ["available", "readonly", "unavailable"] },
     { "key": "chunkedUploadMaxConcurrentSessions", "kind": "number" },
     { "key": "chunkedUploadMaxPendingMb", "kind": "number" },
@@ -59,6 +63,7 @@
     { "key": "userListLimit", "kind": "number" },
     { "key": "watermarkAvailable", "kind": "boolean" },
     { "key": "webhookLimit", "kind": "number" },
-    { "key": "wordMuteLimit", "kind": "number" }
+    { "key": "wordMuteLimit", "kind": "number" },
+    { "key": "xMirrorSubscriptionLimit", "kind": "number" }
   ]
 }
