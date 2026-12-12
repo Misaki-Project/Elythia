@@ -376,6 +376,38 @@ export type PluginPage = {
 	admin?: boolean;
 };
 
+/** A per-column choice a plugin timeline offers in the deck (#75). */
+export type PluginTimelineSetting = {
+	key: string;
+	label: string;
+	options: { value: string; label: string }[];
+	/** 省くと options の先頭。 */
+	default?: string;
+};
+
+/**
+ * A timeline a plugin adds next to home / local / social / global (#75).
+ *
+ * タイムラインのタブと、デッキの専用のカラムの両方に出る。中身は component が
+ * 描き、`settings` (デッキではカラムごとの値、タブでは既定値) と `inDeck` を
+ * props で受け取る。
+ */
+export type PluginTimeline = {
+	/** プラグインの中で一意なキー。英小文字・数字・`-` だけ。 */
+	key: string;
+	title: string;
+	icon: string;
+	component: SlotComponent;
+	/** 表示してよいか。省くとログイン中だけ表示する。 */
+	available?: (me: SlotUser | null) => boolean;
+	settings?: PluginTimelineSetting[];
+};
+
+export type PluginTimelineProps = {
+	settings: Record<string, string>;
+	inDeck: boolean;
+};
+
 export type PluginHost = {
 	/** プラグイン名 (mk-go 側の Definition.Name と同じ)。 */
 	readonly name: string;
@@ -456,6 +488,14 @@ export type PluginDefinition = {
 	 * しない。
 	 */
 	pages?: PluginPage[];
+
+	/**
+	 * Timelines this plugin adds to the timeline tabs and deck columns (#75).
+	 *
+	 * pages と同じく宣言で渡す。保存されたタブやカラムを起動時に復元するので、
+	 * setup を待たずに解決できる必要がある。
+	 */
+	timelines?: PluginTimeline[];
 
 	setup: (host: PluginHost) => void | Promise<void>;
 };
@@ -698,6 +738,64 @@ export function collectPages(plugins: PluginDefinition[], admin: boolean): PageR
 /** 公開ページのうち、明示的に「見つける」へ追加したものだけを返す。 */
 export function collectExplorePages(plugins: PluginDefinition[]): PageRegistration[] {
 	return collectPages(plugins, false).filter(page => page.explore && page.navTitle);
+}
+
+export type TimelineRegistration = PluginTimeline & {
+	plugin: string;
+	/** 保存に使う識別子。`plugin:<プラグイン名>:<キー>`。 */
+	id: `plugin:${string}`;
+};
+
+const timelineKeyPattern = /^[a-z0-9-]{1,64}$/;
+
+export function pluginTimelineId(plugin: string, key: string): `plugin:${string}` {
+	return `plugin:${plugin}:${key}`;
+}
+
+export function isPluginTimelineId(src: string): src is `plugin:${string}` {
+	return src.startsWith('plugin:');
+}
+
+/**
+ * Collects the timelines the given user may see, ordered by plugin name.
+ *
+ * キーの形が正しくないものや重複は捨てる(保存した値と照合できなくなるため)。
+ */
+export function collectTimelines(plugins: PluginDefinition[], me: SlotUser | null): TimelineRegistration[] {
+	const out: TimelineRegistration[] = [];
+	const seen = new Set<string>();
+	for (const p of [...plugins].sort((a, b) => a.name.localeCompare(b.name))) {
+		for (const tl of p.timelines ?? []) {
+			const id = pluginTimelineId(p.name, tl.key);
+			if (!timelineKeyPattern.test(tl.key) || seen.has(id)) continue;
+			const visible = tl.available ? tl.available(me) : me != null;
+			if (!visible) continue;
+			seen.add(id);
+			out.push({ ...tl, plugin: p.name, id });
+		}
+	}
+	return out;
+}
+
+/** Finds a saved timeline id among the timelines the user may see. 無ければ null。 */
+export function resolvePluginTimeline(plugins: PluginDefinition[], me: SlotUser | null, id: string): TimelineRegistration | null {
+	if (!isPluginTimelineId(id)) return null;
+	return collectTimelines(plugins, me).find(tl => tl.id === id) ?? null;
+}
+
+/** Fills in defaults and drops values the timeline no longer offers. */
+export function timelineSettings(tl: PluginTimeline, saved: Record<string, string> | undefined): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const setting of tl.settings ?? []) {
+		const value = saved?.[setting.key];
+		const fallback = setting.default ?? setting.options[0]?.value;
+		if (value != null && setting.options.some(o => o.value === value)) {
+			out[setting.key] = value;
+		} else if (fallback != null) {
+			out[setting.key] = fallback;
+		}
+	}
+	return out;
 }
 
 /** Returns the mounts registered for a slot, ordered by plugin name. */

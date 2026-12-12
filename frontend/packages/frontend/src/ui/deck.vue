@@ -115,6 +115,9 @@ import XMentionsColumn from '@/ui/deck/mentions-column.vue';
 import XDirectColumn from '@/ui/deck/direct-column.vue';
 import XRoleTimelineColumn from '@/ui/deck/role-timeline-column.vue';
 import XChatColumn from '@/ui/deck/chat-column.vue';
+import XPluginColumn from '@/ui/deck/plugin-column.vue';
+import { collectTimelines, timelineSettings } from '@/plugin-api.js';
+import { serverPlugins } from '@/server-plugins.generated.js';
 import MkInfo from '@/components/MkInfo.vue';
 import { mainRouter } from '@/router.js';
 import { columns, layout, columnTypes, switchProfileMenu, addColumn as addColumnToStore, deleteProfile as deleteProfile_ } from '@/deck.js';
@@ -138,6 +141,7 @@ const columnComponents = {
 	mentions: XMentionsColumn,
 	direct: XDirectColumn,
 	roleTimeline: XRoleTimelineColumn,
+	plugin: XPluginColumn,
 	chat: XChatColumn,
 };
 
@@ -180,16 +184,36 @@ const settingsButtonEl = useTemplateRef('settingsButtonEl');
 const swicthProfileButtonEl = useTemplateRef('swicthProfileButtonEl');
 
 async function addColumn(ev: PointerEvent) {
-	const { canceled, result: column } = await os.select({
+	// Elythia: プラグインのタイムラインは、それぞれ独立したカラムの種類として並べる (#75)。
+	const pluginTimelines = collectTimelines(serverPlugins, $i);
+	const { canceled, result: column } = await os.select<string>({
 		title: i18n.ts._deck.addColumn,
-		items: columnTypes.filter(column => column !== 'chat' || $i == null || $i.policies.chatAvailability !== 'unavailable').map(column => ({
-			value: column, label: i18n.ts._deck._columns[column],
-		})),
+		items: [
+			...columnTypes.filter(column => column !== 'chat' || $i == null || $i.policies.chatAvailability !== 'unavailable').map(column => ({
+				value: column as string, label: i18n.ts._deck._columns[column],
+			})),
+			...pluginTimelines.map(tl => ({ value: tl.id as string, label: tl.title })),
+		],
 	});
 	if (canceled || column == null) return;
 
+	const pluginTimeline = pluginTimelines.find(tl => tl.id === column);
+	if (pluginTimeline != null) {
+		addColumnToStore({
+			type: 'plugin',
+			id: genId(),
+			name: null,
+			width: 330,
+			pluginTimeline: pluginTimeline.id,
+			pluginSettings: timelineSettings(pluginTimeline, undefined),
+			timelineNameCache: pluginTimeline.title,
+			soundSetting: { type: null, volume: 1 },
+		});
+		return;
+	}
+
 	addColumnToStore({
-		type: column,
+		type: column as typeof columnTypes[number],
 		id: genId(),
 		name: null,
 		width: 330,
