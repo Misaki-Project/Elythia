@@ -208,6 +208,12 @@ func facetLooksLike(kind, value string) bool {
 func Text(plain string, raw RawText, quoteID string) (string, []Entity) {
 	text, entities := normalize(plain, raw)
 	text, entities = stripQuoteURL(text, entities, quoteID)
+	if raw.Text == "" {
+		// raw_text の無い応答 (#91 より前に保存した本文を含む) では、facet が無いので
+		// 本文のURLをそのままリンクにする。raw_text があるときは facet だけを使い、
+		// 置き換え先の読めない短縮URLは文字のまま残す (fxtwitter-preview の方針)。
+		entities = addURLs(text, entities)
+	}
 	return text, addHashtags(text, entities)
 }
 
@@ -268,6 +274,27 @@ var hashtagPattern = regexp.MustCompile(`(?:^|[^\p{L}\p{M}\p{N}_&/#＃])([#＃])
 // urlSpan is a URL written in the text without a facet. その中の # はURLの一部
 // (https://example.com/a#b の #b) なので、ハッシュタグとして拾わない。
 var urlSpan = regexp.MustCompile(`https?://[^\s]+`)
+
+// addURLs links the http(s) URLs written in a text that came without facets
+// (entities はURLを含まない)。
+func addURLs(text string, entities []Entity) []Entity {
+	spans := urlSpan.FindAllStringIndex(text, -1)
+	if len(spans) == 0 {
+		return entities
+	}
+	out := append([]Entity(nil), entities...)
+	for _, m := range spans {
+		raw := text[m[0]:m[1]]
+		href := SafeHTTPURL(raw)
+		if href == "" {
+			continue
+		}
+		start := len(utf16.Encode([]rune(text[:m[0]])))
+		end := start + len(utf16.Encode([]rune(raw)))
+		out = append(out, Entity{Kind: "url", Start: start, End: end, Href: href, Display: raw})
+	}
+	return out
+}
 
 func addHashtags(text string, entities []Entity) []Entity {
 	matches := hashtagPattern.FindAllStringSubmatchIndex(text, -1)
