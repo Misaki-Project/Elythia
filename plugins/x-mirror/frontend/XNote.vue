@@ -118,7 +118,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import FxMediaGrid from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import FxRichText from '../../fxtwitter-preview/frontend/FxRichText.vue';
 import XMedia from './XMedia.vue';
-import { XMirrorApiError, api, fetchMediaBlob, openMedia, postPath, profilePath, formatCount, viewer } from './api.js';
+import { XMirrorApiError, api, fetchMediaBlob, formatCount, openMedia, postPath, profilePath, viewer, xRenoteVisibility } from './api.js';
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import type { LocalReactions, XPost } from './api.js';
 import type { MenuItem } from '@/plugin-api.js';
@@ -307,8 +307,9 @@ function openMenu(ev: MouseEvent): void {
 async function renote(): Promise<void> {
 	busy.value = true;
 	try {
-		const { visibility, localOnly } = await renoteVisibility('public');
-		const created = await api<{ noteId: string; kind: 'renote' | 'quote' }>('renote', { postId: props.post.id, visibility, localOnly });
+		const decided = await renoteVisibility('public');
+		const visibility = xRenoteVisibility(decided.visibility);
+		const created = await api<{ noteId: string; kind: 'renote' | 'quote' }>('renote', { postId: props.post.id, visibility, localOnly: decided.localOnly });
 		emit('renoted', created);
 		reactions.value = { ...reactions.value, quotes: reactions.value.quotes + 1, renoted: true };
 		void toast('リノートしました');

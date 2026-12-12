@@ -74,6 +74,12 @@ func TestDefinition_Validate_Accepts(t *testing.T) {
 		return NoteDeliveryRegistration{}, nil
 	}}
 	require.NoError(t, deliveryOnly.Validate())
+
+	// ノートの知らせだけでもよい (#93)。
+	eventsOnly := Definition{Name: "x", APIVersion: APIVersion, NoteEvents: func(Context) (NoteEventsRegistration, error) {
+		return NoteEventsRegistration{}, nil
+	}}
+	require.NoError(t, eventsOnly.Validate())
 }
 
 func TestDefinition_Validate_Rejects(t *testing.T) {
