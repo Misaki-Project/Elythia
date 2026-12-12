@@ -71,8 +71,22 @@ test('toast, alert and openPostForm use the host dialogs', async () => {
 	expect(mocks.toast).toHaveBeenCalledWith('リノートしました');
 	await alert({ type: 'error', text: 'x' });
 	expect(mocks.alert).toHaveBeenCalledWith({ type: 'error', text: 'x' });
-	await openPostForm({ initialText: 'https://x.com/a/status/1' });
+	expect(await openPostForm({ initialText: 'https://x.com/a/status/1' })).toEqual([]);
 	expect(mocks.post).toHaveBeenCalledWith({ initialText: 'https://x.com/a/status/1' });
+});
+
+// フォームを開いているあいだに投稿したノートだけを返す (#93)。サーバー側の記録を
+// 待たずに、プラグインの画面へ反映するため。
+test('openPostForm returns the notes posted while the form was open', async () => {
+	const { globalEvents } = await import('@/events.js');
+	const note = (id: string) => ({ id, text: `t${id}`, visibility: 'home', localOnly: true, cw: null }) as never;
+	globalEvents.emit('notePosted', note('before'));
+	mocks.post.mockImplementationOnce(async () => {
+		globalEvents.emit('notePosted', note('n1'));
+	});
+	expect(await openPostForm({ initialText: 'x' })).toEqual([{ id: 'n1', text: 'tn1', visibility: 'home', localOnly: true }]);
+	globalEvents.emit('notePosted', note('after'));
+	expect(globalEvents.listenerCount('notePosted')).toBe(0);
 });
 
 // 足のボタンからのリアクションも、本体と同じく設定に従って確かめる (#92)。
