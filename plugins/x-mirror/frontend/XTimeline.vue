@@ -55,7 +55,12 @@ function loadOlder(): void {
 	void load(true);
 }
 
+// 読み直し (引っ張る・購読中とすべての切り替え) の途中に届いた古い続きの応答で、
+// 新しい一覧を上書きしない。
+let generation = 0;
+
 async function load(append: boolean): Promise<void> {
+	const mine = append ? generation : ++generation;
 	loading.value = true;
 	try {
 		const current = append ? posts.value ?? [] : [];
@@ -63,14 +68,16 @@ async function load(append: boolean): Promise<void> {
 		const untilId = last != null ? last.entryId ?? last.id : '';
 		if (!append) posts.value = null;
 		const res = await api<{ posts: XPost[] }>('timeline', { scope: scope.value, reposts: props.settings.reposts === 'hide' ? 'hide' : 'show', untilId, limit: pageSize });
+		if (mine !== generation) return;
 		posts.value = [...current, ...res.posts];
 		more.value = res.posts.length === pageSize;
 	} catch (err) {
+		if (mine !== generation) return;
 		denied.value = deniedByRole(err);
 		if (!denied.value) console.error('[x-mirror] failed to load the timeline', err);
 		posts.value ??= [];
 	} finally {
-		loading.value = false;
+		if (mine === generation) loading.value = false;
 	}
 }
 
