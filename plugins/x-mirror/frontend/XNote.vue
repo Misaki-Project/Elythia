@@ -74,7 +74,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 				:reactions="reactions.counts"
 				:reactionEmojis="{}"
 				:myReaction="reactions.mine ?? null"
-				:maxNumber="16"
 			/>
 
 			<footer v-if="!inner" :class="$style.footer">
@@ -85,7 +84,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				-->
 				<button
 					class="_button" :class="$style.footerButton" title="リノート" data-testid="x-post-renote"
-					:disabled="busy" @mousedown.prevent="openRenoteMenu($event)"
+					:disabled="busy" @click="openRenoteMenu($event)"
 				>
 					<i class="ti ti-repeat"></i><p v-if="reactions.quotes > 0" :class="$style.footerCount">{{ reactions.quotes }}</p>
 				</button>
@@ -94,7 +93,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<i v-else class="ti ti-plus"></i>
 					<p v-if="reactionTotal > 0" :class="$style.footerCount">{{ reactionTotal }}</p>
 				</button>
-				<button class="_button" :class="$style.footerButton" title="その他" data-testid="x-post-menu" @mousedown.prevent="openMenu($event)">
+				<button class="_button" :class="$style.footerButton" title="その他" data-testid="x-post-menu" @click="openMenu($event)">
 					<i class="ti ti-dots"></i>
 				</button>
 			</footer>
@@ -113,7 +112,7 @@ import { XMirrorApiError, api, fetchMediaBlob, openMedia, postPath, profilePath,
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import type { LocalReactions, XPost } from './api.js';
 import type { MenuItem } from '@/plugin-api.js';
-import { MkA, MkReactionsViewer, MkTime, alert, getUsers, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, toast } from '@/plugin-api.js';
+import { MkA, MkReactionsViewer, MkTime, alert, confirmReaction, getUsers, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, toast } from '@/plugin-api.js';
 
 // hideQuoteOf: 引用先がこのIDのときは埋め込みを出さない(詳細画面で、引用元の一覧に並べるとき)。
 const props = defineProps<{ post: XPost; inner?: boolean; detailed?: boolean; hideReplyTo?: boolean; hideQuoteOf?: string }>();
@@ -256,7 +255,10 @@ function toggleReact(): void {
 		void setReaction(null);
 		return;
 	}
-	void showReactionPicker(reactButton.value, reaction => { void setReaction(reaction); });
+	// 本体のノートと同じく、設定で求められていれば付ける前に確かめる。
+	void showReactionPicker(reactButton.value, async reaction => {
+		if (await confirmReaction(reaction)) void setReaction(reaction);
+	});
 }
 
 // 本体のノートのリノートのメニューと同じ並び。リノートしていれば「リノート解除」を足す (#93)。
