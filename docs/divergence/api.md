@@ -300,7 +300,7 @@ echoのv5へ上げて (#4239)、frontendのビルドの配信 (`/vite/*`・`/emb
 - `info` は `{plugin, action, target, reason, details}`。対象がポストなら `preview` (`{text, truncated, mediaCount}`。件数が分からなければ `mediaCount` は無い) も入り、本文は本体が32文字に縮める。**`plugin` は本体が入れる**ので、別のプラグインの名前を騙れない
 - fork の frontend は、行の見出しに「操作の表示名: 対象」を出し、開くとプラグイン名・対象・内容・理由を出す。操作の表示名は、そのプラグインの frontend が `moderationLogActions` で宣言したもので、無ければ操作の名前をそのまま出す
 - 本家の frontend では、ほかの独自の種類 (`resetEmojiApplicationQuota` など) と同じく見出しが空欄になる。`info` はそのまま表示されるので、内容は失われない。misskey-js の種類の一覧に無いので、絞り込みの選択肢には出ない (「全て」でだけ見える)
-- 同梱プラグインでは、fxtwitter-preview (キャッシュと監査用の本文の削除) が使う
+- 同梱プラグインでは、x-mirror (ポストの非表示、アカウントの取得停止・再開、購読の承認・却下、設定の変更) と fxtwitter-preview (キャッシュと監査用の本文の削除) が使う
 
 ## 1. API endpoint
 

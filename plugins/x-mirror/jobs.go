@@ -1,0 +1,24 @@
+package xmirror
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/elythia-network/elythia/plugin"
+)
+
+func jobs(ctx plugin.Context, j plugin.Jobs) error {
+	cfg, err := loadConfig(ctx)
+	if err != nil {
+		return err
+	}
+	s := newStore(ctx.Storage().DB())
+	p := &poller{store: s, client: newFxClient(ctx.HTTP(), cfg), lender: lender{api: ctx.API(), name: cfg.Lender}, cfg: cfg, log: ctx.Logger()}
+	j.Handle("poll", func(jobCtx context.Context, _ json.RawMessage) error {
+		return p.RunDue(jobCtx, time.Now())
+	})
+	// 毎分見に行くが、実際に取得するのは段の間隔が来たアカウントだけ。
+	j.Schedule("* * * * *", "poll", nil)
+	return nil
+}
