@@ -13,32 +13,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<div :class="$style.banner">
 					<XMedia v-if="p?.bannerUrl" :path="p.bannerUrl"><span></span></XMedia>
 					<!-- 誤操作を避けるため、普段使わない操作はこの「…」のメニューにまとめる。 -->
+					<!-- メニューは本体のもの (os.popupMenu) を使う (#94)。 -->
 					<button
-						type="button" :class="$style.menuButton" title="その他" aria-haspopup="menu" :aria-expanded="menuOpen"
-						data-testid="x-profile-menu" @click="menuOpen = !menuOpen"
+						type="button" class="_button" :class="$style.menuButton" title="その他" aria-haspopup="menu"
+						data-testid="x-profile-menu" @mousedown.prevent="openMenu($event)"
 					>
 						<i class="ti ti-dots"></i>
 					</button>
-					<template v-if="menuOpen">
-						<div :class="$style.menuBackdrop" @click="menuOpen = false"></div>
-						<div :class="$style.menu" role="menu">
-							<button v-if="hasAbout" class="_button" :class="$style.menuItem" role="menuitem" data-testid="x-profile-menu-about" @click="openDialog('about')">
-								<i class="ti ti-info-circle"></i> このアカウントについて
-							</button>
-							<a :href="data.url" target="_blank" rel="noopener noreferrer" :class="$style.menuItem" role="menuitem" @click="menuOpen = false">
-								<i class="ti ti-external-link"></i> Xで開く
-							</a>
-							<template v-if="isModerator">
-								<div :class="$style.menuDivider"></div>
-								<button v-if="data.blocked" class="_button" :class="$style.menuItem" role="menuitem" data-testid="x-profile-menu-unblock" @click="openDialog('unblock')">
-									<i class="ti ti-player-play"></i> 取得を再開する
-								</button>
-								<button v-else class="_button" :class="[$style.menuItem, $style.danger]" role="menuitem" data-testid="x-profile-menu-block" @click="openDialog('block')">
-									<i class="ti ti-ban"></i> 取得を止める
-								</button>
-							</template>
-						</div>
-					</template>
 				</div>
 				<div :class="$style.head">
 					<div :class="$style.avatar">
@@ -91,9 +72,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 					</ul>
 
 					<div v-if="p" :class="$style.counts">
-						<span><b>{{ shortCount(p.following) }}</b> フォロー</span>
-						<span><b>{{ shortCount(p.followers) }}</b> フォロワー</span>
-						<span><b>{{ shortCount(p.statuses) }}</b> ポスト</span>
+						<span><b>{{ formatCount(p.following) }}</b> フォロー</span>
+						<span><b>{{ formatCount(p.followers) }}</b> フォロワー</span>
+						<span><b>{{ formatCount(p.statuses) }}</b> ポスト</span>
 						<span :class="$style.countsNote">X上の数</span>
 					</div>
 					<div v-if="isModerator && data.blocked" :class="$style.notice" data-testid="x-profile-blocked-mod">
@@ -121,7 +102,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<div v-if="posts.length === 0" :class="$style.empty">表示できるポストはありません。</div>
 					<XNote v-for="post in posts" :key="post.entryId ?? post.id" :post="post" :class="$style.post"/>
 					<div v-if="more" :class="$style.more">
-						<button class="_button" :class="$style.moreButton" :disabled="loadingMore" @click="loadMore">もっと見る</button>
+						<!-- 本体のタイムラインと同じく、設定に従って下まで来たら続きを自動で読む (#94)。 -->
+						<button v-appear="prefs.infiniteScroll.value ? loadMore : null" class="_button" :class="$style.moreButton" :disabled="loadingMore" @click="loadMore">もっと見る</button>
 					</div>
 				</template>
 			</div>
@@ -201,9 +183,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 import { computed, nextTick, ref, watch } from 'vue';
 import XMedia from './XMedia.vue';
 import XNote from './XNote.vue';
-import { XMirrorApiError, api, deniedByRole, linkParts, shortCount, viewer } from './api.js';
+import { XMirrorApiError, api, deniedByRole, linkParts, formatCount, viewer } from './api.js';
 import type { Block, Subscription, XPost, XProfile } from './api.js';
-import { MkButton, MkInput, MkLoading, MkSwitch, MkTime, PageWithHeader, definePage } from '@/plugin-api.js';
+import { MkButton, MkInput, MkLoading, MkSwitch, MkTime, PageWithHeader, definePage, popupMenu, timelinePreferences } from '@/plugin-api.js';
+import type { MenuItem } from '@/plugin-api.js';
 
 const props = defineProps<{ handle: string }>();
 
@@ -296,7 +279,6 @@ async function toggleSubscription(): Promise<void> {
 
 const isModerator = ref(false);
 void viewer().then(v => { isModerator.value = v?.moderator === true; });
-const menuOpen = ref(false);
 type Dialog = 'about' | 'block' | 'unblock';
 const dialog = ref<Dialog | null>(null);
 const hasAbout = computed(() => p.value != null && (p.value.about != null || p.value.joinedAt != null || p.value.verification != null));
@@ -304,8 +286,22 @@ const blockReason = ref('');
 const blockPurge = ref(false);
 const modError = ref<string | null>(null);
 
+function openMenu(ev: MouseEvent): void {
+	const d = data.value;
+	if (d == null) return;
+	const items: MenuItem[] = [];
+	if (hasAbout.value) items.push({ text: 'このアカウントについて', icon: 'ti ti-info-circle', action: () => openDialog('about') });
+	items.push({ type: 'a', text: 'Xで開く', icon: 'ti ti-external-link', href: d.url, target: '_blank' });
+	if (isModerator.value) {
+		items.push({ type: 'divider' });
+		items.push(d.blocked
+			? { text: '取得を再開する', icon: 'ti ti-player-play', action: () => openDialog('unblock') }
+			: { text: '取得を止める', icon: 'ti ti-ban', danger: true, action: () => openDialog('block') });
+	}
+	void popupMenu(items, ev.currentTarget);
+}
+
 function openDialog(which: Dialog): void {
-	menuOpen.value = false;
 	modError.value = null;
 	dialog.value = which;
 	void nextTick(() => (window.document.querySelector('[data-testid="x-profile-dialog"]') as HTMLElement | null)?.focus());
@@ -377,9 +373,11 @@ async function loadPosts(handle: string, which: Feed, untilId = ''): Promise<voi
 	}
 }
 
+const prefs = timelinePreferences();
+
 async function loadMore(): Promise<void> {
 	const list = posts.value;
-	if (list == null || list.length === 0) return;
+	if (list == null || list.length === 0 || loadingMore.value) return;
 	loadingMore.value = true;
 	await loadPosts(props.handle, feed.value, list[list.length - 1].entryId ?? list[list.length - 1].id);
 	loadingMore.value = false;
@@ -388,7 +386,6 @@ async function loadMore(): Promise<void> {
 watch(() => props.handle, handle => {
 	data.value = null;
 	error.value = null;
-	menuOpen.value = false;
 	dialog.value = null;
 	void loadProfile(handle);
 }, { immediate: true });
@@ -442,12 +439,6 @@ definePage(() => ({
 	}
 }
 
-.menuBackdrop {
-	position: fixed;
-	inset: 0;
-	z-index: 3;
-}
-
 .menu {
 	position: absolute;
 	top: 52px;
@@ -460,29 +451,6 @@ definePage(() => ({
 	border-radius: 12px;
 	background: var(--MI_THEME-popup);
 	box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
-}
-
-.menuItem {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	padding: 10px 12px;
-	border-radius: 8px;
-	color: inherit;
-	text-align: left;
-
-	&:hover {
-		background: var(--MI_THEME-buttonHoverBg);
-	}
-}
-
-.menuDivider {
-	margin: 4px 8px;
-	border-top: solid 0.5px var(--MI_THEME-divider);
-}
-
-.danger {
-	color: var(--MI_THEME-error);
 }
 
 .overlay {

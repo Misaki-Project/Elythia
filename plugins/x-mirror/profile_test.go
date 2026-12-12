@@ -21,7 +21,7 @@ func TestProfileNarrowsAndValidates(t *testing.T) {
 	}
 	if p.Name != "Alice Alice" || p.ScreenName != "Alice" || p.Description != "公式アカウントです https://example.test" || p.Location != "東京" ||
 		p.Followers != 1200 || p.Following != 30 || p.Statuses != 4500 || p.MediaCount != 800 || p.Likes != 10 ||
-		p.AvatarURL != "https://pbs.twimg.com/profile_images/a.jpg" || p.BannerURL != "https://pbs.twimg.com/profile_banners/b.jpg" {
+		p.AvatarURL != "https://pbs.twimg.com/profile_images/a_normal.jpg" || p.BannerURL != "https://pbs.twimg.com/profile_banners/b.jpg" {
 		t.Fatalf("profile = %+v", p)
 	}
 	if p.JoinedAt == nil || p.JoinedAt.Format("2006-01-02") != "2006-03-21" {
@@ -396,6 +396,10 @@ func TestProfileRoutes(t *testing.T) {
 	if r := ids(got); len(r) != 2 || r[0] != "1001" || r[1] != "3001" || got["complete"] != false {
 		t.Fatalf("replies = %v / %v", r, got)
 	}
+	// 一覧でも、保存済みの返信元を返す (#94)。
+	if parent, _ := got["posts"].([]any)[0].(map[string]any)["replyTo"].(map[string]any); parent == nil || parent["id"] != "900" {
+		t.Fatalf("replyTo of 1001 in the profile = %v", got["posts"].([]any)[0])
+	}
 	// 続きのページでは取りに行かない。
 	before := e.x.count(profileEndpoint)
 	if r := ids(e.call(t, "POST /profile/posts", with(`{"handle":"alice","feed":"replies","untilId":"1001"}`))); len(r) != 1 || r[0] != "3001" {
@@ -423,13 +427,14 @@ func TestProfileRoutes(t *testing.T) {
 		return e.do(t, "GET /profile-media/:xUserId/:kind", plugintest.Request{UserID: "u1", Params: map[string]string{"xUserId": xUserID, "kind": kind}})
 	}
 	// アイコンだけを取れなくして、ヘッダー画像とアイコンが別のURLを見ていることを確かめる。
-	e.x.status["https://pbs.twimg.com/profile_images/a.jpg"] = http.StatusNotFound
+	// アイコンは、保存した小さい版 (_normal) ではなく大きい版 (_400x400) を取りに行く (#94)。
+	e.x.status["https://pbs.twimg.com/profile_images/a_400x400.jpg"] = http.StatusNotFound
 	if blob, err := media(xid("alice"), "banner"); err != nil || blob.(plugin.Blob).ContentType != "image/png" {
 		t.Fatalf("banner = %v, %v", blob, err)
 	}
 	_, err := media(xid("alice"), "avatar")
 	wantStatus(t, err, http.StatusBadGateway)
-	delete(e.x.status, "https://pbs.twimg.com/profile_images/a.jpg")
+	delete(e.x.status, "https://pbs.twimg.com/profile_images/a_400x400.jpg")
 	if _, err := media(xid("alice"), "avatar"); err != nil {
 		t.Fatal(err)
 	}
@@ -443,5 +448,22 @@ func TestProfileRoutes(t *testing.T) {
 	for _, route := range []string{"POST /profile", "POST /profile/posts", "GET /profile-media/:xUserId/:kind"} {
 		_, err := e.do(t, route, plugintest.Request{Body: `{}`, Params: map[string]string{"xUserId": xid("alice"), "kind": "avatar"}})
 		wantStatus(t, err, http.StatusUnauthorized)
+	}
+}
+
+// プロフィールの画面のアイコンは大きい版を取る (#94)。
+func TestLargeAvatar(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://pbs.twimg.com/profile_images/1/abc_normal.jpg":      "https://pbs.twimg.com/profile_images/1/abc_400x400.jpg",
+		"https://pbs.twimg.com/profile_images/1/abc_bigger.png":      "https://pbs.twimg.com/profile_images/1/abc_400x400.png",
+		"https://pbs.twimg.com/profile_images/1/abc_200x200.jpeg":    "https://pbs.twimg.com/profile_images/1/abc_400x400.jpeg",
+		"https://pbs.twimg.com/profile_images/1/abc_400x400.jpg":     "https://pbs.twimg.com/profile_images/1/abc_400x400.jpg",
+		"https://pbs.twimg.com/profile_images/1/abc.jpg":             "https://pbs.twimg.com/profile_images/1/abc.jpg",
+		"https://pbs.twimg.com/profile_banners/1/abc_normal.jpg":     "https://pbs.twimg.com/profile_banners/1/abc_normal.jpg",
+		"https://pbs.twimg.com/profile_images/1/my_normal_pic_x.jpg": "https://pbs.twimg.com/profile_images/1/my_normal_pic_x.jpg",
+	} {
+		if got := largeAvatar(in); got != want {
+			t.Errorf("largeAvatar(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

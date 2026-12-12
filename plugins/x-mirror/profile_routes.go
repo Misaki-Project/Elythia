@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/elythia-network/elythia/plugin"
@@ -194,6 +196,9 @@ func (srv *server) profilePosts(req plugin.Request) (any, error) {
 		if err := srv.attachQuote(ctx, dto, moderator); err != nil {
 			return nil, err
 		}
+		if err := srv.attachReply(ctx, dto, moderator); err != nil {
+			return nil, err
+		}
 		posts = append(posts, dto)
 	}
 	if err := srv.withLocal(ctx, req.UserID(), posts); err != nil {
@@ -222,7 +227,9 @@ func (srv *server) profileMedia(req plugin.Request) (any, error) {
 	}
 	target := ""
 	if stored != nil && stored.Profile != nil {
-		target = stored.Profile.AvatarURL
+		// プロフィールの画面は大きく出すので、大きい版を取る (#94)。保存済みの
+		// URLが小さい版(_normal など)でも、ここで置き換える。
+		target = largeAvatar(stored.Profile.AvatarURL)
 		if kind == "banner" {
 			target = stored.Profile.BannerURL
 		}
@@ -231,4 +238,17 @@ func (srv *server) profileMedia(req plugin.Request) (any, error) {
 		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "media not found", "NO_SUCH_MEDIA")
 	}
 	return srv.proxyImage(req.Context(), target)
+}
+
+// avatarSizeSuffix is the size part of an X profile image name
+// (name_normal.jpg、name_bigger.png、name_200x200.jpg など)。
+var avatarSizeSuffix = regexp.MustCompile(`_(?:normal|bigger|mini|reasonably_small|[0-9]{2,4}x[0-9]{2,4})(\.[A-Za-z]{3,4})$`)
+
+// largeAvatar returns the 400x400 rendition of an X profile image URL on
+// pbs.twimg.com/profile_images/。形の違うURLはそのまま返す。
+func largeAvatar(raw string) string {
+	if !strings.HasPrefix(raw, "https://pbs.twimg.com/profile_images/") {
+		return raw
+	}
+	return avatarSizeSuffix.ReplaceAllString(raw, "_400x400$1")
 }

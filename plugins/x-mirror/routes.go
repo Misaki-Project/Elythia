@@ -59,8 +59,11 @@ func validReaction(r string) bool {
 
 type postDTO struct {
 	post
-	State     string          `json:"state"`
-	Quote     *postDTO        `json:"quote,omitempty"`
+	State string   `json:"state"`
+	Quote *postDTO `json:"quote,omitempty"`
+	// ReplyTo is the stored post this one replies to, for the timelines (本体の
+	// ノートと同じく、返信元を上に小さく出す。#94)。保存していなければ無い。
+	ReplyTo   *postDTO        `json:"replyTo,omitempty"`
 	Reactions *localReactions `json:"reactions,omitempty"`
 	// ContentPurged tells moderators that a purging block emptied the content
 	// (表示に戻すと取り直す)。
@@ -359,6 +362,23 @@ func (srv *server) attachQuote(ctx context.Context, dto *postDTO, viewerIsModera
 	return nil
 }
 
+// attachReply embeds the stored post a list entry replies to (#94)。
+// 取りに行かない。返信元の返信元や引用は埋め込まない。見られない返信元は出さない。
+func (srv *server) attachReply(ctx context.Context, dto *postDTO, viewerIsModerator bool) error {
+	if dto.ReplyToID == "" {
+		return nil
+	}
+	parent, err := srv.store.Post(ctx, dto.ReplyToID)
+	if err != nil || parent == nil {
+		return err
+	}
+	if parent.State != "visible" && !viewerIsModerator {
+		return nil
+	}
+	dto.ReplyTo = publicPost(parent.Post, parent.State)
+	return nil
+}
+
 func (srv *server) timeline(req plugin.Request) (any, error) {
 	if _, err := allow(req, canTimeline, "the X timeline"); err != nil {
 		return nil, err
@@ -367,6 +387,8 @@ func (srv *server) timeline(req plugin.Request) (any, error) {
 		Scope   string `json:"scope"`
 		UntilID string `json:"untilId"`
 		Limit   int    `json:"limit"`
+		// Reposts は show か hide (省くと show)。タイムラインの設定で選ぶ (#94)。
+		Reposts string `json:"reposts"`
 	}
 	if err := plugin.BindStrict(req, &body); err != nil {
 		return nil, badRequest("invalid timeline request")
@@ -374,13 +396,16 @@ func (srv *server) timeline(req plugin.Request) (any, error) {
 	if body.Scope != "subscribed" && body.Scope != "all" {
 		return nil, badRequest("scope must be subscribed or all")
 	}
+	if body.Reposts != "" && body.Reposts != "show" && body.Reposts != "hide" {
+		return nil, badRequest("reposts must be show or hide")
+	}
 	if !validListCursor(body.UntilID) {
 		return nil, badRequest("invalid untilId")
 	}
 	if body.Limit <= 0 || body.Limit > pageLimit {
 		body.Limit = 20
 	}
-	posts, err := srv.store.Timeline(req.Context(), timelineQuery{UserID: req.UserID(), Subscribed: body.Scope == "subscribed", UntilID: body.UntilID, Limit: body.Limit})
+	posts, err := srv.store.Timeline(req.Context(), timelineQuery{UserID: req.UserID(), Subscribed: body.Scope == "subscribed", HideReposts: body.Reposts == "hide", UntilID: body.UntilID, Limit: body.Limit})
 	if err != nil {
 		return nil, err
 	}
@@ -388,6 +413,9 @@ func (srv *server) timeline(req plugin.Request) (any, error) {
 	for _, p := range posts {
 		dto := listPost(p)
 		if err := srv.attachQuote(req.Context(), dto, req.IsModerator()); err != nil {
+			return nil, err
+		}
+		if err := srv.attachReply(req.Context(), dto, req.IsModerator()); err != nil {
 			return nil, err
 		}
 		out = append(out, dto)

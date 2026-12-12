@@ -34,7 +34,9 @@ export type XPost = {
 	entryId?: string;
 	// 詳細でだけ付く。取得を止めたときに中身を消したポスト (モデレーターに見える)。
 	contentPurged?: boolean;
-	repostedBy?: { xUserId: string; handle: string; name: string };
+	repostedBy?: { xUserId: string; handle: string; name: string; at?: string; avatarUrl?: string };
+	// 保存済みの返信元(タイムラインと一覧だけ)。
+	replyTo?: XPost;
 };
 
 // FxTwitter から取れた項目だけが入る。固定ポストと関連アカウントは取れないので無い。
@@ -133,10 +135,11 @@ export async function fetchMediaURL(path: string, signal?: AbortSignal): Promise
 	}
 }
 
-// X上の数を短く出す(1万以上は「2.5万」のように)。
-export function shortCount(n: number): string {
-	if (n >= 10000) return `${(n / 10000).toFixed(1)}万`;
-	return String(n);
+const countFormatter = new Intl.NumberFormat();
+
+// X上の数を、概数にせず桁区切りで出す(fxtwitter-preview のカードと同じ。#94)。
+export function formatCount(n: number): string {
+	return countFormatter.format(Math.max(0, n));
 }
 
 export type Policy = { timeline: boolean; post: boolean; profile: boolean; subscribe: boolean; subscriptionLimit: number };
