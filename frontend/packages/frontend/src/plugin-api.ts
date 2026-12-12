@@ -57,6 +57,11 @@ export { default as MkTime } from '@/components/global/MkTime.vue';
 export const MkA = defineAsyncComponent(() => import('@/components/global/MkA.vue'));
 export const MkUrl = defineAsyncComponent(() => import('@/components/global/MkUrl.vue'));
 export const MkSensitiveMediaGuard = defineAsyncComponent(() => import('@/components/MkSensitiveMediaGuard.vue'));
+/**
+ * Renders a note exactly as timelines do. 受け取るのは notes/show などの応答そのもの。
+ * プラグインがノートを本体と同じ見た目で並べるために公開する (x-mirror の反応集)。
+ */
+export const MkNote = defineAsyncComponent(() => import('@/components/MkNote.vue'));
 export { default as PageWithHeader } from '@/components/global/PageWithHeader.vue';
 /**
  * サーバープラグインの秘密の値 (API キーなど) の入力欄 (Elythia #3470)。
