@@ -5,110 +5,113 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <template>
 <PageWithHeader>
-	<div class="_spacer" style="--MI_SPACER-w: 640px;">
-		<MkLoading v-if="data == null && error == null"/>
-		<div v-else-if="error" :class="$style.empty">{{ error }}</div>
-		<div v-else-if="data" class="_gaps">
-			<div class="_panel" :class="$style.card" data-testid="x-profile">
-				<div :class="$style.banner">
-					<XMedia v-if="p?.bannerUrl" :path="p.bannerUrl"><span></span></XMedia>
-					<!-- 誤操作を避けるため、普段使わない操作はこの「…」のメニューにまとめる。 -->
-					<!-- メニューは本体のもの (os.popupMenu) を使う (#94)。 -->
-					<button
-						type="button" class="_button" :class="$style.menuButton" title="その他" aria-haspopup="menu"
-						data-testid="x-profile-menu" @click="openMenu($event)"
-					>
-						<i class="ti ti-dots"></i>
-					</button>
-				</div>
-				<div :class="$style.head">
-					<div :class="$style.avatar">
-						<XMedia :path="p?.avatarUrl" round>{{ displayName.slice(0, 1) }}</XMedia>
-					</div>
-					<div :class="$style.actions">
+	<!-- 本体のプロフィールと同じく、設定に従って上から引っ張ると読み直す (#94)。 -->
+	<component :is="prefs.pullToRefresh.value ? MkPullToRefresh : 'div'" :refresher="refresh">
+		<div class="_spacer" style="--MI_SPACER-w: 640px;">
+			<MkLoading v-if="data == null && error == null"/>
+			<div v-else-if="error" :class="$style.empty">{{ error }}</div>
+			<div v-else-if="data" class="_gaps">
+				<div class="_panel" :class="$style.card" data-testid="x-profile">
+					<div :class="$style.banner">
+						<XMedia v-if="p?.bannerUrl" :path="p.bannerUrl"><span></span></XMedia>
+						<!-- 誤操作を避けるため、普段使わない操作はこの「…」のメニューにまとめる。 -->
+						<!-- メニューは本体のもの (os.popupMenu) を使う (#94)。 -->
 						<button
-							v-if="data.state !== 'not_found' && data.state !== 'blocked' && data.blocked == null"
-							class="_button" :class="[$style.subscribe, { [$style.subscribed]: data.subscription != null }]"
-							:disabled="busy" data-testid="x-profile-subscribe"
-							@click="toggleSubscription"
+							type="button" class="_button" :class="$style.menuButton" title="その他" aria-haspopup="menu"
+							data-testid="x-profile-menu" @click="openMenu($event)"
 						>
-							{{ subscribeLabel }}
+							<i class="ti ti-dots"></i>
 						</button>
 					</div>
+					<div :class="$style.head">
+						<div :class="$style.avatar">
+							<XMedia :path="p?.avatarUrl" round>{{ displayName.slice(0, 1) }}</XMedia>
+						</div>
+						<div :class="$style.actions">
+							<button
+								v-if="data.state !== 'not_found' && data.state !== 'blocked' && data.blocked == null"
+								class="_button" :class="[$style.subscribe, { [$style.subscribed]: data.subscription != null }]"
+								:disabled="busy" data-testid="x-profile-subscribe"
+								@click="toggleSubscription"
+							>
+								{{ subscribeLabel }}
+							</button>
+						</div>
+					</div>
+
+					<div :class="$style.body">
+						<div :class="$style.names">
+							<span :class="$style.name">{{ displayName }}</span>
+							<i v-if="p?.verification" :class="['ti ti-circle-check', $style.verified, $style[`verified_${p.verification.type ?? 'individual'}`]]" :title="verifiedLabel"></i>
+							<i v-if="p?.protected" class="ti ti-lock" :class="$style.muted" title="鍵アカウント"></i>
+						</div>
+						<div :class="$style.muted">@{{ p?.screenName ?? data.handle }}</div>
+						<div v-if="subscribeError" :class="$style.notice" role="alert">{{ subscribeError }}</div>
+
+						<div v-if="data.state === 'blocked'" :class="$style.notice" data-testid="x-profile-blocked">
+							このアカウントは、モデレーターが表示を止めています。
+						</div>
+						<div v-else-if="data.state === 'not_found'" :class="$style.notice">
+							このアカウントはXに見つかりませんでした。削除・凍結されたか、ユーザー名が変わった可能性があります。
+						</div>
+						<div v-else-if="data.state === 'unavailable'" :class="$style.notice">
+							プロフィールをXから取得できませんでした。Elythiaに取り込み済みのポストだけを表示しています。
+						</div>
+						<div v-else-if="data.stale && data.fetchedAt" :class="$style.notice">
+							最新の情報を取得できなかったため、<MkTime :time="data.fetchedAt"/>に取得した情報を表示しています。
+						</div>
+						<div v-if="data.state !== 'blocked' && data.poll?.failing" :class="$style.notice" data-testid="x-profile-poll-failing">
+							<i class="ti ti-alert-triangle"></i> このアカウントの新しいポストを、いまXから取得できていません。自動で取り直します。<template v-if="data.poll.lastPolledAt">(最後に確かめた時刻: <MkTime :time="data.poll.lastPolledAt"/>)</template>
+						</div>
+
+						<p v-if="p?.description" :class="$style.description"><template v-for="(part, i) in linkParts(p.description)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener noreferrer" :class="$style.link">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></p>
+
+						<ul v-if="p" :class="$style.facts">
+							<li v-if="p.location"><i class="ti ti-map-pin"></i>{{ p.location }}</li>
+							<li v-if="p.website"><i class="ti ti-link"></i><a :href="p.website.url" target="_blank" rel="noopener noreferrer" :class="$style.link">{{ p.website.display }}</a></li>
+							<li v-if="p.birthday"><i class="ti ti-cake"></i>誕生日: {{ birthdayLabel }}</li>
+							<li v-if="p.joinedAt"><i class="ti ti-calendar"></i>{{ monthLabel(p.joinedAt) }}から利用しています</li>
+						</ul>
+
+						<div v-if="p" :class="$style.counts">
+							<span><b>{{ formatCount(p.following) }}</b> フォロー</span>
+							<span><b>{{ formatCount(p.followers) }}</b> フォロワー</span>
+							<span><b>{{ formatCount(p.statuses) }}</b> ポスト</span>
+							<span :class="$style.countsNote">X上の数</span>
+						</div>
+						<div v-if="isModerator && data.blocked" :class="$style.notice" data-testid="x-profile-blocked-mod">
+							<i class="ti ti-shield"></i> 取得を止めています(<MkTime :time="data.blocked.blockedAt"/>)<template v-if="data.blocked.reason">。理由: {{ data.blocked.reason }}</template>
+						</div>
+					</div>
 				</div>
 
-				<div :class="$style.body">
-					<div :class="$style.names">
-						<span :class="$style.name">{{ displayName }}</span>
-						<i v-if="p?.verification" :class="['ti ti-circle-check', $style.verified, $style[`verified_${p.verification.type ?? 'individual'}`]]" :title="verifiedLabel"></i>
-						<i v-if="p?.protected" class="ti ti-lock" :class="$style.muted" title="鍵アカウント"></i>
+				<div class="_panel" :class="$style.listPanel">
+					<div :class="$style.tabs" role="tablist">
+						<button
+							v-for="t in tabs" :key="t.key"
+							class="_button" :class="[$style.tab, { [$style.tabActive]: feed === t.key }]"
+							role="tab" :aria-selected="feed === t.key" :data-testid="`x-profile-tab-${t.key}`"
+							@click="feed = t.key"
+						>
+							{{ t.label }}
+						</button>
 					</div>
-					<div :class="$style.muted">@{{ p?.screenName ?? data.handle }}</div>
-					<div v-if="subscribeError" :class="$style.notice" role="alert">{{ subscribeError }}</div>
-
-					<div v-if="data.state === 'blocked'" :class="$style.notice" data-testid="x-profile-blocked">
-						このアカウントは、モデレーターが表示を止めています。
-					</div>
-					<div v-else-if="data.state === 'not_found'" :class="$style.notice">
-						このアカウントはXに見つかりませんでした。削除・凍結されたか、ユーザー名が変わった可能性があります。
-					</div>
-					<div v-else-if="data.state === 'unavailable'" :class="$style.notice">
-						プロフィールをXから取得できませんでした。Elythiaに取り込み済みのポストだけを表示しています。
-					</div>
-					<div v-else-if="data.stale && data.fetchedAt" :class="$style.notice">
-						最新の情報を取得できなかったため、<MkTime :time="data.fetchedAt"/>に取得した情報を表示しています。
-					</div>
-					<div v-if="data.state !== 'blocked' && data.poll?.failing" :class="$style.notice" data-testid="x-profile-poll-failing">
-						<i class="ti ti-alert-triangle"></i> このアカウントの新しいポストを、いまXから取得できていません。自動で取り直します。<template v-if="data.poll.lastPolledAt">(最後に確かめた時刻: <MkTime :time="data.poll.lastPolledAt"/>)</template>
-					</div>
-
-					<p v-if="p?.description" :class="$style.description"><template v-for="(part, i) in linkParts(p.description)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener noreferrer" :class="$style.link">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></p>
-
-					<ul v-if="p" :class="$style.facts">
-						<li v-if="p.location"><i class="ti ti-map-pin"></i>{{ p.location }}</li>
-						<li v-if="p.website"><i class="ti ti-link"></i><a :href="p.website.url" target="_blank" rel="noopener noreferrer" :class="$style.link">{{ p.website.display }}</a></li>
-						<li v-if="p.birthday"><i class="ti ti-cake"></i>誕生日: {{ birthdayLabel }}</li>
-						<li v-if="p.joinedAt"><i class="ti ti-calendar"></i>{{ monthLabel(p.joinedAt) }}から利用しています</li>
-					</ul>
-
-					<div v-if="p" :class="$style.counts">
-						<span><b>{{ formatCount(p.following) }}</b> フォロー</span>
-						<span><b>{{ formatCount(p.followers) }}</b> フォロワー</span>
-						<span><b>{{ formatCount(p.statuses) }}</b> ポスト</span>
-						<span :class="$style.countsNote">X上の数</span>
-					</div>
-					<div v-if="isModerator && data.blocked" :class="$style.notice" data-testid="x-profile-blocked-mod">
-						<i class="ti ti-shield"></i> 取得を止めています(<MkTime :time="data.blocked.blockedAt"/>)<template v-if="data.blocked.reason">。理由: {{ data.blocked.reason }}</template>
-					</div>
+					<MkLoading v-if="posts == null"/>
+					<template v-else>
+						<div v-if="!complete" :class="[$style.notice, $style.listNotice]">
+							Xから一覧を取得できなかったため、Elythiaに取り込み済みのポストだけを表示しています。
+						</div>
+						<div v-if="posts.length === 0" :class="$style.empty">表示できるポストはありません。</div>
+						<XNote v-for="post in posts" :key="post.entryId ?? post.id" :post="post" :class="$style.post"/>
+						<div v-if="more" :class="$style.more">
+							<!-- 本体のタイムラインと同じく、設定に従って下まで来たら続きを自動で読む (#94)。 -->
+							<button v-appear="prefs.infiniteScroll.value ? loadMore : null" class="_button" :class="$style.moreButton" :disabled="loadingMore" @click="loadMore">もっと見る</button>
+						</div>
+					</template>
 				</div>
-			</div>
-
-			<div class="_panel" :class="$style.listPanel">
-				<div :class="$style.tabs" role="tablist">
-					<button
-						v-for="t in tabs" :key="t.key"
-						class="_button" :class="[$style.tab, { [$style.tabActive]: feed === t.key }]"
-						role="tab" :aria-selected="feed === t.key" :data-testid="`x-profile-tab-${t.key}`"
-						@click="feed = t.key"
-					>
-						{{ t.label }}
-					</button>
-				</div>
-				<MkLoading v-if="posts == null"/>
-				<template v-else>
-					<div v-if="!complete" :class="[$style.notice, $style.listNotice]">
-						Xから一覧を取得できなかったため、Elythiaに取り込み済みのポストだけを表示しています。
-					</div>
-					<div v-if="posts.length === 0" :class="$style.empty">表示できるポストはありません。</div>
-					<XNote v-for="post in posts" :key="post.entryId ?? post.id" :post="post" :class="$style.post"/>
-					<div v-if="more" :class="$style.more">
-						<!-- 本体のタイムラインと同じく、設定に従って下まで来たら続きを自動で読む (#94)。 -->
-						<button v-appear="prefs.infiniteScroll.value ? loadMore : null" class="_button" :class="$style.moreButton" :disabled="loadingMore" @click="loadMore">もっと見る</button>
-					</div>
-				</template>
 			</div>
 		</div>
-	</div>
+	</component>
 
 	<Teleport to="body">
 		<div v-if="dialog && data" :class="$style.overlay" @click.self="closeDialog" @keydown.esc="closeDialog">
@@ -185,7 +188,7 @@ import XMedia from './XMedia.vue';
 import XNote from './XNote.vue';
 import { XMirrorApiError, api, deniedByRole, linkParts, formatCount, viewer } from './api.js';
 import type { Block, Subscription, XPost, XProfile } from './api.js';
-import { MkButton, MkInput, MkLoading, MkSwitch, MkTime, PageWithHeader, definePage, popupMenu, timelinePreferences } from '@/plugin-api.js';
+import { MkButton, MkInput, MkLoading, MkPullToRefresh, MkSwitch, MkTime, PageWithHeader, definePage, popupMenu, timelinePreferences } from '@/plugin-api.js';
 import type { MenuItem } from '@/plugin-api.js';
 
 const props = defineProps<{ handle: string }>();
@@ -374,6 +377,19 @@ async function loadPosts(handle: string, which: Feed, untilId = ''): Promise<voi
 }
 
 const prefs = timelinePreferences();
+
+// 引っ張って読み直す。表示を消さずに入れ替え (消すと MkPullToRefresh ごと作り直されて
+// 戻らない)、読めなかったときは今の表示のままにする。
+async function refresh(): Promise<void> {
+	const handle = props.handle;
+	const which = feed.value;
+	await Promise.all([
+		api<ProfileResponse>('profile', { handle }).then(res => {
+			if (props.handle === handle) data.value = res;
+		}).catch(() => undefined),
+		loadPosts(handle, which),
+	]);
+}
 
 async function loadMore(): Promise<void> {
 	const list = posts.value;
