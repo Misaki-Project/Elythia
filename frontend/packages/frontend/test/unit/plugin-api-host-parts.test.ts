@@ -13,7 +13,8 @@ const mocks = vi.hoisted(() => ({
 	toast: vi.fn((..._args: unknown[]) => {}),
 	alert: vi.fn(async (..._args: unknown[]) => {}),
 	post: vi.fn(async (..._args: unknown[]) => {}),
-	prefer: { rememberNoteVisibility: false, defaultNoteVisibility: 'home', defaultNoteLocalOnly: true, enablePullToRefresh: true, enableInfiniteScroll: false } as Record<string, unknown>,
+	confirm: vi.fn(async (..._args: unknown[]) => ({ canceled: false })),
+	prefer: { rememberNoteVisibility: false, defaultNoteVisibility: 'home', defaultNoteLocalOnly: true, enablePullToRefresh: true, enableInfiniteScroll: false, confirmOnReact: false } as Record<string, unknown>,
 	store: { visibility: 'followers', localOnly: false } as Record<string, unknown>,
 }));
 vi.mock('@/os.js', () => ({
@@ -21,6 +22,7 @@ vi.mock('@/os.js', () => ({
 	toast: (...args: unknown[]) => mocks.toast(...args),
 	alert: (...args: unknown[]) => mocks.alert(...args),
 	post: (...args: unknown[]) => mocks.post(...args),
+	confirm: (...args: unknown[]) => mocks.confirm(...args),
 }));
 vi.mock('@/preferences.js', () => ({ prefer: { s: mocks.prefer } }));
 vi.mock('@/store.js', () => ({ store: { s: mocks.store } }));
@@ -28,7 +30,7 @@ vi.mock('@/utility/reaction-picker.js', () => ({ reactionPicker: { show: (...arg
 vi.mock('@/server-plugins.generated.js', () => ({ serverPlugins: [] }));
 
 import { DI } from '@/di.js';
-import { alert, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, timelinePreferences, toast } from '@/plugin-api.js';
+import { alert, confirmReaction, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, timelinePreferences, toast } from '@/plugin-api.js';
 import type { ReactionTarget } from '@/plugin-api.js';
 
 // プラグインが本体のメニュー・リアクションのピッカー・リアクションの部品を使う口 (#92)。
@@ -78,4 +80,16 @@ test('timelinePreferences reads the pull-to-refresh and infinite scroll settings
 	const prefs = timelinePreferences();
 	expect(prefs.pullToRefresh.value).toBe(true);
 	expect(prefs.infiniteScroll.value).toBe(false);
+});
+
+// 足のボタンからのリアクションも、本体と同じく設定に従って確かめる (#92)。
+test('confirmReaction asks only when the user wants it', async () => {
+	mocks.prefer.confirmOnReact = false;
+	expect(await confirmReaction(':blob@.:')).toBe(true);
+	expect(mocks.confirm).not.toHaveBeenCalled();
+	mocks.prefer.confirmOnReact = true;
+	expect(await confirmReaction(':blob@.:')).toBe(true);
+	expect(mocks.confirm).toHaveBeenCalledTimes(1);
+	mocks.confirm.mockResolvedValueOnce({ canceled: true });
+	expect(await confirmReaction('👍')).toBe(false);
 });
