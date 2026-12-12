@@ -265,13 +265,28 @@ func trimTrailingSpace(s string) string {
 // #(全角の＃も)から、文字・結合文字・数字・_ が続く範囲。
 var hashtagPattern = regexp.MustCompile(`(?:^|[^\p{L}\p{M}\p{N}_&/#＃])([#＃])([\p{L}\p{M}\p{N}_]+)`)
 
+// urlSpan is a URL written in the text without a facet. その中の # はURLの一部
+// (https://example.com/a#b の #b) なので、ハッシュタグとして拾わない。
+var urlSpan = regexp.MustCompile(`https?://[^\s]+`)
+
 func addHashtags(text string, entities []Entity) []Entity {
 	matches := hashtagPattern.FindAllStringSubmatchIndex(text, -1)
 	if len(matches) == 0 {
 		return entities
 	}
+	urls := urlSpan.FindAllStringIndex(text, -1)
 	out := append([]Entity(nil), entities...)
 	for _, m := range matches {
+		inURL := false
+		for _, u := range urls {
+			if m[2] >= u[0] && m[2] < u[1] {
+				inURL = true
+				break
+			}
+		}
+		if inURL {
+			continue
+		}
 		tag := text[m[4]:m[5]]
 		if strings.IndexFunc(tag, func(r rune) bool { return !unicode.IsDigit(r) }) < 0 || len(tag) > 256 {
 			continue // 数字だけのものはハッシュタグにならない

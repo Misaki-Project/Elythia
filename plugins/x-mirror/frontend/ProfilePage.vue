@@ -16,7 +16,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<!-- メニューは本体のもの (os.popupMenu) を使う (#94)。 -->
 					<button
 						type="button" class="_button" :class="$style.menuButton" title="その他" aria-haspopup="menu"
-						data-testid="x-profile-menu" @mousedown.prevent="openMenu($event)"
+						data-testid="x-profile-menu" @click="openMenu($event)"
 					>
 						<i class="ti ti-dots"></i>
 					</button>

@@ -83,6 +83,23 @@ func TestTextFindsHashtagsWithoutFacets(t *testing.T) {
 	}
 }
 
+// facet の無いURLの中の # は、URLの一部としてハッシュタグにしない。
+func TestTextDoesNotFindHashtagsInsideURLs(t *testing.T) {
+	for _, text := range []string{
+		"見て https://example.com/path#section",
+		"見て https://example.com/a?b=1&c=#x",
+		"https://example.com/#top と",
+		"見て https://example.com/a.#b",
+	} {
+		if _, entities := Text(text, RawText{}, ""); len(entities) != 0 {
+			t.Errorf("%q: entities=%+v", text, entities)
+		}
+	}
+	if _, entities := Text("https://example.com/a #タグ", RawText{}, ""); len(entities) != 1 || entities[0].Tag != "タグ" {
+		t.Fatalf("a hashtag after a URL was lost: %+v", entities)
+	}
+}
+
 func TestTextHashtagOffsetsCountSurrogatePairs(t *testing.T) {
 	text, entities := Text("😀 #タグ", RawText{}, "")
 	if len(entities) != 1 || entities[0].Start != 3 || entities[0].End != 6 || sliceUTF16(text, 3, 6) != "#タグ" {

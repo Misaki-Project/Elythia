@@ -188,6 +188,17 @@ export async function openPostForm(props: { initialText?: string }): Promise<voi
 }
 
 /**
+ * Asks before reacting when the user wants it (`confirmOnReact`), the way the
+ * host's notes do (#92). 確かめない設定なら、すぐ true を返す。
+ */
+export async function confirmReaction(reaction: string): Promise<boolean> {
+	const [{ prefer }, os, { i18n }] = await Promise.all([import('@/preferences.js'), import('@/os.js'), import('@/i18n.js')]);
+	if (!prefer.s.confirmOnReact) return true;
+	const result = await os.confirm({ type: 'question', text: i18n.tsx.reactAreYouSure({ emoji: reaction.replace('@.', '') }) });
+	return !result.canceled;
+}
+
+/**
  * Opens the host's reaction picker (#92).
  *
  * 本体のノートと同じピッカーで、利用者の絵文字パレットとカスタム絵文字が使える。
