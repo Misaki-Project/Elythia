@@ -11,8 +11,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 <article v-else :class="[$style.root, { [$style.inner]: inner, [$style.detailed]: detailed }]" :data-x-post="post.id">
 	<div v-if="state === 'deleted'" :class="$style.modNote"><i class="ti ti-shield"></i> 削除済み(モデレーターにだけ表示)</div>
 	<div v-else-if="state === 'hidden'" :class="$style.modNote">
-		<i class="ti ti-shield"></i> 非表示(モデレーターにだけ表示)
-		<template v-if="post.contentPurged">。取得を止めたときに中身を消しました。表示に戻すと、Xから取り直します</template>
+		<!-- 改行が空白にならないよう、注記は同じ行に続ける。 -->
+		<i class="ti ti-shield"></i> 非表示(モデレーターにだけ表示)<template v-if="post.contentPurged">。取得を止めたときに中身を消しました。表示に戻すと、Xから取り直します</template>
 	</div>
 	<div v-if="post.repostedBy && !inner" :class="$style.repostedBy" data-testid="x-post-reposted-by">
 		<i class="ti ti-repeat"></i>
