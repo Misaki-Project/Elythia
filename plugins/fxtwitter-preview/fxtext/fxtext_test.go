@@ -70,6 +70,9 @@ func TestTextFindsHashtagsWithoutFacets(t *testing.T) {
 	text, entities := Text("基本情報\n\n#無限大ANANTA と ＃テスト #123 a#b https://e.example/#frag #tag_2", RawText{}, "")
 	var got []string
 	for _, e := range entities {
+		if e.Kind == "url" && e.Href == "https://e.example/#frag" {
+			continue // facet の無いURLはリンクにする (TestTextLinksURLsWithoutFacets)
+		}
 		if e.Kind != "hashtag" {
 			t.Fatalf("unexpected entity %+v", e)
 		}
@@ -91,12 +94,47 @@ func TestTextDoesNotFindHashtagsInsideURLs(t *testing.T) {
 		"https://example.com/#top と",
 		"見て https://example.com/a.#b",
 	} {
-		if _, entities := Text(text, RawText{}, ""); len(entities) != 0 {
-			t.Errorf("%q: entities=%+v", text, entities)
+		_, entities := Text(text, RawText{}, "")
+		for _, e := range entities {
+			if e.Kind == "hashtag" {
+				t.Errorf("%q: entities=%+v", text, entities)
+			}
 		}
 	}
-	if _, entities := Text("https://example.com/a #タグ", RawText{}, ""); len(entities) != 1 || entities[0].Tag != "タグ" {
+	if _, entities := Text("https://example.com/a #タグ", RawText{}, ""); len(entities) != 2 || entities[1].Tag != "タグ" {
 		t.Fatalf("a hashtag after a URL was lost: %+v", entities)
+	}
+}
+
+// raw_text の無い応答や古い本文では、本文に書かれた http(s) のURLをリンクにする。
+// http(s) でないものや読めないものはリンクにしない。
+func TestTextLinksURLsWithoutFacets(t *testing.T) {
+	text, entities := Text("見て 🎉 https://example.com/a?b=1 と http://example.org/ だけ。ftp://example.net/x https://user@example.com/", RawText{}, "")
+	var hrefs []string
+	for _, e := range entities {
+		if e.Kind != "url" {
+			t.Fatalf("unexpected entity %+v", e)
+		}
+		if sliceUTF16(text, e.Start, e.End) != e.Display {
+			t.Fatalf("range %d..%d reads %q, want %q", e.Start, e.End, sliceUTF16(text, e.Start, e.End), e.Display)
+		}
+		hrefs = append(hrefs, e.Href)
+	}
+	if want := []string{"https://example.com/a?b=1", "http://example.org/"}; !reflect.DeepEqual(hrefs, want) {
+		t.Fatalf("hrefs=%v want %v", hrefs, want)
+	}
+
+	raw := RawText{
+		Text:   "見て https://t.co/abc",
+		Facets: []Facet{{Type: "url", Indices: []int{3, 19}, Original: "https://t.co/abc", Replacement: "https://example.com/long"}},
+	}
+	_, entities = Text("見て https://example.com/long", raw, "")
+	if len(entities) != 1 || entities[0].Href != "https://example.com/long" {
+		t.Fatalf("facet URL was linked twice: %+v", entities)
+	}
+	// raw_text があれば facet だけを使う。置き換え先の無い短縮URLは文字のまま。
+	if _, entities = Text("見て https://t.co/abc", RawText{Text: "見て https://t.co/abc"}, ""); len(entities) != 0 {
+		t.Fatalf("URL without a facet was linked although raw_text exists: %+v", entities)
 	}
 }
 
