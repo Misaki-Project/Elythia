@@ -43,6 +43,11 @@ func jobs(ctx plugin.Context, j plugin.Jobs) error {
 		completeCtx, cancelComplete := context.WithTimeout(context.WithoutCancel(jobCtx), cfg.RequestTimeout)
 		defer cancelComplete()
 		if fetchErr != nil {
+			if errorClass(fetchErr) == "upstream_429" {
+				if err := s.Pause(completeCtx, "fxtwitter-preview", now.Add(cfg.PauseAfter429), now); err != nil {
+					return err
+				}
+			}
 			if _, err := s.CompleteUnavailable(completeCtx, *claimed, errorClass(fetchErr), now); err != nil {
 				return err
 			}

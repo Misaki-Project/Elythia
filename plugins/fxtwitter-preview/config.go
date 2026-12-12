@@ -23,6 +23,9 @@ type config struct {
 	GlobalBudget             int
 	RoleBudgets              map[string]coldFetchBudget
 	VideoPlaybackMode        string
+	LendBorrowers            []string
+	LendReservePerHour       int
+	PauseAfter429            time.Duration
 }
 
 type coldFetchBudget struct {
@@ -48,6 +51,9 @@ type rawConfig struct {
 	GlobalColdFetchesPerHour        int                              `json:"globalColdFetchesPerHour"`
 	RoleColdFetchLimits             map[string]rawRoleColdFetchLimit `json:"roleColdFetchLimits"`
 	VideoPlaybackMode               string                           `json:"videoPlaybackMode"`
+	LendBorrowers                   []string                         `json:"lendBorrowers"`
+	LendReservePerHour              int                              `json:"lendReservePerHour"`
+	PauseAfter429Minutes            int                              `json:"pauseAfter429Minutes"`
 }
 
 func loadConfig(ctx plugin.Context) (config, error) {
@@ -62,6 +68,8 @@ func loadConfig(ctx plugin.Context) (config, error) {
 		AnonymousColdFetchesPerHour:     60,
 		GlobalColdFetchesPerHour:        300,
 		VideoPlaybackMode:               "officialEmbed",
+		LendReservePerHour:              100,
+		PauseAfter429Minutes:            15,
 	}
 	if err := ctx.Config().Unmarshal(&raw); err != nil {
 		return config{}, fmt.Errorf("decode configuration: %w", err)
@@ -96,6 +104,17 @@ func loadConfig(ctx plugin.Context) (config, error) {
 	if raw.VideoPlaybackMode != "officialEmbed" && raw.VideoPlaybackMode != "linkOnly" && raw.VideoPlaybackMode != "nativeProxy" {
 		return config{}, fmt.Errorf("videoPlaybackMode must be officialEmbed, linkOnly, or nativeProxy")
 	}
+	if raw.LendReservePerHour < 0 || raw.LendReservePerHour > 100000 {
+		return config{}, fmt.Errorf("lendReservePerHour must be between 0 and 100000")
+	}
+	if raw.PauseAfter429Minutes < 1 || raw.PauseAfter429Minutes > 24*60 {
+		return config{}, fmt.Errorf("pauseAfter429Minutes must be between 1 and 1440")
+	}
+	for _, name := range raw.LendBorrowers {
+		if !pluginNamePattern.MatchString(name) {
+			return config{}, fmt.Errorf("lendBorrowers contains an invalid plugin name %q", name)
+		}
+	}
 	roleBudgets := make(map[string]coldFetchBudget, len(raw.RoleColdFetchLimits))
 	for roleID, limits := range raw.RoleColdFetchLimits {
 		if len(roleID) == 0 || len(roleID) > 32 {
@@ -118,6 +137,9 @@ func loadConfig(ctx plugin.Context) (config, error) {
 		AnonymousBudget:          raw.AnonymousColdFetchesPerHour,
 		GlobalBudget:             raw.GlobalColdFetchesPerHour,
 		RoleBudgets:              roleBudgets,
+		LendBorrowers:            raw.LendBorrowers,
+		LendReservePerHour:       raw.LendReservePerHour,
+		PauseAfter429:            time.Duration(raw.PauseAfter429Minutes) * time.Minute,
 		VideoPlaybackMode:        raw.VideoPlaybackMode,
 	}, nil
 }

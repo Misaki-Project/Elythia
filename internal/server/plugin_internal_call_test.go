@@ -61,3 +61,33 @@ func TestPluginCaller_OrdinaryRequestIsNotMarked(t *testing.T) {
 	require.Len(t, seen, 1)
 	assert.False(t, seen[0], "外から来たリクエストに印が付いている")
 }
+
+// **呼ばれたプラグインのルートが、呼び出し元のプラグイン名を読めること。**
+//
+// 名前は context の値として載るので、外から届くリクエストはヘッダーで
+// 名乗っても読めない。プラグイン間でだけ使わせる内部ルートはこれに頼る。
+func TestPluginCaller_PassesInternalCallerName(t *testing.T) {
+	e := echo.New()
+	type seenCaller struct {
+		Name string `json:"name"`
+		OK   bool   `json:"ok"`
+	}
+	e.POST("/api/probe", func(c *echo.Context) error {
+		name, ok := (&pluginRequest{c: c}).InternalCaller()
+		return c.JSON(http.StatusOK, seenCaller{Name: name, OK: ok})
+	})
+
+	out, err := (&pluginAPI{echo: e, host: "example.test", name: "x-mirror"}).Anonymous().Call(context.Background(), "probe", nil)
+	require.NoError(t, err)
+	var got seenCaller
+	require.NoError(t, json.Unmarshal(out, &got))
+	assert.Equal(t, seenCaller{Name: "x-mirror", OK: true}, got)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/probe", nil)
+	req.Header.Set("X-Internal-Caller", "x-mirror")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Equal(t, seenCaller{}, got, "外から届くリクエストは名乗れない")
+}

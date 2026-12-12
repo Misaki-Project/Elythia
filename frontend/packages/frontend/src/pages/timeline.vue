@@ -10,7 +10,17 @@ SPDX-License-Identifier: AGPL-3.0-only
 			{{ i18n.ts._timelineDescription[src] }}
 		</MkTip>
 		<MkPostForm v-if="prefer.r.showFixedPostForm.value" :class="$style.postForm" class="_panel" fixed style="margin-bottom: var(--MI-margin);"/>
+		<component
+			:is="pluginTimeline.component"
+			v-if="pluginTimeline"
+			ref="pluginTlComponent"
+			:key="src"
+			:class="$style.tl"
+			:settings="timelineSettings(pluginTimeline, undefined)"
+			:inDeck="false"
+		/>
 		<MkStreamingNotesTimeline
+			v-else-if="!isPluginTimelineId(src)"
 			ref="tlComponent"
 			:key="src + withRenotes + withReplies + onlyFiles + withSensitive"
 			:class="$style.tl"
@@ -44,6 +54,8 @@ import { deepMerge } from '@/utility/merge.js';
 import { miLocalStorage } from '@/local-storage.js';
 import { availableBasicTimelines, hasWithReplies, isAvailableBasicTimeline, isBasicTimeline, basicTimelineIconClass } from '@/timelines.js';
 import { prefer } from '@/preferences.js';
+import { collectTimelines, isPluginTimelineId, resolvePluginTimeline, timelineSettings } from '@/plugin-api.js';
+import { serverPlugins } from '@/server-plugins.generated.js';
 
 // Elythia: 固定の投稿フォームは設定で出すときだけ使うので、起動時の JS に入れない (#3613)。
 // 読み込み済み (起動の最初か空き時間に先読みしたもの) なら同期的に使い、一覧の上に後から
@@ -51,14 +63,18 @@ import { prefer } from '@/preferences.js';
 const MkPostForm = os.postFormComponent.loaded ?? defineAsyncComponent(() => os.postFormComponent.preload());
 
 const tlComponent = useTemplateRef('tlComponent');
+// Elythia: プラグインのタイムライン (#75)。reloadTimeline を出していれば更新ボタンで呼ぶ。
+const pluginTlComponent = ref<{ reloadTimeline?: () => void } | null>(null);
 
-type TimelinePageSrc = BasicTimelineType | `list:${string}`;
+type TimelinePageSrc = BasicTimelineType | `list:${string}` | `plugin:${string}`;
 
-const srcWhenNotSignin = ref<'local' | 'global'>(isAvailableBasicTimeline('local') ? 'local' : 'global');
+const srcWhenNotSignin = ref<'local' | 'global' | `plugin:${string}`>(isAvailableBasicTimeline('local') ? 'local' : 'global');
 const src = computed<TimelinePageSrc>({
 	get: () => ($i ? store.r.tl.value.src : srcWhenNotSignin.value),
 	set: (x) => saveSrc(x),
 });
+const pluginTimeline = computed(() => resolvePluginTimeline(serverPlugins, $i, src.value));
+const pluginTimelines = computed(() => collectTimelines(serverPlugins, $i));
 const withRenotes = computed<boolean>({
 	get: () => store.r.tl.value.filter.withRenotes,
 	set: (x) => saveTlFilter('withRenotes', x),
@@ -183,8 +199,8 @@ function saveSrc(newSrc: TimelinePageSrc): void {
 	}
 
 	store.set('tl', out);
-	if (['local', 'global'].includes(newSrc)) {
-		srcWhenNotSignin.value = newSrc as 'local' | 'global';
+	if (['local', 'global'].includes(newSrc) || isPluginTimelineId(newSrc)) {
+		srcWhenNotSignin.value = newSrc as 'local' | 'global' | `plugin:${string}`;
 	}
 }
 
@@ -197,6 +213,10 @@ function saveTlFilter(key: keyof typeof store.s.tl.filter, newValue: boolean) {
 
 function switchTlIfNeeded() {
 	if (isBasicTimeline(src.value) && !isAvailableBasicTimeline(src.value)) {
+		src.value = availableBasicTimelines()[0];
+	}
+	// 無効にされたか消えたプラグインのタブが保存されていたら、基本のタイムラインへ戻す (#75)。
+	if (isPluginTimelineId(src.value) && pluginTimeline.value == null) {
 		src.value = availableBasicTimelines()[0];
 	}
 }
@@ -214,6 +234,17 @@ const headerActions = computed<PageHeaderItem[]>(() => {
 		text: i18n.ts.options,
 		handler: (ev) => {
 			const menuItems: MenuItem[] = [];
+
+			// プラグインのタイムラインには本体の絞り込みが効かないので、投稿フォームの切り替えだけを出す。
+			if (pluginTimeline.value != null) {
+				menuItems.push({
+					type: 'switch',
+					text: i18n.ts.showFixedPostForm,
+					ref: showFixedPostForm,
+				});
+				os.popupMenu(menuItems, ev.currentTarget ?? ev.target);
+				return;
+			}
 
 			menuItems.push({
 				type: 'switch',
@@ -261,6 +292,7 @@ const headerActions = computed<PageHeaderItem[]>(() => {
 			text: i18n.ts.reload,
 			handler: () => {
 				tlComponent.value?.reloadTimeline();
+				pluginTlComponent.value?.reloadTimeline?.();
 			},
 		});
 	}
@@ -279,6 +311,12 @@ const headerTabs = computed(() => [...(prefer.r.pinnedUserLists.value.map(l => (
 	icon: basicTimelineIconClass(tl),
 	iconOnly: true,
 	testId: `timeline-tab-${tl}`,
+})), ...pluginTimelines.value.map(tl => ({
+	key: tl.id,
+	title: tl.title,
+	icon: tl.icon,
+	iconOnly: true,
+	testId: `timeline-tab-${tl.id}`,
 })), {
 	icon: 'ti ti-list',
 	title: i18n.ts.lists,
@@ -305,11 +343,17 @@ const headerTabsWhenNotLogin = computed(() => [...availableBasicTimelines().map(
 	icon: basicTimelineIconClass(tl),
 	iconOnly: true,
 	testId: `timeline-tab-${tl}`,
+})), ...pluginTimelines.value.map(tl => ({
+	key: tl.id,
+	title: tl.title,
+	icon: tl.icon,
+	iconOnly: true,
+	testId: `timeline-tab-${tl.id}`,
 }))] as Tab[]);
 
 definePage(() => ({
 	title: i18n.ts.timeline,
-	icon: isBasicTimeline(src.value) ? basicTimelineIconClass(src.value) : 'ti ti-home',
+	icon: isBasicTimeline(src.value) ? basicTimelineIconClass(src.value) : pluginTimeline.value?.icon ?? 'ti ti-home',
 }));
 </script>
 

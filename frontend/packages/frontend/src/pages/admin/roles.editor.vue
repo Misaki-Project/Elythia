@@ -174,6 +174,11 @@ const mkGoRolePolicyKeys: string[] = [
 	'canUseFxTwitterPreview',
 	'fxTwitterColdFetchesPerHour',
 	'fxTwitterColdFetchesPerDay',
+	'canUseXMirrorTimeline',
+	'canViewXMirrorPost',
+	'canViewXMirrorProfile',
+	'canSubscribeXMirror',
+	'xMirrorSubscriptionLimit',
 ];
 
 const role = ref((() => {

@@ -29,11 +29,24 @@ post ごとの再取得間隔は既定 60 分です。これは lease/refetch �
 
 引用 tombstone は本文を公開せず `PublicPost.quoteUnavailableReason` に既知理由または `unknown` を保持します。定義の根拠は [FxEmbed の Get post API](https://docs.fxembed.com/api/twitter/operations/2statusid/) の tombstone schema です。
 
+## 他のプラグインへの取得枠の貸し出し
+
+x-mirror のように FxTwitter から取る別のプラグインへ、global の hourly 枠を貸し出せます (#73)。貸すのは YAML の `lendBorrowers` に名前を書いたプラグインにだけで、既定は空 (誰にも貸さない) です。呼び出し元は `plugin.InternalCaller` で確かめ、名前が分からないリクエストは断ります。
+
+- `POST /internal/lend` は status の取得 1 件分の枠を返します。優先度は `interactive` (詳細画面など) / `poll` (定期の取得) / `recheck` (削除の確認) で、貸せるのは global 枠から `lendReservePerHour` (既定 100) を除いた分のそれぞれ 100% / 80% / 50% までです。予約分はこのプラグイン自身のプレビューにだけ使います。`externalFetchEnabled` が false なら `disabled` で断ります
+- `POST /internal/pause` は全体の停止中かだけを返し、枠を消費しません
+- `POST /internal/usage` は、今の1時間に呼び出し元へ貸した数と、停止中ならいつまでとどのプラグインの報告かを返します。枠を消費しません。借り手の管理画面に出すためのものです
+- `POST /internal/report-429` は、借り手が FxTwitter から 429 を受けたことを知らせます。取りに行く先の制限はサーバーの IP 単位なので、どの経路の 429 でも、このプラグイン自身の取得を含めて全体を止めます。止める長さは `pauseAfter429Minutes` (既定 15 分、1〜1440) と借り手が受けた `Retry-After` の長い方で、既に長い停止が入っていれば縮めません。このプラグイン自身の取得が 429 を受けたときも同じく止めます
+
+管理画面 (`/admin/plugin/fxtwitter-preview`) の「今の1時間の取得」に、サーバー全体の使用数と上限、借り手ごとに貸した数、停止中ならいつまでとどのプラグインの報告かを出します (`/admin/status` の `usage`)。
+
 ## 監査と migration
 
 管理者・moderator 用の `audit_body_snapshot` は公開 cache と別です。既存 `body` は URL 展開、HTML entity decode、media facet 除去後の **normalized text** であり、Fx JSON や exact raw_text ではありません。新旧の全 audit DTO に `bodyFormat: normalized_text_v1` を明示し、body の再書き込み・raw retention の追加はしません。公開 DTO はこのラベルと監査本文を含みません。
 
 migration 1–5 は既存 schema/data を保持します。追加 migration 6 は **non-ready の公開 cache fallback metadata と embed capability だけ**を無効化します。旧版で永久失敗した後にも残っていた payload を安全に区別できないため、既存 non-ready の一時失敗 fallback も再取得が必要です。successful ready payload、監査本文、監査 author snapshot、`x_user` / `x_post`、user note/account を変更しません。通常の新規 lease transition でも legacy permanent state の fallback を引き継ぎません。
+
+migration 7 は、429 を受けたときの全体の停止を覚える `fetch_pause` (1 行だけ) を足します。既存の行は変えません。
 
 `auditRetentionDays: 0` は無期限保持であり即時削除ではありません。明示設定した正数だけ daily bounded pruning を有効にします。既存 moderator delete の対象、確認、理由、権限、冪等なログを維持します。
 

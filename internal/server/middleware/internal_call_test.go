@@ -58,3 +58,25 @@ func TestRecordClientIP_SkipsInternalCalls(t *testing.T) {
 	require.Equal(t, []string{"u1@127.0.0.1"}, run(false),
 		"通常のリクエストは従来どおり記録すること")
 }
+
+func TestInternalCaller(t *testing.T) {
+	t.Parallel()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/plugin/fxtwitter-preview/lease", nil)
+	_, ok := InternalCaller(req.Context())
+	require.False(t, ok, "素のリクエストには呼び出し元が無い")
+
+	_, ok = InternalCaller(MarkInternalCall(req).Context())
+	require.False(t, ok, "名前を載せない印では呼び出し元が無い")
+
+	anonymous := MarkInternalCallFrom(req, "")
+	require.True(t, IsInternalCall(anonymous.Context()), "空の名前でも内部呼び出しの印は付く")
+	_, ok = InternalCaller(anonymous.Context())
+	require.False(t, ok)
+
+	named := MarkInternalCallFrom(req, "x-mirror")
+	require.True(t, IsInternalCall(named.Context()))
+	name, ok := InternalCaller(named.Context())
+	require.True(t, ok)
+	require.Equal(t, "x-mirror", name)
+}

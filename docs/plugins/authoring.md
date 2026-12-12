@@ -914,6 +914,30 @@ r.POST("/admin/stats", func(req plugin.Request) (any, error) {
 
 `Request.IsModerator()` / `IsAdministrator()` が使える。**未認証・判定不能なときは false** を返す（判定できないときに通すと、権限の穴が「動いているように見える」形で残る）。
 
+### タイムライン
+
+`definePlugin` の `timelines` で宣言したタイムラインは、ホーム・ローカルなどと並ぶタイムラインのタブと、デッキの専用のカラムに出る (#75)。ページと同じく、起動時に保存したタブやカラムを復元するので **`setup` ではなく宣言で渡す**。
+
+```ts
+export default definePlugin({
+	name: 'myplugin',
+	timelines: [{
+		key: 'feed',            // 英小文字・数字・`-` だけ。保存には plugin:<プラグイン名>:<キー> を使う
+		title: 'フィード',
+		icon: 'ti ti-rss',
+		component: FeedTimeline, // props: { settings: Record<string, string>; inDeck: boolean }
+		available: (me) => me != null, // 省くとログイン中だけ
+		settings: [{ key: 'scope', label: '表示する範囲', options: [{ value: 'mine', label: '自分の' }, { value: 'all', label: 'すべて' }] }],
+	}],
+	setup(host) { ... },
+});
+```
+
+- `settings` の値は、デッキではカラムごとに、カラムのメニューから変えられる。タブでは既定値 (`default`、省くと先頭の選択肢) で描く
+- component が `reloadTimeline()` を公開していれば、タブやカラムの更新のボタンで呼ぶ
+- プラグインを外したり `available` が false になったりしたカラムは、場所はそのままで本体の基本のタイムラインのカラムに戻す。タブは本体のタイムラインに切り替わる
+- 見せないのは UI の都合でしかない。データを守る検査はバックエンドで行う
+
 ### レート制限は一律の既定値
 
 本体の per-endpoint テーブルはプラグインのパスを持たないので、**登録したルートには一律の既定の上限が掛かる**（`internal/server/middleware/ratelimit_defs.go` の `PluginRouteDefaultLimit`、10 分に 600 回）。数えるのはルート（パスの型）ごとに、本体の endpoint と同じ単位（ログインしていれば利用者とIP、していなければIP。ロールの `rateLimitFactor` が 0 以下の利用者は、本家と同じく利用者では数えずIPだけで数える。#4143）。超えると本体と同じ 429 `RATE_LIMIT_EXCEEDED` になる。`plugin.Router` には上限を宣言する口が無いので、ルートごとに値を変えることはできない。peer の受け口（`_peer`）には掛からない（専用の上限がある）。管理者が `disableEndpointRateLimits` で本体の上限を切ると、これも切れる。
@@ -1223,6 +1247,24 @@ if err := plugin.LogModeration(ctx, req.Context(), plugin.ModerationLogEntry{
   消した本文の全体をそこへ写さないため)。消す操作では、消す前に読んで渡す。メディアの件数が
   分からないときは `ModerationLogMediaUnknown` を渡す (`mediaCount` を書かない。0 は「メディアなし」)
 - テストでは `plugintest.Harness.ModerationLogs()` で記録した内容を読める
+### 呼び出し元のプラグイン
+
+`plugin.InternalCaller(req)` は、そのリクエストを `ctx.API()` から送ったプラグインの名前を返す
+(#4398)。ネットワークから届いたリクエストと、`plugin.InternalCallerRequest` を実装していない
+本体では `ok` が false になる。名前はプロセス内の呼び出しにだけ本体が載せる値で、ヘッダーなど
+外から届く値では偽装できない。
+
+プラグインの間でだけ使わせたい内部のルートは、これで呼び出し元を確かめる。名前が分からない
+ときは断ること (fail closed)。
+
+```go
+caller, ok := plugin.InternalCaller(req)
+if !ok || caller != "x-mirror" {
+	return nil, plugin.Errorf(http.StatusForbidden, "internal route")
+}
+```
+
+テストでは `plugintest.Request{InternalCaller: "x-mirror"}` で呼び出し元を渡せる。
 
 ## 他のインスタンスとやりとりする
 
@@ -1708,6 +1750,12 @@ type CheckedRolePolicyRequest interface
   Request
   CheckedRolePolicies(...string) (map[string]any, error)
 
+type InternalCallerRequest interface
+  Request
+  InternalCaller() (string, bool)
+
+func InternalCaller(Request) (string, bool)
+
 type Storage interface
   DB() *sql.DB
   Migrate(context.Context, []Migration) error
@@ -1804,7 +1852,7 @@ func Registered() []Definition
 ```
 definePlugin(def)
 host.name / host.me
-definePlugin({ name, pages?, moderationLogActions?, setup })
+definePlugin({ name, pages?, timelines?, moderationLogActions?, setup })
 host.slot(name, renderer)
 host.preview.register(provider)
 host.api<T>(endpoint, params, { signal? })
@@ -1823,10 +1871,12 @@ PluginPage: { path, component, navTitle?, navIcon?, admin? }
     PreviewPresentation / PreviewProvider / PreviewRegistration
     PasteTextTransform / PasteTextTransformOptions / PluginMediaItem
     NoteOptionDefinition / NoteHeaderBadgeDefinition / BadgeNote
+    PluginTimeline / PluginTimelineSetting / PluginTimelineProps
 関数: getUsers(ids)
 再公開: MkInput / MkButton / MkFolder / MkLoading
         MkSelect / MkSwitch / MkRadios / MkAvatar / MkUserName / MkTime / PageWithHeader
         MkA / MkUrl
+        MkNote (タイムラインと同じノートの表示。props: note。notes/show などの応答をそのまま渡す)
         useMkSelect / definePage
         MkPluginSecrets (秘密の値の入力欄。props: plugin)
         MkSensitiveMedia (センシティブなメディアを隠す枠。props: isSensitive / type / size / controls)

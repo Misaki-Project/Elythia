@@ -12,3 +12,8 @@ policy:hsrUidLimit	hsrRefreshIntervalMinutes と同じく、外部プラグイ�
 policy:canUseFxTwitterPreview	Misakiのポリシー。値を読むのは同梱プラグインfxtwitter-preview (CheckedRolePolicies) だけで、このプラグインは disabled: true なので Playwright のスタックには入らない。値は TestFxTwitterPolicyBounds が確かめる
 policy:fxTwitterColdFetchesPerHour	canUseFxTwitterPreview と同じく fxtwitter-preview だけが読む。範囲 (1〜10000) は TestFxTwitterPolicyBounds が確かめる
 policy:fxTwitterColdFetchesPerDay	canUseFxTwitterPreview と同じく fxtwitter-preview だけが読む。範囲 (1〜100000) は TestFxTwitterPolicyBounds が確かめる
+policy:canUseXMirrorTimeline	x-mirror のポリシー。値を読むのは同梱プラグイン x-mirror (CheckedRolePolicies) だけで、このプラグインは disabled: true なので Playwright のスタックには入らない。値は TestXMirrorPolicyBounds が確かめる
+policy:canViewXMirrorPost	x-mirror のポリシー。値を読むのは同梱プラグイン x-mirror (CheckedRolePolicies) だけで、このプラグインは disabled: true なので Playwright のスタックには入らない。値は TestXMirrorPolicyBounds が確かめる
+policy:canViewXMirrorProfile	x-mirror のポリシー。値を読むのは同梱プラグイン x-mirror (CheckedRolePolicies) だけで、このプラグインは disabled: true なので Playwright のスタックには入らない。値は TestXMirrorPolicyBounds が確かめる
+policy:canSubscribeXMirror	x-mirror のポリシー。値を読むのは同梱プラグイン x-mirror (CheckedRolePolicies) だけで、このプラグインは disabled: true なので Playwright のスタックには入らない。値は TestXMirrorPolicyBounds が確かめる
+policy:xMirrorSubscriptionLimit	x-mirror のポリシー。値を読むのは同梱プラグイン x-mirror (CheckedRolePolicies) だけで、このプラグインは disabled: true なので Playwright のスタックには入らない。範囲 (0〜1000) は TestXMirrorPolicyBounds が確かめる
