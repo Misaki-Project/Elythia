@@ -81,11 +81,13 @@ const pluginTlSaved = ref<Record<string, string> | undefined>(undefined);
 watch(src, s => {
 	pluginTlSaved.value = isPluginTimelineId(s) ? miLocalStorage.getItemAsJson(`mkgo:pluginTimelineSettings:${s}`) ?? undefined : undefined;
 }, { immediate: true });
+
 function setPluginTlSetting(key: string, value: string): void {
 	const next = { ...(pluginTlSaved.value ?? {}), [key]: value };
 	pluginTlSaved.value = next;
 	miLocalStorage.setItemAsJson(`mkgo:pluginTimelineSettings:${src.value}`, next);
 }
+
 const withRenotes = computed<boolean>({
 	get: () => store.r.tl.value.filter.withRenotes,
 	set: (x) => saveTlFilter('withRenotes', x),
