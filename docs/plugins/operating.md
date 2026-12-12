@@ -92,7 +92,7 @@ jobs:
 
 ## Misaki版の原神入り更新イメージ
 
-Misaki forkでは `.github/workflows/misaki-image.yml` を手動実行すると、実行対象の本体コミットの`frontend/`と、原神・fedwatch・hsrの固定コミットからfrontendとbackendを同時にビルドします。外部プラグインは別リポジトリから取得し、本体へ直接コミットしません。role-levelは本体に同梱します。
+Misaki forkでは `.github/workflows/misaki-image.yml` を手動実行すると、実行対象の本体コミットの`frontend/`と、原神・fedwatch・hsrの固定コミットからfrontendとbackendを同時にビルドします。外部プラグインは別リポジトリから取得し、本体へ直接コミットしません。role-levelは本体に同梱します。本体に同梱していて既定では無効のfxtwitter-previewとx-mirrorも、`include_fxtwitter`と`include_x_mirror`でimageに含めます。動かすかどうかは、どちらも設定ファイルで決めます。x-mirrorはfxtwitter-previewの取得枠を借りるので、`include_x_mirror`だけを指定するとビルドが落ちます。
 
 ```bash
 # <mkの不変コミット> は検証・マージ済みの版を指定する。

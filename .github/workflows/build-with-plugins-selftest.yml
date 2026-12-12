@@ -29,6 +29,8 @@ on:
       - "frontend/**"
       - "plugins/rolelevel/**"
       - ".github/workflows/misaki-image.yml"
+      - "plugins/fxtwitter-preview/**"
+      - "plugins/x-mirror/**"
   workflow_dispatch:
 
 jobs:
@@ -55,5 +57,9 @@ jobs:
         genshin https://github.com/Misaki-Project/mk-plugin-genshin.git 253a472ab09e87a471c3746dca4a6a0279022a0a
         fedwatch https://github.com/Elythia-Network/elythia-plugin-fedwatch.git af105a020656aaba121998a0bd5a51bee232dec8
         hsr https://github.com/Elythia-Network/elythia-plugin-hsr.git 07c5c1bb43cc34de5e79823238567a17623323be
+      # disabled の同梱プラグインを複数名指しする経路も通す。
+      # misaki-image と同じ組み合わせ (x-mirror は fxtwitter-preview を要る)。
+      include_fxtwitter: true
+      include_x_mirror: true
       # publish はしない。検証したいのはビルドが通ることだけ。
       push: false
