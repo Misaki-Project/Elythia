@@ -715,4 +715,13 @@ func TestPublicPostBuildsTextForRowsSavedBeforeEntities(t *testing.T) {
 	if got := publicPost(p, "visible"); got.Text != p.Text || len(got.TextEntities) != 1 || got.TextEntities[0].Kind != "url" {
 		t.Fatalf("saved entities were rebuilt: %+v", got)
 	}
+
+	// リンクの無い本文は entities が空で保存される。作り済みの印があれば作り直さない
+	// (二度目に通すと &amp;lt; が < まで戻ってしまう)。
+	p.Text = "a &lt;b&gt;"
+	p.TextEntities = nil
+	p.TextVersion = textVersionFxtext
+	if got := publicPost(p, "visible"); got.Text != "a &lt;b&gt;" || got.TextVersion != 0 {
+		t.Fatalf("text built by fxtext was normalized again: %q version=%d", got.Text, got.TextVersion)
+	}
 }
