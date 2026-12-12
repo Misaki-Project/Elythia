@@ -82,6 +82,7 @@ type DeleteService struct {
 	moderatorDeleteHook ModeratorDeleteHook
 	notificationHook    DeleteNotificationHook
 	noteDelivery        NoteDeliveryForgetter
+	noteEventsHook      DeleteNoteEventsHook
 	// background は片付けを走らせる世代のグループ (#3661)。nil なら素の goroutine。
 	background *bgwork.Group
 }
@@ -102,6 +103,17 @@ func (s *DeleteService) SetUserRepo(r repository.UserRepository) {
 // SetFederationHook attaches a DeleteFederationHook invoked after Delete.
 func (s *DeleteService) SetFederationHook(h DeleteFederationHook) {
 	s.federationHook = h
+}
+
+// DeleteNoteEventsHook tells plugins about a deleted local note (#93)。
+type DeleteNoteEventsHook interface {
+	OnNoteDeleted(note *model.Note)
+}
+
+// SetNoteEventsHook attaches the hook that tells plugins about deleted local
+// notes (#93).
+func (s *DeleteService) SetNoteEventsHook(h DeleteNoteEventsHook) {
+	s.noteEventsHook = h
 }
 
 // SetIndexHook attaches an IndexHook invoked after Delete so the search
@@ -237,6 +249,10 @@ func (s *DeleteService) DeleteAs(actor *model.User, isModerator bool, noteID str
 	// ので、片付けは急がなくてよい。
 	if s.noteDelivery != nil && note.UserHost == nil {
 		s.noteDelivery.ForgetNotesInBackground(s.background, []string{note.ID})
+	}
+	// プラグインへの知らせ (#93)。実装が自分の goroutine で呼ぶので待たない。
+	if s.noteEventsHook != nil {
+		s.noteEventsHook.OnNoteDeleted(note)
 	}
 	// moderator が他人の note を削除したときは moderation log に deleteNote を
 	// 残す (upstream NoteDeleteService の deleter && note.userId !== deleter.id、

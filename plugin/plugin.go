@@ -140,6 +140,14 @@ type Definition struct {
 	// (notes/create) だが、配送はキューを担うプロセスからも走る (投票の
 	// Update(Question)など)。片方でしか登録しないと、そちらの配送だけ絞られない。
 	NoteDelivery func(Context) (NoteDeliveryRegistration, error)
+
+	// NoteEvents declares that this plugin wants to know about local notes being
+	// created and deleted (#93). The host calls it after Migrations and before
+	// any Routes or Jobs callback, in every process regardless of role. May be nil.
+	//
+	// **ロールに関係なく呼ぶ。** ノートの作成はAPIを担うプロセスで、削除は
+	// キューを担うプロセスからも走る。
+	NoteEvents func(Context) (NoteEventsRegistration, error)
 }
 
 // Validate reports whether the definition is usable.

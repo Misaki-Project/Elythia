@@ -182,6 +182,13 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 				return fmt.Errorf("plugin %q: 配送先の絞り込みの登録に失敗しました: %w", def.Name, err)
 			}
 		}
+		// ノートの作成と削除の知らせ (#93)。削除はキューのプロセスからも走るので、
+		// ロールに関係なく登録する。
+		if def.NoteEvents != nil {
+			if err := s.registerPluginNoteEvents(def, pctx); err != nil {
+				return fmt.Errorf("plugin %q: ノートの知らせの登録に失敗しました: %w", def.Name, err)
+			}
+		}
 		prepared = append(prepared, preparedPlugin{def: def, ctx: pctx, peer: peer})
 	}
 
@@ -297,6 +304,7 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 			"jobs", def.Jobs != nil && s.role.RunsQueue(),
 			"notifications", def.Notifications != nil && s.role.RunsQueue(),
 			"noteDelivery", def.NoteDelivery != nil,
+			"noteEvents", def.NoteEvents != nil,
 			"migrations", len(def.Migrations),
 			"schema", schema)
 	}

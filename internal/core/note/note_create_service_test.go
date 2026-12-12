@@ -2637,3 +2637,17 @@ func TestCreateService_SensitiveWords_NormalizedURLDemotes(t *testing.T) {
 		})
 	}
 }
+
+// プラグインへの知らせ (#93) のフックを、作成の後に呼ぶ。
+func TestCreateService_NoteEventsHookInvoked(t *testing.T) {
+	svc, _, _ := newCreateService(t)
+	hook := newRecordingIndexHook()
+	svc.SetNoteEventsHook(hook)
+
+	text := "hello"
+	created, err := svc.Create(note.CreateInput{User: &model.User{ID: "u1"}, Text: &text})
+	require.NoError(t, err)
+	waitHook(t, hook.createdDone)
+	require.NotNil(t, hook.created)
+	assert.Equal(t, created.ID, hook.created.ID)
+}

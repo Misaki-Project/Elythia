@@ -401,3 +401,16 @@ func TestDeleteService_ForgetsNoteDelivery(t *testing.T) {
 	assert.Equal(t, []string{"local"}, forgetter.got, "a remote note and a note that was not deleted are not forgotten")
 	assert.Equal(t, []*bgwork.Group{g}, forgetter.groups)
 }
+
+// プラグインへの知らせ (#93) のフックを、削除の後に呼ぶ。
+func TestDeleteService_NoteEventsHookInvoked(t *testing.T) {
+	noteRepo := testutil.NewMockNoteRepository()
+	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "user1"}
+	svc := note.NewDeleteService(noteRepo)
+	hook := &recordingDeleteIndexHook{}
+	svc.SetNoteEventsHook(hook)
+
+	require.NoError(t, svc.Delete(&model.User{ID: "user1"}, "n1"))
+	require.NotNil(t, hook.deleted)
+	assert.Equal(t, "n1", hook.deleted.ID)
+}

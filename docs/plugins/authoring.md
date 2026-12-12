@@ -676,6 +676,29 @@ if err := reg.Prepare(context.Background(), plugin.NoteDeliveryPrepareRequest{No
 }
 ```
 
+## ノートの作成と削除を知る (#93)
+
+`Definition.NoteEvents`を宣言すると、ローカルのノートが作られたとき・消されたときに知らせを受け取れる。
+
+```go
+func noteEvents(ctx plugin.Context) (plugin.NoteEventsRegistration, error) {
+	return plugin.NoteEventsRegistration{
+		Created: func(c context.Context, n plugin.NoteEvent) error {
+			// n.ID / n.UserID / n.Text / n.Visibility / n.LocalOnly / n.RenoteID
+			return nil
+		},
+		Deleted: func(c context.Context, ids []string) error { return nil },
+	}, nil
+}
+```
+
+`Definition`には`NoteEvents: noteEvents`と書く。
+
+- **知らせるだけ。** ノートの作成や削除を止めたり、中身を変えたりはできない。呼ぶのは保存した後・消した後で、投稿や削除の応答は待たない。失敗はログに残して捨てる
+- 知らせるのはローカルのノートだけ。リモートのノートは知らせない
+- **届かないことがある。** プロセスが止まったとき、同時に走る数の上限(64)を超えたとき、リノート元の削除に伴ってDBの外部キーで消えたときなど。数を出すプラグインは、読むときにノートがまだあるかを確かめる
+- ノートの削除はキューのプロセスからも走るので、ロールに関係なく登録される
+
 ## 設定
 
 ```go
