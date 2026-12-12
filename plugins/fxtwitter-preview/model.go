@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxtext"
 	"github.com/elythia-network/mfm"
 )
 
@@ -64,14 +65,8 @@ type PublicAuthor struct {
 	ProfileURL string `json:"profileUrl,omitempty"`
 }
 
-type PublicTextEntity struct {
-	Kind    string `json:"kind"`
-	Start   int    `json:"start"`
-	End     int    `json:"end"`
-	Href    string `json:"href,omitempty"`
-	Display string `json:"display"`
-	Tag     string `json:"tag,omitempty"`
-}
+// PublicTextEntity is one link inside a post text.
+type PublicTextEntity = fxtext.Entity
 
 type PublicImage struct {
 	URL    string `json:"url"`
@@ -217,20 +212,6 @@ func safeHTTPSURL(raw string) string {
 	return u.String()
 }
 
-func safeHTTPURL(raw string) string {
-	if len(raw) > 4096 {
-		return ""
-	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-		return ""
-	}
-	return u.String()
-}
+func safeHTTPURL(raw string) string { return fxtext.SafeHTTPURL(raw) }
 
-func xProfileURL(handle string) string {
-	if !statusUserPattern.MatchString(handle) {
-		return ""
-	}
-	return "https://x.com/" + handle
-}
+func xProfileURL(handle string) string { return fxtext.XProfileURL(handle) }

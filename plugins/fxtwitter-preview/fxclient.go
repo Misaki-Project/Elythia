@@ -8,16 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"math"
 	"mime"
 	"net/http"
-	"sort"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf16"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxtext"
 )
 
 const fxEndpointPrefix = "https://api.fxtwitter.com/2/status/"
@@ -185,17 +182,8 @@ type fxStatus struct {
 		} `json:"photos"`
 		Videos []fxVideo `json:"videos"`
 	} `json:"media"`
-	RawText struct {
-		Text   string `json:"text"`
-		Facets []struct {
-			Type        string `json:"type"`
-			Indices     []int  `json:"indices"`
-			Original    string `json:"original"`
-			Replacement string `json:"replacement"`
-			Display     string `json:"display"`
-		} `json:"facets"`
-	} `json:"raw_text"`
-	Quote json.RawMessage `json:"quote"`
+	RawText fxtext.RawText  `json:"raw_text"`
+	Quote   json.RawMessage `json:"quote"`
 }
 
 const (
@@ -291,143 +279,18 @@ func normalizedFxCreatedAt(status fxStatus) string {
 }
 
 func normalizedFxText(status fxStatus) (string, []PublicTextEntity) {
-	if status.RawText.Text == "" {
-		return html.UnescapeString(status.Text), nil
-	}
-	text := status.RawText.Text
-	encoded := utf16.Encode([]rune(text))
-	facets := append([]struct {
-		Type        string `json:"type"`
-		Indices     []int  `json:"indices"`
-		Original    string `json:"original"`
-		Replacement string `json:"replacement"`
-		Display     string `json:"display"`
-	}(nil), status.RawText.Facets...)
-	sort.SliceStable(facets, func(i, j int) bool {
-		if len(facets[i].Indices) != 2 || len(facets[j].Indices) != 2 {
-			return len(facets[i].Indices) == 2
-		}
-		return facets[i].Indices[0] < facets[j].Indices[0]
-	})
-	output := make([]uint16, 0, len(encoded))
-	entities := make([]PublicTextEntity, 0, len(facets))
-	// Facet offsets and originals belong to the raw UTF-16 text. Match them
-	// before decoding, then decode each visible output fragment exactly once.
-	appendVisible := func(value string) {
-		output = append(output, utf16.Encode([]rune(html.UnescapeString(value)))...)
-	}
-	appendVisibleUnits := func(value []uint16) {
-		appendVisible(string(utf16.Decode(value)))
-	}
-	// indices は文字 (コードポイント) 単位で来る。UTF-16 の単位として読むと、範囲の前に
-	// 絵文字などのサロゲートペアがあるときに位置がずれ、original と一致せずに飛ばされる (#56)。
-	// 文字単位で一致しないときだけ、UTF-16 の単位としても試す。
-	runeOffsets := make([]int, 0, len(encoded)+1)
-	offset := 0
-	for _, r := range text {
-		runeOffsets = append(runeOffsets, offset)
-		offset += len(utf16.Encode([]rune{r}))
-	}
-	runeOffsets = append(runeOffsets, offset)
-	cursor := 0
-	resolve := func(start, end int, kind, want string) (int, int, string, bool) {
-		candidates := make([][2]int, 0, 2)
-		if start >= 0 && start <= end && end < len(runeOffsets) {
-			candidates = append(candidates, [2]int{runeOffsets[start], runeOffsets[end]})
-		}
-		candidates = append(candidates, [2]int{start, end})
-		valid := make([][2]int, 0, len(candidates))
-		for _, c := range candidates {
-			if c[0] < cursor || c[0] < 0 || c[1] <= c[0] || c[1] > len(encoded) {
-				continue
-			}
-			valid = append(valid, c)
-		}
-		for _, c := range valid {
-			original := string(utf16.Decode(encoded[c[0]:c[1]]))
-			// original が無い応答では一致を確かめられないので、種類に合う形 (URL なら http で
-			// 始まる、など) の候補を採る。どちらも合わなければ、これまでどおり UTF-16 の位置を使う。
-			if want == original || (want == "" && facetLooksLike(kind, original)) {
-				return c[0], c[1], original, true
-			}
-		}
-		if want == "" && len(valid) > 0 {
-			c := valid[len(valid)-1]
-			return c[0], c[1], string(utf16.Decode(encoded[c[0]:c[1]])), true
-		}
-		return 0, 0, "", false
-	}
-	for _, facet := range facets {
-		if len(facet.Indices) != 2 {
-			continue
-		}
-		start, end, original, ok := resolve(facet.Indices[0], facet.Indices[1], facet.Type, facet.Original)
-		if !ok {
-			continue
-		}
-		appendVisibleUnits(encoded[cursor:start])
-		visibleOriginal := html.UnescapeString(original)
-		entity := PublicTextEntity{Kind: facet.Type, Start: len(output), Display: visibleOriginal}
-		switch facet.Type {
-		case "url":
-			entity.Href = safeHTTPURL(html.UnescapeString(facet.Replacement))
-			if entity.Href == "" {
-				appendVisible(original)
-				cursor = end
-				continue
-			}
-			entity.Display = entity.Href
-			output = append(output, utf16.Encode([]rune(entity.Href))...)
-		case "media":
-			cursor = end
-			if cursor < len(encoded) && len(output) > 0 && output[len(output)-1] == ' ' && encoded[cursor] == ' ' {
-				cursor++
-			} else if cursor == len(encoded) && len(output) > 0 && output[len(output)-1] == ' ' {
-				output = output[:len(output)-1]
-			}
-			continue
-		case "hashtag":
-			entity.Tag = strings.TrimPrefix(strings.TrimPrefix(visibleOriginal, "#"), "＃")
-			if entity.Tag == "" || len(entity.Tag) > 256 || strings.IndexFunc(entity.Tag, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
-				appendVisible(original)
-				cursor = end
-				continue
-			}
-			appendVisible(original)
-		case "mention":
-			handle := strings.TrimPrefix(strings.TrimPrefix(visibleOriginal, "@"), "＠")
-			entity.Href = xProfileURL(handle)
-			if entity.Href == "" {
-				appendVisible(original)
-				cursor = end
-				continue
-			}
-			appendVisible(original)
-		default:
-			appendVisible(original)
-			cursor = end
-			continue
-		}
-		entity.End = len(output)
-		entities = append(entities, entity)
-		cursor = end
-	}
-	appendVisibleUnits(encoded[cursor:])
-	return string(utf16.Decode(output)), entities
+	return fxtext.Text(status.Text, status.RawText, quoteIDOf(status))
 }
 
-// facetLooksLike は、original の無い範囲が、その種類の範囲として自然な形かを見る。
-func facetLooksLike(kind, value string) bool {
-	switch kind {
-	case "url", "media":
-		return strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://")
-	case "hashtag":
-		return strings.HasPrefix(value, "#") || strings.HasPrefix(value, "＃")
-	case "mention":
-		return strings.HasPrefix(value, "@") || strings.HasPrefix(value, "＠")
-	default:
-		return false
+// quoteIDOf returns the ID of the quoted status, or "".
+func quoteIDOf(status fxStatus) string {
+	var q struct {
+		ID string `json:"id"`
 	}
+	if len(status.Quote) == 0 || json.Unmarshal(status.Quote, &q) != nil || !statusIDPattern.MatchString(q.ID) {
+		return ""
+	}
+	return q.ID
 }
 
 func fillPublicMedia(createdAt *string, images *[]PublicImage, hasVideo *bool, publicVideo **PublicVideo, publicVideos *[]PublicVideoMetadata, privateSources *[]privateVideoSource, status fxStatus) {
