@@ -23,6 +23,9 @@ func normalizeHandle(raw string) (string, bool) {
 	return strings.ToLower(handle), true
 }
 
+// textVersionFxtext marks a post whose Text and TextEntities came from fxtext.Text (#91).
+const textVersionFxtext = 1
+
 // post is what x-mirror keeps for one X post. Fx の応答をそのまま保存せず、
 // 表示に使う項目だけに絞る(取得元の形が変わっても保存済みの行は読める)。
 type post struct {
@@ -31,17 +34,21 @@ type post struct {
 	Text string `json:"text"`
 	// TextEntities are the links in Text (fxtext). 保存済みの古い行には無く、
 	// 返すときに本文から作る (publicPost)。
-	TextEntities  []fxtext.Entity `json:"textEntities,omitempty"`
-	CreatedAt     time.Time       `json:"createdAt"`
-	Author        author          `json:"author"`
-	Photos        []photo         `json:"photos"`
-	HasVideo      bool            `json:"hasVideo"`
-	VideoThumb    string          `json:"videoThumb,omitempty"`
-	ReplyToID     string          `json:"replyToId,omitempty"`
-	ReplyToHandle string          `json:"replyToHandle,omitempty"`
-	QuoteID       string          `json:"quoteId,omitempty"`
-	Counts        counts          `json:"counts"`
-	Sensitive     bool            `json:"sensitive"`
+	TextEntities []fxtext.Entity `json:"textEntities,omitempty"`
+	// TextVersion is textVersionFxtext once Text was built by fxtext. リンクの
+	// 無い本文は TextEntities が空で保存されるので、作り済みかどうかはこちらで見る
+	// (作り直すと &amp;lt; のような二重のエスケープが崩れる)。
+	TextVersion   int       `json:"textVersion,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
+	Author        author    `json:"author"`
+	Photos        []photo   `json:"photos"`
+	HasVideo      bool      `json:"hasVideo"`
+	VideoThumb    string    `json:"videoThumb,omitempty"`
+	ReplyToID     string    `json:"replyToId,omitempty"`
+	ReplyToHandle string    `json:"replyToHandle,omitempty"`
+	QuoteID       string    `json:"quoteId,omitempty"`
+	Counts        counts    `json:"counts"`
+	Sensitive     bool      `json:"sensitive"`
 	// RepostedByID is who reposted this post, when it came in a timeline as a
 	// repost (FxTwitter の reposted_by)。保存しない (リポストは xm_repost に持つ)。
 	RepostedByID string `json:"-"`
