@@ -709,10 +709,15 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 	if err := json.Unmarshal(raw, &created); err != nil || created.CreatedNote.ID == "" {
 		return nil, errors.New("notes/create returned no note")
 	}
-	if err := srv.store.RecordLocalQuote(req.Context(), created.CreatedNote.ID, body.PostID, req.UserID(), kind, time.Now()); err != nil {
-		return nil, err
+	// ノートの作成の知らせと同じく、誰でも見られるノートだけを反応として記録する。
+	// フォロワー限定のリノートは本体のノートとしては残るが、ここでは数えない。
+	recorded := countedVisibility(body.Visibility)
+	if recorded {
+		if err := srv.store.RecordLocalQuote(req.Context(), created.CreatedNote.ID, body.PostID, req.UserID(), kind, time.Now()); err != nil {
+			return nil, err
+		}
 	}
-	return map[string]any{"noteId": created.CreatedNote.ID, "kind": kind}, nil
+	return map[string]any{"noteId": created.CreatedNote.ID, "kind": kind, "recorded": recorded}, nil
 }
 
 // unrenote deletes the viewer's renotes of a post (本文がリンクだけのノート)。
