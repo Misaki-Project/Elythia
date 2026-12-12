@@ -309,9 +309,13 @@ async function renote(): Promise<void> {
 	try {
 		const decided = await renoteVisibility('public');
 		const visibility = xRenoteVisibility(decided.visibility);
-		const created = await api<{ noteId: string; kind: 'renote' | 'quote' }>('renote', { postId: props.post.id, visibility, localOnly: decided.localOnly });
-		emit('renoted', created);
-		reactions.value = { ...reactions.value, quotes: reactions.value.quotes + 1, renoted: true };
+		const created = await api<{ noteId: string; kind: 'renote' | 'quote'; recorded: boolean }>('renote', { postId: props.post.id, visibility, localOnly: decided.localOnly });
+		// フォロワー限定のリノートは反応として数えず、詳細の一覧にも出さない
+		// (サーバーが記録しない)。
+		if (created.recorded) {
+			emit('renoted', created);
+			reactions.value = { ...reactions.value, quotes: reactions.value.quotes + 1, renoted: true };
+		}
 		void toast('リノートしました');
 	} catch {
 		void alert({ type: 'error', text: 'リノートできませんでした' });
@@ -330,9 +334,9 @@ async function quote(): Promise<void> {
 async function unrenote(): Promise<void> {
 	busy.value = true;
 	try {
-		await api('unrenote', { postId: props.post.id });
-		const removed = reactions.value.renoted === true ? 1 : 0;
-		reactions.value = { ...reactions.value, quotes: Math.max(0, reactions.value.quotes - removed), renoted: false };
+		// 同じポストを何度もリノートしていれば、すべて消える。消えた数だけ減らす。
+		const { deleted } = await api<{ deleted: number }>('unrenote', { postId: props.post.id });
+		reactions.value = { ...reactions.value, quotes: Math.max(0, reactions.value.quotes - deleted), renoted: false };
 		emit('changed');
 	} catch {
 		void alert({ type: 'error', text: 'リノートを解除できませんでした' });

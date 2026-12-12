@@ -96,10 +96,12 @@ func mediaPath(postID, kind string, index int) string {
 // Xへ直接リクエストを出させない。
 func publicPost(p post, state string) *postDTO {
 	out := &postDTO{post: p, State: state}
-	if p.TextEntities == nil {
+	if p.TextVersion < textVersionFxtext && p.TextEntities == nil {
 		// #91 より前に保存した行。本文から作る (引用のURLを消し、ハッシュタグを拾う)。
 		out.Text, out.TextEntities = fxtext.Text(p.Text, fxtext.RawText{}, p.QuoteID)
 	}
+	// 印は保存用で、応答には出さない。
+	out.TextVersion = 0
 	if p.Author.AvatarURL != "" {
 		out.Author.AvatarURL = mediaPath(p.ID, "avatar", 0)
 	}
@@ -735,10 +737,15 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 	if err := json.Unmarshal(raw, &created); err != nil || created.CreatedNote.ID == "" {
 		return nil, errors.New("notes/create returned no note")
 	}
-	if err := srv.store.RecordLocalQuote(req.Context(), created.CreatedNote.ID, body.PostID, req.UserID(), kind, time.Now()); err != nil {
-		return nil, err
+	// ノートの作成の知らせと同じく、誰でも見られるノートだけを反応として記録する。
+	// フォロワー限定のリノートは本体のノートとしては残るが、ここでは数えない。
+	recorded := countedVisibility(body.Visibility)
+	if recorded {
+		if err := srv.store.RecordLocalQuote(req.Context(), created.CreatedNote.ID, body.PostID, req.UserID(), kind, time.Now()); err != nil {
+			return nil, err
+		}
 	}
-	return map[string]any{"noteId": created.CreatedNote.ID, "kind": kind}, nil
+	return map[string]any{"noteId": created.CreatedNote.ID, "kind": kind, "recorded": recorded}, nil
 }
 
 // unrenote deletes the viewer's renotes of a post (本文がリンクだけのノート)。

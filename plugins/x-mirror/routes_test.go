@@ -362,6 +362,11 @@ func TestReactionAndRenoteRoutes(t *testing.T) {
 	if got["kind"] != "quote" || e.api.notes[1]["text"] != "これ\n\nhttps://x.com/alice/status/1001" || e.api.notes[1]["visibility"] != "home" {
 		t.Fatalf("quote = %v / %v", got, e.api.notes)
 	}
+	// フォロワー限定のリノートは本体には作るが、反応としては記録しない。
+	got = e.call(t, "POST /renote", with(`{"postId":"1001","visibility":"followers"}`))
+	if got["recorded"] != false || e.api.notes[2]["visibility"] != "followers" {
+		t.Fatalf("followers renote = %v / %v", got, e.api.notes)
+	}
 	detail := e.call(t, "POST /show", with(`{"postId":"1001"}`))
 	if quotes := detail["localQuotes"].([]any); len(quotes) != 2 {
 		t.Fatalf("local quotes = %v", quotes)
@@ -714,5 +719,14 @@ func TestPublicPostBuildsTextForRowsSavedBeforeEntities(t *testing.T) {
 	p.TextEntities = []fxtext.Entity{{Kind: "url", Start: 3, End: 24, Href: "https://example.com/a", Display: "https://example.com/a"}}
 	if got := publicPost(p, "visible"); got.Text != p.Text || len(got.TextEntities) != 1 || got.TextEntities[0].Kind != "url" {
 		t.Fatalf("saved entities were rebuilt: %+v", got)
+	}
+
+	// リンクの無い本文は entities が空で保存される。作り済みの印があれば作り直さない
+	// (二度目に通すと &amp;lt; が < まで戻ってしまう)。
+	p.Text = "a &lt;b&gt;"
+	p.TextEntities = nil
+	p.TextVersion = textVersionFxtext
+	if got := publicPost(p, "visible"); got.Text != "a &lt;b&gt;" || got.TextVersion != 0 {
+		t.Fatalf("text built by fxtext was normalized again: %q version=%d", got.Text, got.TextVersion)
 	}
 }

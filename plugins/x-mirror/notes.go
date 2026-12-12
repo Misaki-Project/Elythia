@@ -38,13 +38,19 @@ func linkedPost(text string) (postID string, onlyLink bool) {
 
 // noteEvents records local notes that link to a stored X post as reactions to
 // the post, and forgets them when the notes are deleted (#93)。
+// countedVisibility reports whether a note of the visibility is recorded as a
+// reaction to an X post. 誰でも見られるノート (パブリックとホーム) だけを数える。
+// フォロワー限定や宛先を指定したノートは、見られない人にも「あること」と作者が
+// 詳細の一覧から伝わってしまう。
+func countedVisibility(v string) bool {
+	return v == "public" || v == "home"
+}
+
 func noteEvents(ctx plugin.Context) (plugin.NoteEventsRegistration, error) {
 	s := newStore(ctx.Storage().DB())
 	return plugin.NoteEventsRegistration{
 		Created: func(c context.Context, n plugin.NoteEvent) error {
-			// 誰でも見られるノート (パブリックとホーム) だけを数える。フォロワー限定や
-			// 宛先を指定したノートは、見られない人にも「あること」と作者が伝わってしまう。
-			if n.Visibility != "public" && n.Visibility != "home" {
+			if !countedVisibility(n.Visibility) {
 				return nil
 			}
 			postID, onlyLink := linkedPost(n.Text)
