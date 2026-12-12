@@ -11860,6 +11860,10 @@ export interface Locale extends ILocale {
          */
         "resetEmojiApplicationQuota": string;
         /**
+         * プラグインの操作
+         */
+        "pluginAction": string;
+        /**
          * 消えたサーバーとのフォロー関係を片付け
          */
         "cleanGoneInstance": string;
@@ -15061,6 +15065,28 @@ export interface Locale extends ILocale {
          * 名前をそのままでは使えない絵文字が含まれています。その絵文字は個別にインポートして名前を直してください。
          */
         "invalidNameBulk": string;
+    };
+    "_pluginModerationLog": {
+        /**
+         * 内容
+         */
+        "content": string;
+        /**
+         * メディア{n}件
+         */
+        "mediaCount": ParameterizedString<"n">;
+        /**
+         * 本文なし
+         */
+        "noText": string;
+        /**
+         * プラグイン
+         */
+        "plugin": string;
+        /**
+         * 理由
+         */
+        "reason": string;
     };
     "_chunkedUpload": {
         /**

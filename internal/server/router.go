@@ -451,6 +451,8 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	featuredService := coreSvcs.featured
 	hashtagService := coreSvcs.hashtag
 	modLogService := coreSvcs.modLog
+	// プラグインのモデレーターの操作もここへ書く。setupPlugins より前に入れる。
+	s.pluginModLog = modLogService
 	reversiFedCache := coreSvcs.reversiFedCache
 	totpReplayGuard := coreSvcs.totpReplayGuard
 	webPushService := coreSvcs.webPush

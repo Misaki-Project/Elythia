@@ -39,6 +39,10 @@ export const provider: PreviewProvider<PreviewResponse> = {
 // eslint-disable-next-line import/no-default-export
 export default definePlugin({
 	name: 'fxtwitter-preview',
+	// サーバー側の plugin.LogModeration に渡す Action の表示名(モデレーションログの見出し)。
+	moderationLogActions: {
+		deleteCache: 'FxTwitterのキャッシュを削除',
+	},
 	pages: [{ path: '/', component: AdminPage, admin: true, navTitle: 'FxTwitter preview', navIcon: 'ti ti-brand-x' }],
 	async setup(host) {
 		initApi(host.api, host.fetch, host.openMedia);

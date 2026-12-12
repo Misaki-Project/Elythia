@@ -293,6 +293,15 @@ echoのv5へ上げて (#4239)、frontendのビルドの配信 (`/vite/*`・`/emb
 - ログインしているローカルの利用者には絞らない。`notes/show`以外のAPI (`users/notes`・タイムライン・検索など) と、リノート元・返信先として埋め込まれたノートも絞らない。公開のノートは、これらの経路から読める
 - `/notes/:id`をWebページとして取られたときのOGPは、自分のホストを入れても、絞ったノートでは出さないまま (#4199)。取りに来るのは主にリンクカードを作る他のサーバーで、どのサーバーかを確かめられないため
 
+## プラグインのモデレーターの操作をモデレーションログに残す
+
+プラグインは `plugin.LogModeration` で、モデレーターの操作を本体のモデレーションログ (`admin/show-moderation-logs`) に残せる。種類は本家に無い `pluginAction` の1つにまとめ、プラグインごとには増やさない (プラグインは本体の種類を足せず、足すたびに frontend の見出しも要るため)。
+
+- `info` は `{plugin, action, target, reason, details}`。対象がポストなら `preview` (`{text, truncated, mediaCount}`。件数が分からなければ `mediaCount` は無い) も入り、本文は本体が32文字に縮める。**`plugin` は本体が入れる**ので、別のプラグインの名前を騙れない
+- fork の frontend は、行の見出しに「操作の表示名: 対象」を出し、開くとプラグイン名・対象・内容・理由を出す。操作の表示名は、そのプラグインの frontend が `moderationLogActions` で宣言したもので、無ければ操作の名前をそのまま出す
+- 本家の frontend では、ほかの独自の種類 (`resetEmojiApplicationQuota` など) と同じく見出しが空欄になる。`info` はそのまま表示されるので、内容は失われない。misskey-js の種類の一覧に無いので、絞り込みの選択肢には出ない (「全て」でだけ見える)
+- 同梱プラグインでは、fxtwitter-preview (キャッシュと監査用の本文の削除) が使う
+
 ## 1. API endpoint
 
 upstream の endpoint は `endpoints/` 配下 438 件 + `ApiServerService.ts` の fastify 直登録 8 件 (POST 6 / GET 2) = **446 件**。うち **446 件すべてを実装済み (coverage 100.0%)**。直登録の `fastify.all` (`/clear-browser-cache`) は GET と POST の 2 件と数える (#3926)。

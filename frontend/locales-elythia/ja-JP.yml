@@ -416,6 +416,12 @@ _soundSettings:
   driveFileDurationWarnDescription: "長い音声を使用するとElythiaの使用に支障をきたす可能性があります。それでも続行しますか？"
 _pages:
   visibilityDescription: "非公開にすると、自分以外の人は、URLを知っていても見られません。"
+_pluginModerationLog:
+  content: "内容"
+  mediaCount: "メディア{n}件"
+  noText: "本文なし"
+  plugin: "プラグイン"
+  reason: "理由"
 _moderationLogTypes:
   listBackups: "バックアップの一覧を表示"
   takeBackup: "バックアップを取得"
@@ -426,6 +432,7 @@ _moderationLogTypes:
   rollbackBackup: "退避したデータベースへ戻す"
   listKeptDatabases: "退避したデータベースの一覧を表示"
   resetEmojiApplicationQuota: "絵文字申請枠をリセット"
+  pluginAction: "プラグインの操作"
   cleanGoneInstance: "消えたサーバーとのフォロー関係を片付け"
   closeDeliveryBreaker: "配送の停止を解除"
   approveSignupApplication: "登録の申請を承認"
