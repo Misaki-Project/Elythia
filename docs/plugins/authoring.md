@@ -1643,8 +1643,21 @@ type Definition struct
   EffectivePolicies func(Context, EffectivePolicyInvalidator) (EffectivePolicyRegistration, error)
   Secrets    []SecretSpec
   NoteDelivery func(Context) (NoteDeliveryRegistration, error)
+  NoteEvents func(Context) (NoteEventsRegistration, error)
 
 func (Definition) Validate() error
+
+type NoteEventsRegistration struct
+  Created func(ctx context.Context, note NoteEvent) error
+  Deleted func(ctx context.Context, ids []string) error
+
+type NoteEvent struct
+  ID         string
+  UserID     string
+  Text       string
+  Visibility string
+  LocalOnly  bool
+  RenoteID   string
 
 type NoteDeliveryRegistration struct
   Prepare     func(ctx context.Context, req NoteDeliveryPrepareRequest) error
