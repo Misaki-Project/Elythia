@@ -341,6 +341,15 @@ func TestReactionAndRenoteRoutes(t *testing.T) {
 	if r := post["reactions"].(map[string]any); r["mine"] != "👍" {
 		t.Fatalf("reactions = %v", r)
 	}
+	// 本体のピッカーが返す `:name:` は `:name@.:` で持ち、絞り込みもどちらの形で引ける (#92)。
+	e.call(t, "POST /react", with(`{"postId":"1001","reaction":":blob:"}`))
+	post = e.call(t, "POST /timeline", with(`{"scope":"subscribed"}`))["posts"].([]any)[0].(map[string]any)
+	if r := post["reactions"].(map[string]any); r["mine"] != ":blob@.:" {
+		t.Fatalf("custom reaction = %v", r)
+	}
+	if got, err := e.do(t, "POST /reactions", with(`{"postId":"1001","reaction":":blob:"}`)); err != nil || len(got.([]reactionUser)) != 1 {
+		t.Fatalf("reaction users by :blob: = %v, %v", got, err)
+	}
 	e.call(t, "POST /unreact", with(`{"postId":"1001"}`))
 	_, err = e.do(t, "POST /unreact", with(`{"postId":"x"}`))
 	wantStatus(t, err, http.StatusBadRequest)
@@ -427,13 +436,23 @@ func TestActivityRouteMarksReturningUsers(t *testing.T) {
 	}
 }
 
+// 本体のピッカーは `:name:` を返し、本体のリアクションの部品は `:name@.:` を
+// ローカルのカスタム絵文字として描く。保存は後者に揃える (#92)。
+func TestNormalizeReaction(t *testing.T) {
+	for in, want := range map[string]string{":blob:": ":blob@.:", ":blob@.:": ":blob@.:", "👍": "👍"} {
+		if got := normalizeReaction(in); got != want {
+			t.Errorf("normalizeReaction(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestValidReaction(t *testing.T) {
-	for _, ok := range []string{"👍", "🎉", ":blob_cat:", "❤️", "🇯🇵"} {
+	for _, ok := range []string{"👍", "🎉", ":blob_cat:", ":blob_cat@.:", "❤️", "🇯🇵"} {
 		if !validReaction(ok) {
 			t.Errorf("%q rejected", ok)
 		}
 	}
-	for _, bad := range []string{"", "a", "👍a", ":bad name:", "👍👍👍👍👍👍👍👍👍", "​\n"} {
+	for _, bad := range []string{"", "a", "👍a", ":bad name:", ":blob@remote.example:", "👍👍👍👍👍👍👍👍👍", "​\n"} {
 		if validReaction(bad) {
 			t.Errorf("%q accepted", bad)
 		}

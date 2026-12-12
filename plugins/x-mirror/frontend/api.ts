@@ -139,8 +139,6 @@ export function shortCount(n: number): string {
 	return String(n);
 }
 
-export const quickReactions = ['👍', '❤️', '😆', '🤔', '😮', '🎉'];
-
 export type Policy = { timeline: boolean; post: boolean; profile: boolean; subscribe: boolean; subscriptionLimit: number };
 export type Block = { xUserId?: string; handle: string; reason: string; blockedBy: string; blockedAt: string };
 export type Viewer = { moderator: boolean; policy: Policy };

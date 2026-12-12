@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -26,10 +27,21 @@ const (
 	pageLimit     = 40
 )
 
-var customEmojiPattern = regexp.MustCompile(`^:[A-Za-z0-9_+-]{1,64}:$`)
+var customEmojiPattern = regexp.MustCompile(`^:[A-Za-z0-9_+-]{1,64}(@\.)?:$`)
 
-// validReaction accepts a custom emoji (:name:) or a short run of non-ASCII
-// characters (Unicode絵文字)。本体のリアクションとは別に、この表にだけ残す。
+// normalizeReaction stores a local custom emoji as `:name@.:`, the form the
+// host's reactions use (#92)。本体のピッカーは `:name:` を返すが、本体の
+// リアクションの部品 (`MkReactionsViewer`) は `@.` の付いた形をローカルの
+// カスタム絵文字として描く。Unicode 絵文字はそのまま返す。
+func normalizeReaction(r string) string {
+	if customEmojiPattern.MatchString(r) && !strings.HasSuffix(r, "@.:") {
+		return strings.TrimSuffix(r, ":") + "@.:"
+	}
+	return r
+}
+
+// validReaction accepts a local custom emoji (:name: or :name@.:) or a short run
+// of non-ASCII characters (Unicode絵文字)。本体のリアクションとは別に、この表にだけ残す。
 func validReaction(r string) bool {
 	if customEmojiPattern.MatchString(r) {
 		return true
@@ -494,7 +506,7 @@ func (srv *server) react(req plugin.Request) (any, error) {
 	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) || !validReaction(body.Reaction) {
 		return nil, badRequest("invalid reaction")
 	}
-	err := srv.store.React(req.Context(), req.UserID(), body.PostID, body.Reaction, time.Now())
+	err := srv.store.React(req.Context(), req.UserID(), body.PostID, normalizeReaction(body.Reaction), time.Now())
 	if errors.Is(err, errNotFound) {
 		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "post not found", "NO_SUCH_POST")
 	}
@@ -541,7 +553,7 @@ func (srv *server) reactions(req plugin.Request) (any, error) {
 	if stored == nil || (stored.State != "visible" && !req.IsModerator()) {
 		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "post not found", "NO_SUCH_POST")
 	}
-	return srv.store.ReactionUsers(req.Context(), body.PostID, body.Reaction, body.Limit)
+	return srv.store.ReactionUsers(req.Context(), body.PostID, normalizeReaction(body.Reaction), body.Limit)
 }
 
 const maxRelatedPosts = 40

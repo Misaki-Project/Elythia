@@ -66,56 +66,37 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<span :class="$style.xLabel">X上の数</span>
 			</div>
 
-			<div v-if="!inner && reactionEntries.length > 0" :class="$style.reactions">
-				<button
-					v-for="[emoji, count] in reactionEntries" :key="emoji"
-					class="_button" :class="[$style.reaction, { [$style.reacted]: reactions.mine === emoji }]"
-					@click="toggle(emoji)"
-				>
-					<span :class="$style.reactionEmoji">{{ emoji }}</span><span :class="$style.reactionCount">{{ count }}</span>
-				</button>
-			</div>
+			<!-- リアクションは本体のノートと同じ部品で出す。送り先は provideReactionTarget で差し替える (#92)。 -->
+			<MkReactionsViewer
+				v-if="!inner"
+				:class="$style.reactions"
+				:noteId="post.id"
+				:reactions="reactions.counts"
+				:reactionEmojis="{}"
+				:myReaction="reactions.mine ?? null"
+				:maxNumber="16"
+			/>
 
 			<footer v-if="!inner" :class="$style.footer">
 				<!--
 					本体のノートと同じく、リノート・リアクション・その他の3つにする。Xへは返信できないので
 					返信のボタンは置かず、リノートのボタンからURLだけのノートと引用を選ばせる。
-					詳細へは、本体と同じく右上の時刻から移る。
+					メニューとリアクションのピッカーは本体のものを使う (#92)。
 				-->
-				<div :class="$style.popWrap">
-					<button
-						class="_button" :class="$style.footerButton" title="リノート" data-testid="x-post-renote" aria-haspopup="menu" :aria-expanded="renoteMenuOpen"
-						:disabled="busy" @click="renoteMenuOpen = !renoteMenuOpen; picking = false; menuOpen = false"
-					>
-						<i class="ti ti-repeat"></i><p v-if="reactions.quotes > 0" :class="$style.footerCount">{{ reactions.quotes }}</p>
-					</button>
-					<div v-if="renoteMenuOpen" :class="[$style.pop, $style.menu, $style.menuStart]" role="menu">
-						<button class="_button" :class="$style.menuItem" role="menuitem" data-testid="x-post-renote-url" @click="renoteMenuOpen = false; renote()"><i class="ti ti-repeat"></i> リノート</button>
-						<button class="_button" :class="$style.menuItem" role="menuitem" data-testid="x-post-quote" @click="renoteMenuOpen = false; quoting = true"><i class="ti ti-quote"></i> 引用</button>
-					</div>
-				</div>
-				<div :class="$style.popWrap">
-					<button class="_button" :class="$style.footerButton" title="リアクション(Elythia内だけ)" @click="picking = !picking; menuOpen = false; renoteMenuOpen = false">
-						<i class="ti ti-plus"></i><p v-if="reactionTotal > 0" :class="$style.footerCount">{{ reactionTotal }}</p>
-					</button>
-					<div v-if="picking" :class="$style.pop">
-						<button v-for="emoji in quickReactions" :key="emoji" class="_button" :class="$style.pick" @click="toggle(emoji)">{{ emoji }}</button>
-					</div>
-				</div>
-				<div :class="$style.popWrap">
-					<button class="_button" :class="$style.footerButton" title="その他" @click="menuOpen = !menuOpen; picking = false; renoteMenuOpen = false">
-						<i class="ti ti-dots"></i>
-					</button>
-					<div v-if="menuOpen" :class="[$style.pop, $style.menu]">
-						<MkA :to="postPath(post.id)" :class="$style.menuItem"><i class="ti ti-info-circle"></i> 詳細</MkA>
-						<a :href="post.url" target="_blank" rel="noopener noreferrer" :class="$style.menuItem"><i class="ti ti-external-link"></i> Xで開く</a>
-						<button class="_button" :class="$style.menuItem" @click="copyLink()"><i class="ti ti-link"></i> リンクをコピー</button>
-						<template v-if="isModerator && state !== 'deleted'">
-							<button v-if="state === 'visible'" class="_button" :class="[$style.menuItem, $style.danger]" data-testid="x-post-hide" @click="setHidden(true)"><i class="ti ti-eye-off"></i> 非表示にする(モデレーター)</button>
-							<button v-else class="_button" :class="$style.menuItem" data-testid="x-post-unhide" @click="setHidden(false)"><i class="ti ti-eye"></i> 表示に戻す(モデレーター)</button>
-						</template>
-					</div>
-				</div>
+				<button
+					class="_button" :class="$style.footerButton" title="リノート" data-testid="x-post-renote"
+					:disabled="busy" @mousedown.prevent="openRenoteMenu($event)"
+				>
+					<i class="ti ti-repeat"></i><p v-if="reactions.quotes > 0" :class="$style.footerCount">{{ reactions.quotes }}</p>
+				</button>
+				<button ref="reactButton" class="_button" :class="$style.footerButton" title="リアクション(Elythia内だけ)" data-testid="x-post-react" @click="toggleReact()">
+					<i v-if="reactions.mine != null" class="ti ti-minus" style="color: var(--MI_THEME-accent);"></i>
+					<i v-else class="ti ti-plus"></i>
+					<p v-if="reactionTotal > 0" :class="$style.footerCount">{{ reactionTotal }}</p>
+				</button>
+				<button class="_button" :class="$style.footerButton" title="その他" data-testid="x-post-menu" @mousedown.prevent="openMenu($event)">
+					<i class="ti ti-dots"></i>
+				</button>
 			</footer>
 
 			<div v-if="quoting" :class="$style.quoteForm">
@@ -133,15 +114,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 </template>
 
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 // 画像の並べ方は fxtwitter-preview と揃える(x-mirror は preview を必須にしている)。
 import FxMediaGrid from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import FxRichText from '../../fxtwitter-preview/frontend/FxRichText.vue';
 import XMedia from './XMedia.vue';
-import { XMirrorApiError, api, fetchMediaBlob, openMedia, postPath, profilePath, quickReactions, shortCount as short, viewer } from './api.js';
+import { XMirrorApiError, api, fetchMediaBlob, openMedia, postPath, profilePath, shortCount as short, viewer } from './api.js';
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import type { LocalReactions, XPost } from './api.js';
-import { MkA, MkTime } from '@/plugin-api.js';
+import type { MenuItem } from '@/plugin-api.js';
+import { MkA, MkReactionsViewer, MkTime, getUsers, popupMenu, provideReactionTarget, showReactionPicker } from '@/plugin-api.js';
 
 // hideQuoteOf: 引用先がこのIDのときは埋め込みを出さない(詳細画面で、引用元の一覧に並べるとき)。
 const props = defineProps<{ post: XPost; inner?: boolean; detailed?: boolean; hideReplyTo?: boolean; hideQuoteOf?: string }>();
@@ -152,17 +134,14 @@ const emit = defineEmits<{ renoted: [created: { noteId: string; kind: 'renote' |
 // (同じポストで、カードとこの画面の数がずれないように)。
 const repostCount = computed(() => Math.max(0, props.post.counts.reposts) + Math.max(0, props.post.counts.quotes));
 const reactions = ref<LocalReactions>(props.post.reactions ?? { counts: {}, quotes: 0 });
-const picking = ref(false);
-const menuOpen = ref(false);
 const quoting = ref(false);
-const renoteMenuOpen = ref(false);
+const reactButton = useTemplateRef('reactButton');
 const quoteText = ref('');
 const busy = ref(false);
 const done = ref<string | null>(null);
 const error = ref<string | null>(null);
 
-const reactionEntries = computed(() => Object.entries(reactions.value.counts).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]));
-const reactionTotal = computed(() => reactionEntries.value.reduce((sum, [, n]) => sum + n, 0));
+const reactionTotal = computed(() => Object.values(reactions.value.counts).reduce((sum, n) => sum + Math.max(0, n), 0));
 
 // 画像は認証付きで取り、Blob を保持して、開くときはホストのビューアに渡す。
 const blobs = ref<(Blob | null)[]>([]);
@@ -242,25 +221,80 @@ async function openPhoto(index: number): Promise<void> {
 	void openMedia(items, String(index));
 }
 
-async function toggle(emoji: string): Promise<void> {
-	picking.value = false;
+// 自分のリアクションを reaction にする (null なら取り消す)。表示を先に変え、失敗したら戻す。
+async function setReaction(reaction: string | null): Promise<void> {
 	const before = { ...reactions.value, counts: { ...reactions.value.counts } };
 	const next = { ...before, counts: { ...before.counts } };
-	if (before.mine != null) next.counts[before.mine] = (next.counts[before.mine] ?? 1) - 1;
-	const removing = before.mine === emoji;
-	if (!removing) next.counts[emoji] = (next.counts[emoji] ?? 0) + 1;
-	next.mine = removing ? undefined : emoji;
+	if (before.mine != null) {
+		next.counts[before.mine] = (next.counts[before.mine] ?? 1) - 1;
+		if (next.counts[before.mine] <= 0) delete next.counts[before.mine];
+	}
+	if (reaction != null) next.counts[reaction] = (next.counts[reaction] ?? 0) + 1;
+	next.mine = reaction ?? undefined;
 	reactions.value = next;
 	try {
-		if (removing) {
+		if (reaction == null) {
 			await api('unreact', { postId: props.post.id });
 		} else {
-			await api('react', { postId: props.post.id, reaction: emoji });
+			await api('react', { postId: props.post.id, reaction });
+			// サーバーは `:name:` を `:name@.:` で持つ。表示のキーも揃える。
+			const stored = /^:[^@:]+:$/.test(reaction) ? `${reaction.slice(0, -1)}@.:` : reaction;
+			if (stored !== reaction) {
+				const fixed = { ...reactions.value, counts: { ...reactions.value.counts } };
+				fixed.counts[stored] = (fixed.counts[stored] ?? 0) + (fixed.counts[reaction] ?? 0);
+				delete fixed.counts[reaction];
+				fixed.mine = stored;
+				reactions.value = fixed;
+			}
 		}
 	} catch {
 		reactions.value = before;
 		error.value = 'リアクションできませんでした';
 	}
+}
+
+// チップを押したときも、本体と同じ流れ(確認など)を通ってここへ来る。
+provideReactionTarget({
+	create: reaction => setReaction(reaction),
+	delete: () => setReaction(null),
+	async users(reaction) {
+		const list = await api<{ userId: string }[]>('reactions', { postId: props.post.id, reaction, limit: 10 });
+		return getUsers(list.map(r => r.userId));
+	},
+});
+
+// 本体のノートと同じく、リアクションしていれば取り消し、していなければピッカーを開く。
+function toggleReact(): void {
+	if (reactions.value.mine != null) {
+		void setReaction(null);
+		return;
+	}
+	void showReactionPicker(reactButton.value, reaction => { void setReaction(reaction); });
+}
+
+function openRenoteMenu(ev: MouseEvent): void {
+	const items: MenuItem[] = [
+		{ text: 'リノート', icon: 'ti ti-repeat', action: () => { void renote(); } },
+		{ text: '引用', icon: 'ti ti-quote', action: () => { quoting.value = true; } },
+	];
+	void popupMenu(items, ev.currentTarget);
+}
+
+function openMenu(ev: MouseEvent): void {
+	const items: MenuItem[] = [];
+	// 詳細の画面では「詳細」を出さない(本体のノートの詳細と同じ)。
+	if (!props.detailed) items.push({ type: 'link', text: '詳細', icon: 'ti ti-info-circle', to: postPath(props.post.id) });
+	items.push(
+		{ type: 'a', text: 'Xで開く', icon: 'ti ti-external-link', href: props.post.url, target: '_blank' },
+		{ text: 'リンクをコピー', icon: 'ti ti-link', action: () => { void copyLink(); } },
+	);
+	if (isModerator.value && state.value !== 'deleted') {
+		items.push({ type: 'divider' });
+		items.push(state.value === 'visible'
+			? { text: '非表示にする(モデレーター)', icon: 'ti ti-eye-off', danger: true, action: () => { void setHidden(true); } }
+			: { text: '表示に戻す(モデレーター)', icon: 'ti ti-eye', action: () => { void setHidden(false); } });
+	}
+	void popupMenu(items, ev.currentTarget);
 }
 
 async function renote(text?: string): Promise<void> {
@@ -287,7 +321,6 @@ const isModerator = ref(false);
 void viewer().then(v => { isModerator.value = v?.moderator === true; });
 
 async function setHidden(hidden: boolean): Promise<void> {
-	menuOpen.value = false;
 	try {
 		await api('admin/posts/visibility', { postId: props.post.id, hidden });
 		state.value = hidden ? 'hidden' : 'visible';
@@ -306,7 +339,6 @@ async function setHidden(hidden: boolean): Promise<void> {
 }
 
 async function copyLink(): Promise<void> {
-	menuOpen.value = false;
 	try {
 		await navigator.clipboard.writeText(props.post.url);
 		done.value = 'リンクをコピーしました';
@@ -519,41 +551,6 @@ async function copyLink(): Promise<void> {
 	margin: 6px 0 0;
 }
 
-.reaction {
-	display: inline-flex;
-	align-items: center;
-	height: 32px;
-	padding: 0 8px;
-	border-radius: 6px;
-	background: var(--MI_THEME-buttonBg);
-
-	&:hover {
-		background: var(--MI_THEME-buttonHoverBg);
-	}
-}
-
-.reacted {
-	background: var(--MI_THEME-accentedBg);
-
-	&:hover {
-		background: var(--MI_THEME-accentedBg);
-	}
-
-	.reactionCount {
-		color: var(--MI_THEME-accent);
-	}
-}
-
-.reactionEmoji {
-	font-size: 1.3em;
-}
-
-.reactionCount {
-	margin-left: 4px;
-	font-size: 0.9em;
-	line-height: 32px;
-}
-
 .footer {
 	display: flex;
 	align-items: center;
@@ -603,66 +600,8 @@ async function copyLink(): Promise<void> {
 	margin-left: auto;
 }
 
-.popWrap {
-	position: relative;
-}
-
-.pop {
-	position: absolute;
-	z-index: 10;
-	bottom: 100%;
-	left: 0;
-	display: flex;
-	gap: 2px;
-	padding: 4px;
-	border-radius: 10px;
-	background: var(--MI_THEME-popup);
-	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
-}
-
 // リノートのボタンは行の左端にあるので、左端を揃えて開く。.menu の右揃えより
 // 後に書いても先に書いても効くよう、2つ重ねて詳しさを上げる。
-.menu.menuStart {
-	left: 0;
-	right: auto;
-}
-
-.danger {
-	color: var(--MI_THEME-error);
-}
-
-.menu {
-	flex-direction: column;
-	min-width: 180px;
-	// 「…」は行の右端にあるので、右端を揃えて内側へ開く(左揃えだと画面の外へはみ出す)。
-	left: auto;
-	right: 0;
-}
-
-.menuItem {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 8px 12px;
-	border-radius: 6px;
-	color: var(--MI_THEME-fg);
-	text-align: left;
-	white-space: nowrap;
-
-	&:hover {
-		background: var(--MI_THEME-buttonHoverBg);
-	}
-}
-
-.pick {
-	padding: 4px 6px;
-	font-size: 1.3em;
-	border-radius: 6px;
-
-	&:hover {
-		background: var(--MI_THEME-buttonHoverBg);
-	}
-}
 
 .quoteForm {
 	margin-top: 8px;
