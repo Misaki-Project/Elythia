@@ -8,7 +8,7 @@ import type { PublicTextEntity } from '../../fxtwitter-preview/frontend/api.js';
 
 export type XAuthor = { id: string; name: string; screenName: string; avatarUrl?: string };
 export type XPhoto = { url: string; thumbUrl?: string; width?: number; height?: number; alt?: string };
-export type LocalReactions = { counts: Record<string, number>; mine?: string; quotes: number };
+export type LocalReactions = { counts: Record<string, number>; mine?: string; quotes: number; renoted?: boolean };
 
 export type XPost = {
 	id: string;
@@ -177,4 +177,16 @@ export function postPath(id: string): string {
 export function callCore<T>(endpoint: string, params: Record<string, unknown> = {}): Promise<T> {
 	if (coreApi == null) throw new Error('x-mirror api is not initialized');
 	return coreApi<T>(endpoint, params);
+}
+
+type EngagementNote = { reactions: Record<string, number>; renoteCount: number; createdAt: string };
+
+// 「Elythiaでの反応」の並び (#93)。反応の多い順(リアクションとリノートの数の和。
+// 返信は入れない)、同じなら作成時刻が新しい順。
+export function byEngagement(a: EngagementNote, b: EngagementNote): number {
+	return engagement(b) - engagement(a) || b.createdAt.localeCompare(a.createdAt);
+}
+
+function engagement(note: EngagementNote): number {
+	return Object.values(note.reactions).reduce((sum, n) => sum + n, 0) + note.renoteCount;
 }

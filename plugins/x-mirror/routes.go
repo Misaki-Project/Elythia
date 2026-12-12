@@ -169,6 +169,7 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/profile/posts", srv.profilePosts)
 	r.GET("/profile-media/:xUserId/:kind", srv.profileMedia)
 	r.POST("/renote", srv.renote)
+	r.POST("/unrenote", srv.unrenote)
 	r.GET("/media/:postId/:kind/:index", srv.media)
 	r.POST("/admin/settings", srv.adminSettings)
 	r.POST("/admin/settings/update", srv.adminUpdateSettings)
@@ -484,7 +485,7 @@ func (srv *server) show(req plugin.Request) (any, error) {
 	if err := srv.withLocal(ctx, req.UserID(), all); err != nil {
 		return nil, err
 	}
-	quotes, err := srv.store.LocalQuotes(ctx, id, 20)
+	quotes, err := srv.store.LocalQuotes(ctx, id, maxLocalQuotes)
 	if err != nil {
 		return nil, err
 	}
@@ -557,6 +558,11 @@ func (srv *server) reactions(req plugin.Request) (any, error) {
 }
 
 const maxRelatedPosts = 40
+
+// maxLocalQuotes is how many Elythia notes about a post the detail returns.
+// 画面は反応の多い順に並べ直すので、新しい20件に絞ると古くて反応の多いものが
+// 落ちる (#93)。並べるのは画面なので、ここでは多めに返す。
+const maxLocalQuotes = 100
 
 // related lists the X-side replies or quotes of a post.
 //
@@ -632,6 +638,8 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 		PostID     string `json:"postId"`
 		Text       string `json:"text"`
 		Visibility string `json:"visibility"`
+		// LocalOnly は本体のリノートと同じく、利用者の設定から画面が決める (#93)。
+		LocalOnly bool `json:"localOnly"`
 	}
 	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) {
 		return nil, badRequest("invalid renote")
@@ -655,7 +663,7 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 		text = body.Text + "\n\n" + stored.Post.URL
 		kind = "quote"
 	}
-	raw, err := srv.api.AsUser(req.UserID()).Call(req.Context(), "notes/create", map[string]any{"text": text, "visibility": body.Visibility})
+	raw, err := srv.api.AsUser(req.UserID()).Call(req.Context(), "notes/create", map[string]any{"text": text, "visibility": body.Visibility, "localOnly": body.LocalOnly})
 	if err != nil {
 		var apiErr *plugin.APIError
 		if errors.As(err, &apiErr) && apiErr.Status < 500 {
@@ -675,6 +683,33 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"noteId": created.CreatedNote.ID, "kind": kind}, nil
+}
+
+// unrenote deletes the viewer's renotes of a post (本文がリンクだけのノート)。
+// 本体のノートの「リノート解除」と同じく、自分のリノートをすべて消す (#93)。
+// 記録はノートの削除の知らせで消えるが、届かないこともあるので、ここでも消す。
+func (srv *server) unrenote(req plugin.Request) (any, error) {
+	if _, err := allow(req, canAny, "x-mirror"); err != nil {
+		return nil, err
+	}
+	id, err := bindPostID(req)
+	if err != nil {
+		return nil, err
+	}
+	notes, err := srv.store.MyRenotes(req.Context(), req.UserID(), id)
+	if err != nil {
+		return nil, err
+	}
+	for _, noteID := range notes {
+		if _, err := srv.api.AsUser(req.UserID()).Call(req.Context(), "notes/delete", map[string]any{"noteId": noteID}); err != nil {
+			var apiErr *plugin.APIError
+			// 既に消えたノートは、記録だけ消す。
+			if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadRequest {
+				return nil, err
+			}
+		}
+	}
+	return map[string]any{"deleted": len(notes)}, srv.store.ForgetLocalQuotes(req.Context(), notes)
 }
 
 // smallImage returns the small rendition of a pbs.twimg.com image (name=small)。

@@ -14,6 +14,8 @@ var Plugin = plugin.Definition{
 	Migrations: migrations,
 	Routes:     routes,
 	Jobs:       jobs,
+	// Xのポストへのリンクを含むノートを、ポストへの反応として数える (#93)。
+	NoteEvents: noteEvents,
 }
 
 var migrations = []plugin.Migration{{Version: 1, SQL: `

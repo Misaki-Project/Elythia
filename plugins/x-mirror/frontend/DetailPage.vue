@@ -11,7 +11,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<div v-else-if="detail" class="_gaps">
 			<div class="_panel" :class="$style.thread">
 				<XNote v-for="a in detail.ancestors" :key="a.id" :post="a" hideReplyTo :class="$style.ancestor"/>
-				<XNote :key="detail.post.id" :post="detail.post" detailed :hideReplyTo="detail.ancestors.length > 0" @renoted="onRenoted"/>
+				<XNote :key="detail.post.id" :post="detail.post" detailed :hideReplyTo="detail.ancestors.length > 0" @renoted="onRenoted" @changed="reloadQuotes"/>
 				<!-- 上の段で Elythia での反応と X での反応を分け、下の段は本体のノート詳細と同じタブにする。 -->
 				<div :class="$style.sides" role="tablist">
 					<button
@@ -106,7 +106,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
 import XNote from './XNote.vue';
-import { api, callCore, deniedByRole, shortCount, XMirrorApiError } from './api.js';
+import { api, byEngagement, callCore, deniedByRole, shortCount, XMirrorApiError } from './api.js';
 import type { XPost } from './api.js';
 import { MkA, MkAvatar, MkLoading, MkNote, MkTime, MkUserName, PageWithHeader, definePage } from '@/plugin-api.js';
 
@@ -138,8 +138,11 @@ function selectSide(next: Side): void {
 }
 
 const reactionEntries = computed(() => Object.entries(detail.value?.post.reactions?.counts ?? {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]));
-const quoteCount = computed(() => detail.value?.localQuotes.filter(q => q.kind === 'quote').length ?? 0);
-const renoteCount = computed(() => detail.value?.localQuotes.filter(q => q.kind === 'renote').length ?? 0);
+// 数は、読み込めたノート(消えたものと見られないものを除く)で数える。読み込む前は記録の数。
+const quoteCount = computed(() => quoteNotes.value?.length ?? detail.value?.localQuotes.filter(q => q.kind === 'quote').length ?? 0);
+const renoteCount = computed(() => quoteNotes.value == null
+	? detail.value?.localQuotes.filter(q => q.kind === 'renote').length ?? 0
+	: renoters.value.reduce((sum, r) => sum + r.count, 0));
 const reactionCount = computed(() => reactionEntries.value.reduce((sum, [, n]) => sum + n, 0));
 // Elythia の側は手元の件数、X の側は X 上の件数(一覧に出るのはその一部)を添える。
 const tabs = computed<{ key: TabKey; side: Side; label: string; icon: string; count: string }[]>(() => {
@@ -262,7 +265,8 @@ async function loadQuotes(quotes: Detail['localQuotes'], url: string): Promise<v
 		}
 	}
 	renoters.value = [...byUser.values()].sort((a, b) => b.note.createdAt.localeCompare(a.note.createdAt));
-	quoteNotes.value = visible.filter(x => x.kind === 'quote').map(x => withoutPostUrl(x.note, url));
+	// 反応の多い順(リアクションとリノートの数の和。返信は入れない)、同じなら新しい順 (#93)。
+	quoteNotes.value = visible.filter(x => x.kind === 'quote').map(x => withoutPostUrl(x.note, url)).sort(byEngagement);
 	hiddenQuotes.value = got.length - visible.length;
 }
 
@@ -287,6 +291,19 @@ watch(() => props.postId, async id => {
 }, { immediate: true });
 
 // 自分で作ったリノート・引用を、読み込み直さなくても「ポストへの反応」「リノート」に出す。
+// 引用やリノート解除の後に、記録を読み直す(引用はサーバーがノートの作成の知らせで記録する)。
+async function reloadQuotes(): Promise<void> {
+	const d = detail.value;
+	if (d == null) return;
+	try {
+		const res = await api<{ localQuotes?: Detail['localQuotes'] }>('show', { postId: d.post.id });
+		d.localQuotes = res.localQuotes ?? [];
+		void loadQuotes(d.localQuotes, d.post.url);
+	} catch {
+		// 読み直せなくても、今の一覧のままにする。
+	}
+}
+
 function onRenoted(created: { noteId: string; kind: 'renote' | 'quote' }): void {
 	const d = detail.value;
 	if (d == null || d.localQuotes.some(q => q.noteId === created.noteId)) return;
