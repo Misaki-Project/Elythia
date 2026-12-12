@@ -7,13 +7,28 @@ import { expect, test, vi } from 'vitest';
 import { defineComponent, h, inject } from 'vue';
 import { render } from '@testing-library/vue';
 
-const mocks = vi.hoisted(() => ({ popupMenu: vi.fn(async (..._args: unknown[]) => {}), show: vi.fn((..._args: unknown[]) => {}) }));
-vi.mock('@/os.js', () => ({ popupMenu: (...args: unknown[]) => mocks.popupMenu(...args) }));
+const mocks = vi.hoisted(() => ({
+	popupMenu: vi.fn(async (..._args: unknown[]) => {}),
+	show: vi.fn((..._args: unknown[]) => {}),
+	toast: vi.fn((..._args: unknown[]) => {}),
+	alert: vi.fn(async (..._args: unknown[]) => {}),
+	post: vi.fn(async (..._args: unknown[]) => {}),
+	prefer: { rememberNoteVisibility: false, defaultNoteVisibility: 'home', defaultNoteLocalOnly: true } as Record<string, unknown>,
+	store: { visibility: 'followers', localOnly: false } as Record<string, unknown>,
+}));
+vi.mock('@/os.js', () => ({
+	popupMenu: (...args: unknown[]) => mocks.popupMenu(...args),
+	toast: (...args: unknown[]) => mocks.toast(...args),
+	alert: (...args: unknown[]) => mocks.alert(...args),
+	post: (...args: unknown[]) => mocks.post(...args),
+}));
+vi.mock('@/preferences.js', () => ({ prefer: { s: mocks.prefer } }));
+vi.mock('@/store.js', () => ({ store: { s: mocks.store } }));
 vi.mock('@/utility/reaction-picker.js', () => ({ reactionPicker: { show: (...args: unknown[]) => mocks.show(...args) } }));
 vi.mock('@/server-plugins.generated.js', () => ({ serverPlugins: [] }));
 
 import { DI } from '@/di.js';
-import { popupMenu, provideReactionTarget, showReactionPicker } from '@/plugin-api.js';
+import { alert, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, toast } from '@/plugin-api.js';
 import type { ReactionTarget } from '@/plugin-api.js';
 
 // プラグインが本体のメニュー・リアクションのピッカー・リアクションの部品を使う口 (#92)。
@@ -38,4 +53,22 @@ test('provideReactionTarget provides the target to the reaction chips', () => {
 	const Parent = defineComponent({ setup() { provideReactionTarget(target); return () => h(Child); } });
 	render(Parent);
 	expect(seen).toBe(target);
+});
+
+// リノートの公開範囲は、本体のリノートと同じく設定と元の公開範囲の狭い方 (#93)。
+test('renoteVisibility follows the default or the remembered visibility', async () => {
+	mocks.prefer.rememberNoteVisibility = false;
+	expect(await renoteVisibility('public')).toEqual({ visibility: 'home', localOnly: true });
+	expect(await renoteVisibility('followers')).toEqual({ visibility: 'followers', localOnly: true });
+	mocks.prefer.rememberNoteVisibility = true;
+	expect(await renoteVisibility()).toEqual({ visibility: 'followers', localOnly: false });
+});
+
+test('toast, alert and openPostForm use the host dialogs', async () => {
+	await toast('リノートしました');
+	expect(mocks.toast).toHaveBeenCalledWith('リノートしました');
+	await alert({ type: 'error', text: 'x' });
+	expect(mocks.alert).toHaveBeenCalledWith({ type: 'error', text: 'x' });
+	await openPostForm({ initialText: 'https://x.com/a/status/1' });
+	expect(mocks.post).toHaveBeenCalledWith({ initialText: 'https://x.com/a/status/1' });
 });

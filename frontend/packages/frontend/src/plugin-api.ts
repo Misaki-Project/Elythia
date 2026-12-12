@@ -124,6 +124,45 @@ export async function popupMenu(items: (MenuItem | null)[], anchorElement?: HTML
 }
 
 /**
+ * Decides the visibility and localOnly of a renote the way the host's renote
+ * menu does (#93).
+ *
+ * 利用者の設定 (公開範囲を記憶するか、既定の公開範囲と連合なし) と、元の公開範囲の
+ * 狭い方を使う。プラグインが本体のノートでないものをリノートするときに使う。
+ */
+export async function renoteVisibility(source: 'public' | 'home' | 'followers' = 'public'): Promise<{ visibility: 'public' | 'home' | 'followers' | 'specified'; localOnly: boolean }> {
+	const [{ prefer }, { store }, { smallerVisibility }] = await Promise.all([
+		import('@/preferences.js'), import('@/store.js'), import('@/utility/get-note-menu.js'),
+	]);
+	const configured = prefer.s.rememberNoteVisibility ? store.s.visibility : prefer.s.defaultNoteVisibility;
+	const localOnly = prefer.s.rememberNoteVisibility ? store.s.localOnly : prefer.s.defaultNoteLocalOnly;
+	return { visibility: smallerVisibility(source, configured), localOnly };
+}
+
+/** Shows the host's toast (`os.toast`) (#93). */
+export async function toast(message: string): Promise<void> {
+	const os = await import('@/os.js');
+	os.toast(message);
+}
+
+/** Shows the host's alert dialog (`os.alert`) (#93). */
+export async function alert(props: { type?: 'error' | 'info' | 'success' | 'warning'; title?: string; text?: string }): Promise<void> {
+	const os = await import('@/os.js');
+	await os.alert(props);
+}
+
+/**
+ * Opens the host's post form (`os.post`) with the text filled in (#93).
+ *
+ * フォームを閉じると解決する。投稿されたかどうかは返さない
+ * (投稿したノートは `NoteEvents` でサーバー側のプラグインに届く)。
+ */
+export async function openPostForm(props: { initialText?: string }): Promise<void> {
+	const os = await import('@/os.js');
+	await os.post({ initialText: props.initialText });
+}
+
+/**
  * Opens the host's reaction picker (#92).
  *
  * 本体のノートと同じピッカーで、利用者の絵文字パレットとカスタム絵文字が使える。
