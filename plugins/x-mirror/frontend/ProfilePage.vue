@@ -77,7 +77,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 							<span><b>{{ formatCount(p.following) }}</b> フォロー</span>
 							<span><b>{{ formatCount(p.followers) }}</b> フォロワー</span>
 							<span><b>{{ formatCount(p.statuses) }}</b> ポスト</span>
-							<span :class="$style.countsNote">X上の数</span>
 						</div>
 						<div v-if="isModerator && data.blocked" :class="$style.notice" data-testid="x-profile-blocked-mod">
 							<i class="ti ti-shield"></i> 取得を止めています(<MkTime :time="data.blocked.blockedAt"/>)<template v-if="data.blocked.reason">。理由: {{ data.blocked.reason }}</template>
@@ -637,11 +636,6 @@ definePage(() => ({
 	b {
 		color: var(--MI_THEME-fg);
 	}
-}
-
-.countsNote {
-	margin-left: auto;
-	font-size: 0.85em;
 }
 
 .aboutList {
