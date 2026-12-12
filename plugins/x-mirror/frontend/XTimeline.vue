@@ -66,7 +66,6 @@ async function load(append: boolean): Promise<void> {
 		const current = append ? posts.value ?? [] : [];
 		const last = current.at(-1);
 		const untilId = last != null ? last.entryId ?? last.id : '';
-		if (!append) posts.value = null;
 		const res = await api<{ posts: XPost[] }>('timeline', { scope: scope.value, reposts: props.settings.reposts === 'hide' ? 'hide' : 'show', untilId, limit: pageSize });
 		if (mine !== generation) return;
 		posts.value = [...current, ...res.posts];
@@ -81,7 +80,12 @@ async function load(append: boolean): Promise<void> {
 	}
 }
 
-watch(scope, () => { void load(false); }, { immediate: true });
+// 購読中とすべてを切り替えたときだけ一覧を消す。引っ張って読み直すときは、読めるまで
+// 今の一覧を残す (読めなければそのまま)。
+watch(scope, () => {
+	posts.value = null;
+	void load(false);
+}, { immediate: true });
 
 function reloadTimeline(): Promise<void> {
 	return load(false);
