@@ -1218,24 +1218,6 @@ if policies["policyKeyUsedByThisRoute"] != true {
 }
 ```
 
-### 呼び出し元のプラグイン
-
-`plugin.InternalCaller(req)` は、そのリクエストを `ctx.API()` から送ったプラグインの名前を返す
-(#4398)。ネットワークから届いたリクエストと、`plugin.InternalCallerRequest` を実装していない
-本体では `ok` が false になる。名前はプロセス内の呼び出しにだけ本体が載せる値で、ヘッダーなど
-外から届く値では偽装できない。
-
-プラグインの間でだけ使わせたい内部のルートは、これで呼び出し元を確かめる。名前が分からない
-ときは断ること (fail closed)。
-
-```go
-caller, ok := plugin.InternalCaller(req)
-if !ok || caller != "x-mirror" {
-	return nil, plugin.Errorf(http.StatusForbidden, "internal route")
-}
-```
-
-テストでは `plugintest.Request{InternalCaller: "x-mirror"}` で呼び出し元を渡せる。
 ### モデレーションログに残す
 
 モデレーターの操作 (投稿の削除、アカウントの停止など) は、`plugin.LogModeration` で本体の
@@ -1267,6 +1249,24 @@ if err := plugin.LogModeration(ctx, req.Context(), plugin.ModerationLogEntry{
   消した本文の全体をそこへ写さないため)。消す操作では、消す前に読んで渡す。メディアの件数が
   分からないときは `ModerationLogMediaUnknown` を渡す (`mediaCount` を書かない。0 は「メディアなし」)
 - テストでは `plugintest.Harness.ModerationLogs()` で記録した内容を読める
+### 呼び出し元のプラグイン
+
+`plugin.InternalCaller(req)` は、そのリクエストを `ctx.API()` から送ったプラグインの名前を返す
+(#4398)。ネットワークから届いたリクエストと、`plugin.InternalCallerRequest` を実装していない
+本体では `ok` が false になる。名前はプロセス内の呼び出しにだけ本体が載せる値で、ヘッダーなど
+外から届く値では偽装できない。
+
+プラグインの間でだけ使わせたい内部のルートは、これで呼び出し元を確かめる。名前が分からない
+ときは断ること (fail closed)。
+
+```go
+caller, ok := plugin.InternalCaller(req)
+if !ok || caller != "x-mirror" {
+	return nil, plugin.Errorf(http.StatusForbidden, "internal route")
+}
+```
+
+テストでは `plugintest.Request{InternalCaller: "x-mirror"}` で呼び出し元を渡せる。
 
 ## 他のインスタンスとやりとりする
 
