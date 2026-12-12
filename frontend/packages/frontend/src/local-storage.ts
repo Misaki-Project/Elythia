@@ -47,6 +47,8 @@ export type Keys = (
 	`channelLastReadedAt:${string}` |
 	// mk-go: バブルゲームの途中保存 (#3192)。`<userId>:<gameMode>`。
 	`mkgo:dropAndFusion:${string}` |
+	// mk-go: プラグインのタイムラインの、タブで選んだ設定 (#94)。`<plugin:タイムラインのID>`。
+	`mkgo:pluginTimelineSettings:${string}` |
 	`idbfallback::${string}`
 );
 

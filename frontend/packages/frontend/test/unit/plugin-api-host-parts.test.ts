@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 	toast: vi.fn((..._args: unknown[]) => {}),
 	alert: vi.fn(async (..._args: unknown[]) => {}),
 	post: vi.fn(async (..._args: unknown[]) => {}),
-	prefer: { rememberNoteVisibility: false, defaultNoteVisibility: 'home', defaultNoteLocalOnly: true } as Record<string, unknown>,
+	prefer: { rememberNoteVisibility: false, defaultNoteVisibility: 'home', defaultNoteLocalOnly: true, enablePullToRefresh: true, enableInfiniteScroll: false } as Record<string, unknown>,
 	store: { visibility: 'followers', localOnly: false } as Record<string, unknown>,
 }));
 vi.mock('@/os.js', () => ({
@@ -28,7 +28,7 @@ vi.mock('@/utility/reaction-picker.js', () => ({ reactionPicker: { show: (...arg
 vi.mock('@/server-plugins.generated.js', () => ({ serverPlugins: [] }));
 
 import { DI } from '@/di.js';
-import { alert, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, toast } from '@/plugin-api.js';
+import { alert, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, timelinePreferences, toast } from '@/plugin-api.js';
 import type { ReactionTarget } from '@/plugin-api.js';
 
 // プラグインが本体のメニュー・リアクションのピッカー・リアクションの部品を使う口 (#92)。
@@ -71,4 +71,11 @@ test('toast, alert and openPostForm use the host dialogs', async () => {
 	expect(mocks.alert).toHaveBeenCalledWith({ type: 'error', text: 'x' });
 	await openPostForm({ initialText: 'https://x.com/a/status/1' });
 	expect(mocks.post).toHaveBeenCalledWith({ initialText: 'https://x.com/a/status/1' });
+});
+
+// プラグインのタイムラインも、本体のタイムラインと同じ設定に従う (#94)。
+test('timelinePreferences reads the pull-to-refresh and infinite scroll settings', () => {
+	const prefs = timelinePreferences();
+	expect(prefs.pullToRefresh.value).toBe(true);
+	expect(prefs.infiniteScroll.value).toBe(false);
 });

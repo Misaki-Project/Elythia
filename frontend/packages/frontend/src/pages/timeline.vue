@@ -9,14 +9,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<MkTip v-if="isBasicTimeline(src)" :k="`tl.${src}`" style="margin-bottom: var(--MI-margin);">
 			{{ i18n.ts._timelineDescription[src] }}
 		</MkTip>
-		<MkPostForm v-if="prefer.r.showFixedPostForm.value" :class="$style.postForm" class="_panel" fixed style="margin-bottom: var(--MI-margin);"/>
+		<MkPostForm v-if="prefer.r.showFixedPostForm.value && pluginTimeline?.postForm !== false" :class="$style.postForm" class="_panel" fixed style="margin-bottom: var(--MI-margin);"/>
 		<component
 			:is="pluginTimeline.component"
 			v-if="pluginTimeline"
 			ref="pluginTlComponent"
-			:key="src"
+			:key="`${src}:${JSON.stringify(pluginTlSaved ?? {})}`"
 			:class="$style.tl"
-			:settings="timelineSettings(pluginTimeline, undefined)"
+			:settings="timelineSettings(pluginTimeline, pluginTlSaved)"
 			:inDeck="false"
 		/>
 		<MkStreamingNotesTimeline
@@ -54,7 +54,7 @@ import { deepMerge } from '@/utility/merge.js';
 import { miLocalStorage } from '@/local-storage.js';
 import { availableBasicTimelines, hasWithReplies, isAvailableBasicTimeline, isBasicTimeline, basicTimelineIconClass } from '@/timelines.js';
 import { prefer } from '@/preferences.js';
-import { collectTimelines, isPluginTimelineId, resolvePluginTimeline, timelineSettings } from '@/plugin-api.js';
+import { collectTimelines, isPluginTimelineId, pluginTimelineSettingItems, resolvePluginTimeline, timelineSettings } from '@/plugin-api.js';
 import { serverPlugins } from '@/server-plugins.generated.js';
 
 // Elythia: 固定の投稿フォームは設定で出すときだけ使うので、起動時の JS に入れない (#3613)。
@@ -75,6 +75,17 @@ const src = computed<TimelinePageSrc>({
 });
 const pluginTimeline = computed(() => resolvePluginTimeline(serverPlugins, $i, src.value));
 const pluginTimelines = computed(() => collectTimelines(serverPlugins, $i));
+// mk-go: プラグインのタイムラインの設定を、タブの「…」から選ぶ (#94)。デッキではカラムごとに
+// 持つ値を、タブではこの端末に覚える。
+const pluginTlSaved = ref<Record<string, string> | undefined>(undefined);
+watch(src, s => {
+	pluginTlSaved.value = isPluginTimelineId(s) ? miLocalStorage.getItemAsJson(`mkgo:pluginTimelineSettings:${s}`) ?? undefined : undefined;
+}, { immediate: true });
+function setPluginTlSetting(key: string, value: string): void {
+	const next = { ...(pluginTlSaved.value ?? {}), [key]: value };
+	pluginTlSaved.value = next;
+	miLocalStorage.setItemAsJson(`mkgo:pluginTimelineSettings:${src.value}`, next);
+}
 const withRenotes = computed<boolean>({
 	get: () => store.r.tl.value.filter.withRenotes,
 	set: (x) => saveTlFilter('withRenotes', x),
@@ -235,14 +246,20 @@ const headerActions = computed<PageHeaderItem[]>(() => {
 		handler: (ev) => {
 			const menuItems: MenuItem[] = [];
 
-			// プラグインのタイムラインには本体の絞り込みが効かないので、投稿フォームの切り替えだけを出す。
+			// プラグインのタイムラインには本体の絞り込みが効かないので、プラグインが宣言した設定 (#94) と
+			// 投稿フォームの切り替えだけを出す。投稿フォームを出さないタイムラインでは切り替えも出さない。
 			if (pluginTimeline.value != null) {
-				menuItems.push({
-					type: 'switch',
-					text: i18n.ts.showFixedPostForm,
-					ref: showFixedPostForm,
-				});
-				os.popupMenu(menuItems, ev.currentTarget ?? ev.target);
+				const tl = pluginTimeline.value;
+				menuItems.push(...pluginTimelineSettingItems(tl, pluginTlSaved.value, setPluginTlSetting));
+				if (tl.postForm !== false) {
+					if (menuItems.length > 0) menuItems.push({ type: 'divider' });
+					menuItems.push({
+						type: 'switch',
+						text: i18n.ts.showFixedPostForm,
+						ref: showFixedPostForm,
+					});
+				}
+				if (menuItems.length > 0) os.popupMenu(menuItems, ev.currentTarget ?? ev.target);
 				return;
 			}
 
