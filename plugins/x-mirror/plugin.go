@@ -258,4 +258,10 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	UPDATE xm_post p SET owner_id = p.payload->'author'->>'id',
 		in_timeline = EXISTS (SELECT 1 FROM xm_account a WHERE a.x_user_id = p.payload->'author'->>'id')
 	WHERE p.post_id IN (SELECT post_id FROM xm_repost);
+`}, {Version: 7, SQL: `
+	-- ローカルのカスタム絵文字のリアクションは、本体と同じ :name@.: で持つ (#92)。
+	-- それより前に :name: で保存した行も揃える (揃えないと、本体のリアクションの部品が
+	-- 押せないチップとして描き、押した人の一覧も引けない)。
+	UPDATE xm_reaction SET reaction = substr(reaction, 1, length(reaction) - 1) || '@.:'
+	WHERE reaction ~ '^:[A-Za-z0-9_+-]{1,64}:$';
 `}}
