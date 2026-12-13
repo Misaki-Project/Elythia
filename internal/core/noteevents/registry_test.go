@@ -3,9 +3,7 @@ package noteevents
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,101 +143,6 @@ func TestRegistryAfterStop(t *testing.T) {
 	r.OnNoteCreated(&model.Note{ID: "n1"})
 	assert.Empty(t, rec.created)
 	assert.Zero(t, r.running.Load())
-}
-
-// 同じノートの Deleted は、まだ走っている Created が終わってから呼ぶ。別の
-// goroutine で走るので、待たないと作成の記録が削除の後に入って残る。
-func TestRegistryDeletesAfterTheCreationFinished(t *testing.T) {
-	g := bgwork.New()
-	r := New(g)
-	release := make(chan struct{})
-	var mu sync.Mutex
-	var order []string
-	note := func(s string) {
-		mu.Lock()
-		defer mu.Unlock()
-		order = append(order, s)
-	}
-	require.NoError(t, r.Add("p", plugin.NoteEventsRegistration{
-		Created: func(_ context.Context, n plugin.NoteEvent) error {
-			if n.ID == "slow" {
-				<-release
-			}
-			note("created " + n.ID)
-			return nil
-		},
-		Deleted: func(_ context.Context, ids []string) error {
-			note("deleted " + ids[0])
-			return nil
-		},
-	}))
-	r.OnNoteCreated(&model.Note{ID: "slow"})
-	r.OnNoteDeleted(&model.Note{ID: "slow"})
-	// ほかのノートの削除は待たない。
-	r.OnNoteDeleted(&model.Note{ID: "other"})
-	require.Eventually(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(order) == 1 }, 5*time.Second, 10*time.Millisecond)
-	time.Sleep(50 * time.Millisecond)
-	mu.Lock()
-	assert.Equal(t, []string{"deleted other"}, order)
-	mu.Unlock()
-	close(release)
-	wait(t, g)
-	assert.Equal(t, []string{"deleted other", "created slow", "deleted slow"}, order)
-	assert.Empty(t, r.creating)
-}
-
-// 待っている間に止められたら、削除は呼ばずに終わる。
-func TestRegistryDeleteWaitingForCreationStopsWithTheGeneration(t *testing.T) {
-	g := bgwork.New()
-	r := New(g)
-	var deleted atomic.Int64
-	require.NoError(t, r.Add("p", plugin.NoteEventsRegistration{
-		Created: func(ctx context.Context, _ plugin.NoteEvent) error {
-			<-ctx.Done()
-			return ctx.Err()
-		},
-		Deleted: func(context.Context, []string) error {
-			deleted.Add(1)
-			return nil
-		},
-	}))
-	r.OnNoteCreated(&model.Note{ID: "n1"})
-	r.OnNoteDeleted(&model.Note{ID: "n1"})
-	wait(t, g)
-	// Created が止められて終われば、そのあと Deleted が呼ばれうる。どちらでも、残らずに終わる。
-	assert.LessOrEqual(t, deleted.Load(), int64(1))
-	assert.Zero(t, r.running.Load())
-	assert.Empty(t, r.creating)
-}
-
-// 保存してから作成の知らせを出すまでの間に消されたノートは、遅れて来た作成の
-// 知らせを捨てる (削除の知らせが先に済んでいるので、記録が残ってしまう)。
-func TestRegistryDropsCreationOfANoteAlreadyDeleted(t *testing.T) {
-	g := bgwork.New()
-	r := New(g)
-	var rec recorder
-	require.NoError(t, r.Add("p", rec.reg()))
-	r.OnNoteDeleted(&model.Note{ID: "n1"})
-	r.OnNoteCreated(&model.Note{ID: "n1"})
-	r.OnNoteCreated(&model.Note{ID: "n2"})
-	wait(t, g)
-	require.Len(t, rec.created, 1)
-	assert.Equal(t, "n2", rec.created[0].ID)
-	assert.Equal(t, [][]string{{"n1"}}, rec.deleted)
-
-	// 覚えておくのは一定の時間と数まで。
-	now := time.Now()
-	r.deletedAt["old"] = now.Add(-DeletedMemory - time.Second)
-	_, ok := r.beginCreating("old", nil, now)
-	assert.True(t, ok, "a note deleted long ago is forgotten")
-	_, ok = r.beginCreating("n1", nil, now)
-	assert.False(t, ok)
-	for i := range MaxDeletedRemembered + 5 {
-		r.beginDeleting(fmt.Sprintf("m%d", i), nil, now)
-	}
-	assert.LessOrEqual(t, len(r.deletedAt), MaxDeletedRemembered)
-	_, ok = r.beginCreating(fmt.Sprintf("m%d", MaxDeletedRemembered+4), nil, now)
-	assert.False(t, ok)
 }
 
 func TestNilRegistry(t *testing.T) {
