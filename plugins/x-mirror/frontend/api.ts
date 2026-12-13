@@ -61,7 +61,7 @@ export type XProfile = {
 	about?: { basedIn?: string; locationAccurate?: boolean; source?: string; usernameChanges?: number; lastRenamedAt?: string };
 };
 
-export type Subscription = { xUserId: string; handle: string; status: 'pending' | 'approved' | 'rejected'; displayName?: string; lastPolledAt?: string; fetchFailing?: boolean };
+export type Subscription = { xUserId: string; handle: string; status: 'pending' | 'approved' | 'rejected'; displayName?: string; avatarUrl?: string; lastPolledAt?: string; fetchFailing?: boolean };
 
 export type Tier = { minOnline: number; minActive: number; intervalMinutes: number };
 export type Settings = {

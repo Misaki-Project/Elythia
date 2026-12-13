@@ -417,3 +417,30 @@ func TestCatchupWaitsForTheMinimumGap(t *testing.T) {
 		t.Fatalf("due after the gap = %+v, %v", due, err)
 	}
 }
+
+// 購読の一覧には、保存したプロフィールのアイコンを、同一オリジンのプロキシの
+// パスで添える (#96)。プロフィールを保存していないアカウントには添えない。
+func TestSubscriptionsCarryTheStoredAvatar(t *testing.T) {
+	s := newStore(migratedDB(t))
+	ctx := context.Background()
+	now := time.Now()
+	approvedAccount(t, s, "alice", nil, "u1")
+	approvedAccount(t, s, "bob", nil, "u1")
+	if err := s.SaveProfile(ctx, xid("alice"), "alice", &profile{ID: xid("alice"), ScreenName: "alice", AvatarURL: "https://pbs.twimg.com/profile_images/1/a_normal.jpg"}, "ok", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveProfile(ctx, xid("bob"), "bob", &profile{ID: xid("bob"), ScreenName: "bob"}, "ok", "", now); err != nil {
+		t.Fatal(err)
+	}
+	subs, err := s.Subscriptions(ctx, "u1")
+	if err != nil || len(subs) != 2 {
+		t.Fatalf("subscriptions = %+v, %v", subs, err)
+	}
+	avatars := map[string]string{}
+	for _, sub := range subs {
+		avatars[sub.Handle] = sub.AvatarURL
+	}
+	if avatars["alice"] != "/api/plugin/x-mirror/profile-media/"+xid("alice")+"/avatar" || avatars["bob"] != "" {
+		t.Fatalf("avatars = %v", avatars)
+	}
+}
