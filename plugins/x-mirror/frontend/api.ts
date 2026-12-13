@@ -182,24 +182,6 @@ export function callCore<T>(endpoint: string, params: Record<string, unknown> = 
 	return coreApi<T>(endpoint, params);
 }
 
-// noteGone reports whether a notes/show failure means the note no longer exists.
-// 見る権限が無いだけのとき (公開範囲など) は別のエラーになる。
-export function noteGone(err: unknown): boolean {
-	return typeof err === 'object' && err != null && (err as { code?: unknown }).code === 'NO_SUCH_NOTE';
-}
-
-type EngagementNote = { reactions: Record<string, number>; renoteCount: number; createdAt: string };
-
-// 「Elythiaでの反応」の並び (#93)。反応の多い順(リアクションとリノートの数の和。
-// 返信は入れない)、同じなら作成時刻が新しい順。
-export function byEngagement(a: EngagementNote, b: EngagementNote): number {
-	return engagement(b) - engagement(a) || b.createdAt.localeCompare(a.createdAt);
-}
-
-function engagement(note: EngagementNote): number {
-	return Object.values(note.reactions).reduce((sum, n) => sum + n, 0) + note.renoteCount;
-}
-
 // Xのポストのリノートの公開範囲 (#93)。宛先を指定する形は選べない(宛先が無い)ので、
 // 一番狭いフォロワー限定にする。ほかは本体のリノートの決め方のまま。
 export function xRenoteVisibility(v: 'public' | 'home' | 'followers' | 'specified'): 'public' | 'home' | 'followers' {

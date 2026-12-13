@@ -18,50 +18,51 @@ var urlInText = regexp.MustCompile(`https?://[^\s<>"'()（）「」]+`)
 // (「…/status/1。」の「。」など)。URLの終わりから外してから読む。
 const trailingProse = ".,!?;:。、！？；：…)）]】』」"
 
-// linkedPost returns the first X post the text links to, and whether the text
-// is nothing but that link (リノート) or has more (引用)。
+// linkedPosts returns the X posts the text links to, each once, in order (#102)。
+// 本文がリンク1つだけならリノート、ほかに何かあれば引用として扱う。
 //
 // 本体のノートとして普通に書かれたものも、x-mirror のボタンから作ったものも
 // 区別しない (#93)。
-func linkedPost(text string) (postID string, onlyLink bool) {
+func linkedPosts(text string) (postIDs []string, onlyLink bool) {
+	var rest strings.Builder
+	last, links := 0, 0
+	seen := map[string]bool{}
 	for _, loc := range urlInText.FindAllStringIndex(text, -1) {
 		loc[1] = loc[0] + len(strings.TrimRight(text[loc[0]:loc[1]], trailingProse))
 		id := fxtext.StatusIDOfURL(text[loc[0]:loc[1]])
 		if id == "" {
 			continue
 		}
-		rest := strings.TrimSpace(text[:loc[0]] + text[loc[1]:])
-		return id, rest == ""
+		rest.WriteString(text[last:loc[0]])
+		last = loc[1]
+		links++
+		if !seen[id] {
+			seen[id] = true
+			postIDs = append(postIDs, id)
+		}
 	}
-	return "", false
+	rest.WriteString(text[last:])
+	return postIDs, links == 1 && strings.TrimSpace(rest.String()) == ""
 }
 
-// noteEvents records local notes that link to a stored X post as reactions to
-// the post, and forgets them when the notes are deleted (#93)。
-// countedVisibility reports whether a note of the visibility is recorded as a
-// reaction to an X post. 誰でも見られるノート (パブリックとホーム) だけを数える。
-// フォロワー限定や宛先を指定したノートは、見られない人にも「あること」と作者が
-// 詳細の一覧から伝わってしまう。
-func countedVisibility(v string) bool {
-	return v == "public" || v == "home"
-}
-
+// noteEvents records local notes that link to stored X posts as reactions to
+// each of them, and forgets them when the notes are deleted (#93, #102)。
+// 公開範囲によらず記録し、数えるか・誰に見せるかは読むときに決める。
 func noteEvents(ctx plugin.Context) (plugin.NoteEventsRegistration, error) {
 	s := newStore(ctx.Storage().DB())
 	return plugin.NoteEventsRegistration{
 		Created: func(c context.Context, n plugin.NoteEvent) error {
-			if !countedVisibility(n.Visibility) {
-				return nil
-			}
-			postID, onlyLink := linkedPost(n.Text)
-			if postID == "" {
-				return nil
-			}
+			postIDs, onlyLink := linkedPosts(n.Text)
 			kind := "quote"
 			if onlyLink {
 				kind = "renote"
 			}
-			return s.RecordLocalQuote(c, n.ID, postID, n.UserID, kind, time.Now())
+			for _, postID := range postIDs {
+				if err := s.RecordLocalQuote(c, n.ID, postID, n.UserID, kind, n.Visibility, time.Now()); err != nil {
+					return err
+				}
+			}
+			return nil
 		},
 		Deleted: func(c context.Context, ids []string) error {
 			return s.ForgetLocalQuotes(c, ids)
