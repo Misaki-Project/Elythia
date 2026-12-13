@@ -3,6 +3,7 @@ package noteevents
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -209,6 +210,33 @@ func TestRegistryDeleteWaitingForCreationStopsWithTheGeneration(t *testing.T) {
 	assert.LessOrEqual(t, deleted.Load(), int64(1))
 	assert.Zero(t, r.running.Load())
 	assert.Empty(t, r.creating)
+}
+
+// 保存してから作成の知らせを出すまでの間に消されたノートは、遅れて来た作成の
+// 知らせを捨てる (削除の知らせが先に済んでいるので、記録が残ってしまう)。
+func TestRegistryDropsCreationOfANoteAlreadyDeleted(t *testing.T) {
+	g := bgwork.New()
+	r := New(g)
+	var rec recorder
+	require.NoError(t, r.Add("p", rec.reg()))
+	r.OnNoteDeleted(&model.Note{ID: "n1"})
+	r.OnNoteCreated(&model.Note{ID: "n1"})
+	r.OnNoteCreated(&model.Note{ID: "n2"})
+	wait(t, g)
+	require.Len(t, rec.created, 1)
+	assert.Equal(t, "n2", rec.created[0].ID)
+	assert.Equal(t, [][]string{{"n1"}}, rec.deleted)
+
+	// 覚えておくのは一定の時間と数まで。
+	now := time.Now()
+	r.deletedAt["old"] = now.Add(-DeletedMemory - time.Second)
+	assert.False(t, r.deletedLately("old", now))
+	assert.True(t, r.deletedLately("n1", now))
+	for i := range MaxDeletedRemembered + 5 {
+		r.rememberDeleted(fmt.Sprintf("m%d", i), now)
+	}
+	assert.LessOrEqual(t, len(r.deletedAt), MaxDeletedRemembered)
+	assert.True(t, r.deletedLately(fmt.Sprintf("m%d", MaxDeletedRemembered+4), now))
 }
 
 func TestNilRegistry(t *testing.T) {
