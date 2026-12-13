@@ -1102,6 +1102,12 @@ provideReactionTarget({ create: async reaction => {}, delete: async () => {}, us
 を返す。投稿しなければ空の配列。`NoteEvents`の知らせは応答の後に別に動くので、
 投稿したノートを画面へすぐ出したいときは、読み直さずにこの戻り値を使う。
 
+確かめと入力も、プラグインの画面の中にダイアログを作らず、本体のダイアログで聞く (#94)。
+`confirm({ title, text, okText })`は本体の確認のダイアログを出し、受けたら`true`を返す。
+`form(title, fields)`は本体のフォームのダイアログを出し、答えを項目のキーで返す
+(やめたら`null`)。項目は文字 (`{ type: 'string', label }`) と切り替え
+(`{ type: 'boolean', label }`) だけ。
+
 ### プレビュー provider
 
 ノート内のURLカードをプラグイン独自の表示へ差し替える場合は、`setup`で

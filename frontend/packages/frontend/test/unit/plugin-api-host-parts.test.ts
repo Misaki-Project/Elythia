@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 	alert: vi.fn(async (..._args: unknown[]) => {}),
 	post: vi.fn(async (..._args: unknown[]) => {}),
 	confirm: vi.fn(async (..._args: unknown[]) => ({ canceled: false })),
+	form: vi.fn(async (..._args: unknown[]): Promise<{ canceled: boolean; result?: Record<string, unknown> }> => ({ canceled: true })),
 	prefer: { rememberNoteVisibility: false, defaultNoteVisibility: 'home', defaultNoteLocalOnly: true, enablePullToRefresh: true, enableInfiniteScroll: false, confirmOnReact: false } as Record<string, unknown>,
 	store: { visibility: 'followers', localOnly: false } as Record<string, unknown>,
 }));
@@ -23,6 +24,7 @@ vi.mock('@/os.js', () => ({
 	alert: (...args: unknown[]) => mocks.alert(...args),
 	post: (...args: unknown[]) => mocks.post(...args),
 	confirm: (...args: unknown[]) => mocks.confirm(...args),
+	form: (...args: unknown[]) => mocks.form(...args),
 }));
 vi.mock('@/preferences.js', () => ({ prefer: { s: mocks.prefer } }));
 vi.mock('@/store.js', () => ({ store: { s: mocks.store } }));
@@ -30,7 +32,7 @@ vi.mock('@/utility/reaction-picker.js', () => ({ reactionPicker: { show: (...arg
 vi.mock('@/server-plugins.generated.js', () => ({ serverPlugins: [] }));
 
 import { DI } from '@/di.js';
-import { alert, confirmReaction, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, timelinePreferences, toast } from '@/plugin-api.js';
+import { alert, confirm, confirmReaction, form, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, timelinePreferences, toast } from '@/plugin-api.js';
 import type { ReactionTarget } from '@/plugin-api.js';
 
 // プラグインが本体のメニュー・リアクションのピッカー・リアクションの部品を使う口 (#92)。
@@ -106,4 +108,26 @@ test('confirmReaction asks only when the user wants it', async () => {
 	expect(mocks.confirm).toHaveBeenCalledTimes(1);
 	mocks.confirm.mockResolvedValueOnce({ canceled: true });
 	expect(await confirmReaction('👍')).toBe(false);
+});
+
+// 確かめと入力は、本体のダイアログで聞く (#94)。
+test('confirm asks with the host dialog', async () => {
+	mocks.confirm.mockResolvedValueOnce({ canceled: true });
+	expect(await confirm({ title: 't', text: 'x', okText: 'ok' })).toBe(false);
+	expect(mocks.confirm).toHaveBeenLastCalledWith({ type: 'question', title: 't', text: 'x', okText: 'ok', cancelText: undefined });
+	mocks.confirm.mockResolvedValueOnce({ canceled: false });
+	expect(await confirm({ type: 'warning', text: 'y' })).toBe(true);
+});
+
+test('form returns the answers, or null when canceled', async () => {
+	const fields = {
+		reason: { type: 'string', label: '理由' },
+		purge: { type: 'boolean', label: '削除する', default: false },
+	} as const;
+	expect(await form('止める', fields)).toBeNull();
+	expect(mocks.form).toHaveBeenLastCalledWith('止める', fields);
+	mocks.form.mockResolvedValueOnce({ canceled: false, result: { reason: null, purge: true } });
+	expect(await form('止める', fields)).toEqual({ reason: '', purge: true });
+	mocks.form.mockResolvedValueOnce({ canceled: false, result: { reason: 'r', purge: undefined } });
+	expect(await form('止める', fields)).toEqual({ reason: 'r', purge: false });
 });

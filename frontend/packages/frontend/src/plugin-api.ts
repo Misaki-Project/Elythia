@@ -176,6 +176,39 @@ export async function alert(props: { type?: 'error' | 'info' | 'success' | 'warn
 	await os.alert(props);
 }
 
+/** Asks with the host's confirm dialog (`os.confirm`). Resolves true when accepted (#94). */
+export async function confirm(props: { type?: 'error' | 'info' | 'success' | 'warning' | 'question'; title?: string; text?: string; okText?: string; cancelText?: string }): Promise<boolean> {
+	const os = await import('@/os.js');
+	const { canceled } = await os.confirm({ type: props.type ?? 'question', title: props.title, text: props.text, okText: props.okText, cancelText: props.cancelText });
+	return !canceled;
+}
+
+/** A field of {@link form}: 本体のフォームのダイアログの項目のうち、文字と切り替えだけ。 */
+export type PluginFormField =
+	| { type: 'string'; label: string; description?: string; default?: string; required?: boolean; multiline?: boolean }
+	| { type: 'boolean'; label: string; description?: string; default?: boolean };
+
+/** The answers of {@link form}, keyed like the fields. */
+export type PluginFormResult<F extends Record<string, PluginFormField>> = {
+	[K in keyof F]: F[K] extends { type: 'boolean' } ? boolean : string;
+};
+
+/**
+ * Asks with the host's form dialog (`os.form`) (#94). やめたら null。
+ * 入力欄をプラグインの画面の中に出さずに、本体のダイアログで聞くために使う。
+ */
+export async function form<F extends Record<string, PluginFormField>>(title: string, fields: F): Promise<PluginFormResult<F> | null> {
+	const os = await import('@/os.js');
+	const res = await os.form(title, fields);
+	if (res.canceled === true) return null;
+	const out: Record<string, string | boolean> = {};
+	for (const [key, field] of Object.entries(fields)) {
+		const v = (res.result as Record<string, unknown>)[key];
+		out[key] = field.type === 'boolean' ? v === true : typeof v === 'string' ? v : '';
+	}
+	return out as PluginFormResult<F>;
+}
+
 /**
  * Opens the host's post form (`os.post`) with the text filled in (#93).
  *
