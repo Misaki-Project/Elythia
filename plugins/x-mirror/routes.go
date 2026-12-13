@@ -838,7 +838,8 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 	}
 	var created struct {
 		CreatedNote struct {
-			ID string `json:"id"`
+			ID         string `json:"id"`
+			Visibility string `json:"visibility"`
 		} `json:"createdNote"`
 	}
 	if err := json.Unmarshal(raw, &created); err != nil || created.CreatedNote.ID == "" {
@@ -846,7 +847,13 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 	}
 	// ノートの作成の知らせと同じく、公開範囲によらず記録する (#102)。知らせは応答の
 	// 後に別に動くので、ここでも記録しておく (同じ組は1行にまとまる)。
-	if err := srv.store.RecordLocalQuote(req.Context(), created.CreatedNote.ID, body.PostID, req.UserID(), kind, body.Visibility, time.Now()); err != nil {
+	// 公開範囲は、頼んだものではなく本体が作ったノートのものを記録する。サイレンス
+	// された人の公開のノートはホームになるなど、本体が狭めることがあるため。
+	visibility := created.CreatedNote.Visibility
+	if visibility == "" {
+		visibility = body.Visibility
+	}
+	if err := srv.store.RecordLocalQuote(req.Context(), created.CreatedNote.ID, body.PostID, req.UserID(), kind, visibility, time.Now()); err != nil {
 		return nil, err
 	}
 	return map[string]any{"noteId": created.CreatedNote.ID, "kind": kind}, nil
