@@ -12,6 +12,7 @@ import "context"
 // 知らせるのはローカルのノートだけ。届かないこと (プロセスが止まった、上限を
 // 超えて捨てた、リノート元の削除に伴ってDBの外部キーで消えた、など) はあり
 // うるので、数を出すプラグインは、読むときにノートがまだあるかを確かめる。
+// 作成と削除の知らせは別々に走るので、同じノートでも順序は保証しない。
 type NoteEventsRegistration struct {
 	// Created is called after a local note is stored. May be nil.
 	Created func(ctx context.Context, note NoteEvent) error
