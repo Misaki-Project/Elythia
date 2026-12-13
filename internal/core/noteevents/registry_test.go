@@ -230,13 +230,16 @@ func TestRegistryDropsCreationOfANoteAlreadyDeleted(t *testing.T) {
 	// 覚えておくのは一定の時間と数まで。
 	now := time.Now()
 	r.deletedAt["old"] = now.Add(-DeletedMemory - time.Second)
-	assert.False(t, r.deletedLately("old", now))
-	assert.True(t, r.deletedLately("n1", now))
+	_, ok := r.beginCreating("old", nil, now)
+	assert.True(t, ok, "a note deleted long ago is forgotten")
+	_, ok = r.beginCreating("n1", nil, now)
+	assert.False(t, ok)
 	for i := range MaxDeletedRemembered + 5 {
-		r.rememberDeleted(fmt.Sprintf("m%d", i), now)
+		r.beginDeleting(fmt.Sprintf("m%d", i), nil, now)
 	}
 	assert.LessOrEqual(t, len(r.deletedAt), MaxDeletedRemembered)
-	assert.True(t, r.deletedLately(fmt.Sprintf("m%d", MaxDeletedRemembered+4), now))
+	_, ok = r.beginCreating(fmt.Sprintf("m%d", MaxDeletedRemembered+4), nil, now)
+	assert.False(t, ok)
 }
 
 func TestNilRegistry(t *testing.T) {
