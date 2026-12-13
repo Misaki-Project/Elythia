@@ -140,6 +140,14 @@ type Definition struct {
 	// (notes/create) だが、配送はキューを担うプロセスからも走る (投票の
 	// Update(Question)など)。片方でしか登録しないと、そちらの配送だけ絞られない。
 	NoteDelivery func(Context) (NoteDeliveryRegistration, error)
+
+	// NoteEvents declares that this plugin wants to know about local notes being
+	// created and deleted (#93). The host calls it after Migrations and before
+	// any Routes or Jobs callback, in every process regardless of role. May be nil.
+	//
+	// **ロールに関係なく呼ぶ。** ノートの作成はAPIを担うプロセスで、削除は
+	// キューを担うプロセスからも走る。
+	NoteEvents func(Context) (NoteEventsRegistration, error)
 }
 
 // Validate reports whether the definition is usable.
@@ -175,8 +183,8 @@ func (d Definition) Validate() error {
 		}
 		seen[sp.Name] = struct{}{}
 	}
-	if d.Routes == nil && d.Jobs == nil && d.EffectivePolicies == nil && d.Peer == nil && d.Notifications == nil && d.NoteDelivery == nil {
-		return fmt.Errorf("plugin %q: Routes も Jobs も EffectivePolicies も Peer も Notifications も NoteDelivery も設定されていません", d.Name)
+	if d.Routes == nil && d.Jobs == nil && d.EffectivePolicies == nil && d.Peer == nil && d.Notifications == nil && d.NoteDelivery == nil && d.NoteEvents == nil {
+		return fmt.Errorf("plugin %q: Routes も Jobs も EffectivePolicies も Peer も Notifications も NoteDelivery も NoteEvents も設定されていません", d.Name)
 	}
 	return nil
 }

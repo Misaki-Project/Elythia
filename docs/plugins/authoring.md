@@ -676,6 +676,30 @@ if err := reg.Prepare(context.Background(), plugin.NoteDeliveryPrepareRequest{No
 }
 ```
 
+## ノートの作成と削除を知る (#93)
+
+`Definition.NoteEvents`を宣言すると、ローカルのノートが作られたとき・消されたときに知らせを受け取れる。
+
+```go
+func noteEvents(ctx plugin.Context) (plugin.NoteEventsRegistration, error) {
+	return plugin.NoteEventsRegistration{
+		Created: func(c context.Context, n plugin.NoteEvent) error {
+			// n.ID / n.UserID / n.Text / n.Visibility / n.LocalOnly / n.RenoteID
+			return nil
+		},
+		Deleted: func(c context.Context, ids []string) error { return nil },
+	}, nil
+}
+```
+
+`Definition`には`NoteEvents: noteEvents`と書く。
+
+- **知らせるだけ。** ノートの作成や削除を止めたり、中身を変えたりはできない。呼ぶのは保存した後・消した後で、投稿や削除の応答は待たない。失敗はログに残して捨てる
+- 知らせるのはローカルのノートだけ。リモートのノートは知らせない
+- **届かないことがある。** プロセスが止まったとき、同時に走る数の上限(64)を超えたとき、リノート元の削除に伴ってDBの外部キーで消えたときなど。数を出すプラグインは、読むときにノートがまだあるかを確かめる
+- **順序は保証しない。** 作成と削除の知らせは別々に走るので、作成の直後に消したノートは、削除の知らせが先に届くことがある
+- ノートの削除はキューのプロセスからも走るので、ロールに関係なく登録される
+
 ## 設定
 
 ```go
@@ -1073,6 +1097,11 @@ provideReactionTarget({ create: async reaction => {}, delete: async () => {}, us
 `MkReactionsViewer`には、ノートと同じく`noteId` (対象のID)、`reactions`、`reactionEmojis`、
 `myReaction`を渡す。ローカルのカスタム絵文字は、本体のリアクションと同じく`:name@.:`の形で
 渡すと絵文字の画像で出る。
+
+本体の投稿フォームは`openPostForm({ initialText })`で開く (#93)。フォームを閉じると、
+開いているあいだに投稿したノート (`PostedNote`: `id` / `text` / `visibility` / `localOnly`)
+を返す。投稿しなければ空の配列。`NoteEvents`の知らせは応答の後に別に動くので、
+投稿したノートを画面へすぐ出したいときは、読み直さずにこの戻り値を使う。
 
 ### プレビュー provider
 
@@ -1620,8 +1649,21 @@ type Definition struct
   EffectivePolicies func(Context, EffectivePolicyInvalidator) (EffectivePolicyRegistration, error)
   Secrets    []SecretSpec
   NoteDelivery func(Context) (NoteDeliveryRegistration, error)
+  NoteEvents func(Context) (NoteEventsRegistration, error)
 
 func (Definition) Validate() error
+
+type NoteEventsRegistration struct
+  Created func(ctx context.Context, note NoteEvent) error
+  Deleted func(ctx context.Context, ids []string) error
+
+type NoteEvent struct
+  ID         string
+  UserID     string
+  Text       string
+  Visibility string
+  LocalOnly  bool
+  RenoteID   string
 
 type NoteDeliveryRegistration struct
   Prepare     func(ctx context.Context, req NoteDeliveryPrepareRequest) error

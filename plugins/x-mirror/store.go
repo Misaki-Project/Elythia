@@ -629,7 +629,9 @@ func (s *store) Reactions(ctx context.Context, userID string, ids []string) (map
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	quoteRows, err := s.db.QueryContext(ctx, `SELECT post_id, count(*) FROM xm_local_quote WHERE post_id = ANY($1) GROUP BY post_id`, ids)
+	quoteRows, err := s.db.QueryContext(ctx, `
+		SELECT post_id, count(*) FROM xm_local_quote WHERE post_id = ANY($1) GROUP BY post_id
+	`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -699,10 +701,42 @@ func (s *store) Unreact(ctx context.Context, userID, postID string) error {
 
 func (s *store) RecordLocalQuote(ctx context.Context, noteID, postID, userID, kind string, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO xm_local_quote (note_id, post_id, user_id, kind, created_at) VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO xm_local_quote (note_id, post_id, user_id, kind, created_at)
+		-- 保存済みのポストへのリンクだけを数える。
+		SELECT $1, $2, $3, $4, $5 WHERE EXISTS (SELECT 1 FROM xm_post WHERE post_id = $2)
 		ON CONFLICT (note_id) DO NOTHING
 	`, noteID, postID, userID, kind, now.UTC())
 	return err
+}
+
+// ForgetLocalQuotes drops the records of deleted notes (#93).
+func (s *store) ForgetLocalQuotes(ctx context.Context, noteIDs []string) error {
+	for _, id := range noteIDs {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM xm_local_quote WHERE note_id = $1`, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// KnownLocalQuotes returns the IDs among noteIDs recorded for the post.
+func (s *store) KnownLocalQuotes(ctx context.Context, postID string, noteIDs []string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT note_id FROM xm_local_quote WHERE post_id = $1 AND note_id = ANY($2) ORDER BY note_id
+	`, postID, noteIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 type localQuote struct {

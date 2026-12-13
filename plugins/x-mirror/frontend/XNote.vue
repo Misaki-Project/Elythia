@@ -97,16 +97,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<i class="ti ti-dots"></i>
 				</button>
 			</footer>
-
-			<div v-if="quoting" :class="$style.quoteForm">
-				<textarea v-model="quoteText" :class="$style.textarea" placeholder="ひとこと添えてノート(Xのリンクは自動で付きます)" rows="3"></textarea>
-				<div :class="$style.quoteButtons">
-					<button class="_button" :class="$style.cancel" @click="quoting = false">やめる</button>
-					<button class="_button" :class="$style.submit" :disabled="busy || quoteText.trim() === ''" @click="renote(quoteText)">ノート</button>
-				</div>
-			</div>
-			<div v-if="done" :class="$style.done"><i class="ti ti-check"></i> {{ done }}</div>
-			<div v-if="error" :class="$style.error">{{ error }}</div>
 		</div>
 	</div>
 </article>
@@ -118,11 +108,11 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import FxMediaGrid from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import FxRichText from '../../fxtwitter-preview/frontend/FxRichText.vue';
 import XMedia from './XMedia.vue';
-import { XMirrorApiError, api, fetchMediaBlob, openMedia, postPath, profilePath, shortCount as short, viewer } from './api.js';
+import { XMirrorApiError, api, linkKind, linkedPostIds, xRenoteVisibility, fetchMediaBlob, openMedia, postPath, profilePath, shortCount as short, viewer } from './api.js';
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import type { LocalReactions, XPost } from './api.js';
 import type { MenuItem } from '@/plugin-api.js';
-import { MkA, MkReactionsViewer, MkTime, confirmReaction, getUsers, popupMenu, provideReactionTarget, showReactionPicker } from '@/plugin-api.js';
+import { MkA, MkReactionsViewer, MkTime, alert, confirmReaction, getUsers, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, toast } from '@/plugin-api.js';
 
 // hideQuoteOf: 引用先がこのIDのときは埋め込みを出さない(詳細画面で、引用元の一覧に並べるとき)。
 const props = defineProps<{ post: XPost; inner?: boolean; detailed?: boolean; hideReplyTo?: boolean; hideQuoteOf?: string }>();
@@ -133,12 +123,8 @@ const emit = defineEmits<{ renoted: [created: { noteId: string; kind: 'renote' |
 // (同じポストで、カードとこの画面の数がずれないように)。
 const repostCount = computed(() => Math.max(0, props.post.counts.reposts) + Math.max(0, props.post.counts.quotes));
 const reactions = ref<LocalReactions>(props.post.reactions ?? { counts: {}, quotes: 0 });
-const quoting = ref(false);
 const reactButton = useTemplateRef('reactButton');
-const quoteText = ref('');
 const busy = ref(false);
-const done = ref<string | null>(null);
-const error = ref<string | null>(null);
 
 const reactionTotal = computed(() => Object.values(reactions.value.counts).reduce((sum, n) => sum + Math.max(0, n), 0));
 
@@ -248,7 +234,7 @@ async function setReaction(reaction: string | null): Promise<void> {
 		}
 	} catch {
 		reactions.value = before;
-		error.value = 'リアクションできませんでした';
+		void alert({ type: 'error', text: 'リアクションできませんでした' });
 	}
 }
 
@@ -274,10 +260,12 @@ function toggleReact(): void {
 	});
 }
 
+// 本体のノートのリノートのメニューと同じ並び。Xのポストは何度でもリノートでき、
+// 「リノート解除」は出さない。取り消すときは、本体で自分のノートとして消す (#93)。
 function openRenoteMenu(ev: MouseEvent): void {
 	const items: MenuItem[] = [
 		{ text: 'リノート', icon: 'ti ti-repeat', action: () => { void renote(); } },
-		{ text: '引用', icon: 'ti ti-quote', action: () => { quoting.value = true; } },
+		{ text: '引用', icon: 'ti ti-quote', action: () => { void quote(); } },
 	];
 	void popupMenu(items, ev.currentTarget);
 }
@@ -299,21 +287,38 @@ function openMenu(ev: MouseEvent): void {
 	void popupMenu(items, ev.currentTarget);
 }
 
-async function renote(text?: string): Promise<void> {
+// リノートは、XのポストのURLだけのノートを作る。公開範囲と連合なしは、本体のリノートと
+// 同じく利用者の設定から決める (#93)。
+async function renote(): Promise<void> {
 	busy.value = true;
-	error.value = null;
 	try {
-		const created = await api<{ noteId: string; kind: 'renote' | 'quote' }>('renote', { postId: props.post.id, text: text?.trim() ?? '' });
-		emit('renoted', created);
-		reactions.value = { ...reactions.value, quotes: reactions.value.quotes + 1 };
-		done.value = text ? '引用しました' : 'リノートしました';
-		quoteText.value = '';
-		quoting.value = false;
+		const decided = await renoteVisibility('public');
+		const visibility = xRenoteVisibility(decided.visibility);
+		const created = await api<{ noteId: string; kind: 'renote' | 'quote'; recorded: boolean }>('renote', { postId: props.post.id, visibility, localOnly: decided.localOnly });
+		// フォロワー限定のリノートは反応として数えず、詳細の一覧にも出さない
+		// (サーバーが記録しない)。
+		if (created.recorded) {
+			emit('renoted', created);
+			reactions.value = { ...reactions.value, quotes: reactions.value.quotes + 1 };
+		}
+		void toast('リノートしました');
 	} catch {
-		error.value = 'ノートできませんでした';
+		void alert({ type: 'error', text: 'リノートできませんでした' });
 	} finally {
 		busy.value = false;
 	}
+}
+
+// 引用は、本体の投稿フォームをURLを入れた状態で開く。投稿したノートは、サーバーが
+// ノートの作成の知らせで反応として数える (#93)。
+async function quote(): Promise<void> {
+	const posted = await openPostForm({ initialText: `\n\n${props.post.url}` });
+	// サーバーの記録は投稿の後に別に動くので、読み直さずに投稿したノートを先に出す。
+	// 数えるのはサーバーと同じく、このポストへのリンクを含む、誰でも見られるノートだけ。
+	// サーバーが記録するのは、本文で最初にリンクしたポストだけ。
+	const counted = posted.filter(n => (n.visibility === 'public' || n.visibility === 'home') && linkedPostIds(n.text ?? '')[0] === props.post.id);
+	for (const n of counted) emit('renoted', { noteId: n.id, kind: linkKind(n.text ?? '') });
+	if (counted.length > 0) reactions.value = { ...reactions.value, quotes: reactions.value.quotes + counted.length };
 }
 
 // モデレーターの操作。結果はこの表示にだけ反映し、一覧は読み直さない。
@@ -329,23 +334,23 @@ async function setHidden(hidden: boolean): Promise<void> {
 		// 取得を止めたときに中身を消したポストは、サーバーが取り直してから戻す。
 		// 手元の表示は空のままなので、開き直すよう伝える。
 		const emptied = !hidden && props.post.contentPurged === true;
-		done.value = hidden ? '非表示にしました' : emptied ? '中身を取り直して表示に戻しました。開き直すと出ます' : '表示に戻しました';
+		void toast(hidden ? '非表示にしました' : emptied ? '中身を取り直して表示に戻しました。開き直すと出ます' : '表示に戻しました');
 	} catch (err) {
 		const reasons: Record<string, string> = {
 			ACCOUNT_BLOCKED: '作者の取得を止めているため、中身を取り直せません。取得を再開してから戻してください',
 			NO_SUCH_POST: 'Xでこのポストが見つからないため、表示に戻せません',
 			FETCH_UNAVAILABLE: 'いまは中身を取り直せないため、表示に戻せません。しばらくしてからやり直してください',
 		};
-		error.value = (err instanceof XMirrorApiError ? reasons[err.code] : undefined) ?? '変更できませんでした';
+		void alert({ type: 'error', text: (err instanceof XMirrorApiError ? reasons[err.code] : undefined) ?? '変更できませんでした' });
 	}
 }
 
 async function copyLink(): Promise<void> {
 	try {
 		await navigator.clipboard.writeText(props.post.url);
-		done.value = 'リンクをコピーしました';
+		void toast('リンクをコピーしました');
 	} catch {
-		error.value = 'コピーできませんでした';
+		void alert({ type: 'error', text: 'コピーできませんでした' });
 	}
 }
 </script>
@@ -604,55 +609,4 @@ async function copyLink(): Promise<void> {
 
 // リノートのボタンは行の左端にあるので、左端を揃えて開く。.menu の右揃えより
 // 後に書いても先に書いても効くよう、2つ重ねて詳しさを上げる。
-
-.quoteForm {
-	margin-top: 8px;
-}
-
-.textarea {
-	box-sizing: border-box;
-	width: 100%;
-	padding: 8px 10px;
-	border: solid 1px var(--MI_THEME-divider);
-	border-radius: 8px;
-	background: var(--MI_THEME-bg);
-	color: var(--MI_THEME-fg);
-	font: inherit;
-	resize: vertical;
-}
-
-.quoteButtons {
-	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
-	margin-top: 6px;
-}
-
-.cancel {
-	padding: 6px 12px;
-	border-radius: 999px;
-}
-
-.submit {
-	padding: 6px 16px;
-	border-radius: 999px;
-	background: var(--MI_THEME-accent);
-	color: var(--MI_THEME-fgOnAccent);
-
-	&:disabled {
-		opacity: 0.5;
-	}
-}
-
-.done {
-	margin-top: 6px;
-	font-size: 0.85em;
-	color: var(--MI_THEME-success);
-}
-
-.error {
-	margin-top: 6px;
-	font-size: 0.85em;
-	color: var(--MI_THEME-error);
-}
 </style>

@@ -362,6 +362,11 @@ func TestReactionAndRenoteRoutes(t *testing.T) {
 	if got["kind"] != "quote" || e.api.notes[1]["text"] != "これ\n\nhttps://x.com/alice/status/1001" || e.api.notes[1]["visibility"] != "home" {
 		t.Fatalf("quote = %v / %v", got, e.api.notes)
 	}
+	// フォロワー限定のリノートは本体には作るが、反応としては記録しない。
+	got = e.call(t, "POST /renote", with(`{"postId":"1001","visibility":"followers"}`))
+	if got["recorded"] != false || e.api.notes[2]["visibility"] != "followers" {
+		t.Fatalf("followers renote = %v / %v", got, e.api.notes)
+	}
 	detail := e.call(t, "POST /show", with(`{"postId":"1001"}`))
 	if quotes := detail["localQuotes"].([]any); len(quotes) != 2 {
 		t.Fatalf("local quotes = %v", quotes)

@@ -124,6 +124,65 @@ export async function popupMenu(items: (MenuItem | null)[], anchorElement?: HTML
 }
 
 /**
+ * Decides the visibility and localOnly of a renote the way the host's renote
+ * menu does (#93).
+ *
+ * 利用者の設定 (公開範囲を記憶するか、既定の公開範囲と連合なし) と、元の公開範囲の
+ * 狭い方を使う。プラグインが本体のノートでないものをリノートするときに使う。
+ */
+export async function renoteVisibility(source: 'public' | 'home' | 'followers' = 'public'): Promise<{ visibility: 'public' | 'home' | 'followers' | 'specified'; localOnly: boolean }> {
+	const [{ prefer }, { store }, { smallerVisibility }] = await Promise.all([
+		import('@/preferences.js'), import('@/store.js'), import('@/utility/get-note-menu.js'),
+	]);
+	const configured = prefer.s.rememberNoteVisibility ? store.s.visibility : prefer.s.defaultNoteVisibility;
+	const localOnly = prefer.s.rememberNoteVisibility ? store.s.localOnly : prefer.s.defaultNoteLocalOnly;
+	return { visibility: smallerVisibility(source, configured), localOnly };
+}
+
+/** Shows the host's toast (`os.toast`) (#93). */
+export async function toast(message: string): Promise<void> {
+	const os = await import('@/os.js');
+	os.toast(message);
+}
+
+/** Shows the host's alert dialog (`os.alert`) (#93). */
+export async function alert(props: { type?: 'error' | 'info' | 'success' | 'warning'; title?: string; text?: string }): Promise<void> {
+	const os = await import('@/os.js');
+	await os.alert(props);
+}
+
+/**
+ * Opens the host's post form (`os.post`) with the text filled in (#93).
+ *
+ * フォームを閉じると、そのあいだに投稿したノートを返す (投稿しなければ空)。
+ * 投稿したノートは `NoteEvents` でもサーバー側のプラグインに届くが、そちらは
+ * 応答の後に別に動くので、画面はこの戻り値で先に反映する。
+ */
+export async function openPostForm(props: { initialText?: string }): Promise<PostedNote[]> {
+	const [os, { globalEvents }] = await Promise.all([import('@/os.js'), import('@/events.js')]);
+	// 投稿フォームは投稿のたびに notePosted を出す。開いているあいだだけ聞く (#93)。
+	const posted: PostedNote[] = [];
+	const onPosted = (note: entities.Note): void => {
+		posted.push({ id: note.id, text: note.text, visibility: note.visibility, localOnly: note.localOnly === true });
+	};
+	globalEvents.on('notePosted', onPosted);
+	try {
+		await os.post({ initialText: props.initialText });
+	} finally {
+		globalEvents.off('notePosted', onPosted);
+	}
+	return posted;
+}
+
+/** A note posted from {@link openPostForm}. misskey-js の Note をそのまま渡さない。 */
+export type PostedNote = {
+	id: string;
+	text: string | null;
+	visibility: 'public' | 'home' | 'followers' | 'specified';
+	localOnly: boolean;
+};
+
+/**
  * Asks before reacting when the user wants it (`confirmOnReact`), the way the
  * host's notes do (#92). 確かめない設定なら、すぐ true を返す。
  */

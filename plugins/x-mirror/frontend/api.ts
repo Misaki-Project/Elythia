@@ -178,3 +178,64 @@ export function callCore<T>(endpoint: string, params: Record<string, unknown> = 
 	if (coreApi == null) throw new Error('x-mirror api is not initialized');
 	return coreApi<T>(endpoint, params);
 }
+
+// noteGone reports whether a notes/show failure means the note no longer exists.
+// 見る権限が無いだけのとき (公開範囲など) は別のエラーになる。
+export function noteGone(err: unknown): boolean {
+	return typeof err === 'object' && err != null && (err as { code?: unknown }).code === 'NO_SUCH_NOTE';
+}
+
+type EngagementNote = { reactions: Record<string, number>; renoteCount: number; createdAt: string };
+
+// 「Elythiaでの反応」の並び (#93)。反応の多い順(リアクションとリノートの数の和。
+// 返信は入れない)、同じなら作成時刻が新しい順。
+export function byEngagement(a: EngagementNote, b: EngagementNote): number {
+	return engagement(b) - engagement(a) || b.createdAt.localeCompare(a.createdAt);
+}
+
+function engagement(note: EngagementNote): number {
+	return Object.values(note.reactions).reduce((sum, n) => sum + n, 0) + note.renoteCount;
+}
+
+const urlInText = /https?:\/\/[^\s<>"'()（）「」]+/g;
+const trailingProse = /[.,!?;:。、！？；：…)）\]】』」]+$/;
+const statusUrl = /^https?:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com\/(?:[A-Za-z0-9_]{1,15}|i(?:\/web)?)\/status(?:es)?\/([0-9]{1,20})(?:[/?#].*)?$/;
+
+/**
+ * The X posts a note body links to, each once, in order. サーバーの notes.go と
+ * 同じ見つけ方 (文末の句読点は外す)。投稿したノートが、どのポストへの反応として
+ * 記録されるかを画面で先に決めるのに使う。
+ */
+export function linkedPostIds(text: string): string[] {
+	const out: string[] = [];
+	for (const m of text.matchAll(urlInText)) {
+		const id = statusUrl.exec(m[0].replace(trailingProse, ''))?.[1];
+		if (id != null && !out.includes(id)) out.push(id);
+	}
+	return out;
+}
+
+/**
+ * Whether the server records a note as a renote (本文がXのポストへのリンク1つだけ) or
+ * a quote. サーバーの notes.go と同じ決め方で、リンクの後ろの句読点は本文に残る。
+ */
+export function linkKind(text: string): 'renote' | 'quote' {
+	let rest = '';
+	let last = 0;
+	let links = 0;
+	for (const m of text.matchAll(urlInText)) {
+		const url = m[0].replace(trailingProse, '');
+		if (statusUrl.exec(url) == null) continue;
+		rest += text.slice(last, m.index);
+		last = m.index + url.length;
+		links++;
+	}
+	rest += text.slice(last);
+	return links === 1 && rest.trim() === '' ? 'renote' : 'quote';
+}
+
+// Xのポストのリノートの公開範囲 (#93)。宛先を指定する形は選べない(宛先が無い)ので、
+// 一番狭いフォロワー限定にする。ほかは本体のリノートの決め方のまま。
+export function xRenoteVisibility(v: 'public' | 'home' | 'followers' | 'specified'): 'public' | 'home' | 'followers' {
+	return v === 'specified' ? 'followers' : v;
+}

@@ -83,6 +83,15 @@ func (c *fakeCaller) Call(_ context.Context, endpoint string, params any) (json.
 			return nil, &plugin.APIError{Endpoint: endpoint, Status: 400, Body: json.RawMessage(`{}`)}
 		}
 		return json.Marshal(map[string]any{"createdNote": map[string]any{"id": fmt.Sprintf("note%d", len(a.notes))}})
+	case "notes/show":
+		id, _ := p["noteId"].(string)
+		if strings.HasPrefix(id, "gone") {
+			return nil, &plugin.APIError{Endpoint: endpoint, Status: 400, Body: json.RawMessage(`{"error":{"code":"NO_SUCH_NOTE"}}`)}
+		}
+		if strings.HasPrefix(id, "broken") {
+			return nil, &plugin.APIError{Endpoint: endpoint, Status: 500, Body: json.RawMessage(`{}`)}
+		}
+		return json.Marshal(map[string]any{"id": id})
 	}
 	return nil, fmt.Errorf("unexpected endpoint %s", endpoint)
 }

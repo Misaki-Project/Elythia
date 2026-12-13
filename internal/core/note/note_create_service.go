@@ -214,6 +214,12 @@ type HashtagHook interface {
 // webhooks subscribed to `note` / `reply` / `renote` / `mention` events can
 // deliver the packed note to external endpoints. 循環依存を避けるため
 // interface で受け取る (実装は core/webhook)。
+// NoteEventsHook tells plugins about a created local note (#93)。実装
+// (core/noteevents.Registry) は呼び出し元を待たせない。
+type NoteEventsHook interface {
+	OnNoteCreated(note *model.Note)
+}
+
 type WebhookHook interface {
 	OnNoteCreated(note *model.Note, author *model.User, replyTarget, renoteTarget *model.Note)
 }
@@ -266,6 +272,7 @@ type CreateService struct {
 	chartHook           ChartHook
 	hashtagHook         HashtagHook
 	webhookHook         WebhookHook
+	noteEventsHook      NoteEventsHook
 	mainStreamPublisher MainStreamPublisher
 	userRepo            repository.UserRepository
 	blockingRepo        repository.BlockingRepository
@@ -495,6 +502,12 @@ func (s *CreateService) SetWebhookHook(h WebhookHook) {
 // hashtag subsystem can update per-tag mentionedUsersCount / userIds (#680)。
 func (s *CreateService) SetHashtagHook(h HashtagHook) {
 	s.hashtagHook = h
+}
+
+// SetNoteEventsHook attaches the hook that tells plugins about created local
+// notes (#93).
+func (s *CreateService) SetNoteEventsHook(h NoteEventsHook) {
+	s.noteEventsHook = h
 }
 
 // SetMainStreamPublisher attaches a publisher used to emit `reply`, `renote`,
@@ -1127,6 +1140,10 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 	}
 	if s.webhookHook != nil {
 		safeGo(s.background, s.hookSlots, func() { s.webhookHook.OnNoteCreated(finalNote, in.User, replyTarget, renoteTarget) })
+	}
+	// プラグインへの知らせ (#93)。実装が自分の goroutine で呼ぶので待たない。
+	if s.noteEventsHook != nil {
+		s.noteEventsHook.OnNoteCreated(finalNote)
 	}
 	// reply / renote / mention 各イベントを対象local userのmainにemit。
 	// Misskey本家NoteCreateServiceと同じfan-out方針 (TS lines 792 / 809 / 935)。

@@ -26,6 +26,7 @@ import (
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
 	coremodlog "github.com/elythia-network/elythia/internal/core/moderationlog"
 	"github.com/elythia-network/elythia/internal/core/notedelivery"
+	"github.com/elythia-network/elythia/internal/core/noteevents"
 	"github.com/elythia-network/elythia/internal/core/pluginaccount"
 	"github.com/elythia-network/elythia/internal/core/pluginsecret"
 	corereaction "github.com/elythia-network/elythia/internal/core/reaction"
@@ -118,6 +119,9 @@ type Server struct {
 	// 渡す。setupPlugins が中身を登録する (登録は配線より後になるため、値ではなく
 	// 共有の参照で渡す)。
 	noteDelivery *notedelivery.Registry
+	// noteEvents はノートの作成と削除を知りたいプラグイン (#93)。世代の
+	// グループ (background) で呼ぶので、New で background と一緒に作る。
+	noteEvents *noteevents.Registry
 	// roleService は HTTP と queue が共有する process-local policy registry。
 	// 有効な plugin provider の登録は起動時だけ行い、enabled の変更には
 	// 再起動を要求する。
@@ -996,6 +1000,7 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 		background:          bgwork.New(),
 		passwordHasher:      passwordHasher,
 	}
+	s.noteEvents = noteevents.New(s.background)
 	for _, fn := range beforeSetup {
 		fn(s)
 	}

@@ -30,3 +30,23 @@ func (s *Server) registerPluginNoteDelivery(def plugin.Definition, pctx plugin.C
 	}
 	return s.noteDelivery.Add(def.Name, reg)
 }
+
+// registerPluginNoteEvents runs def.NoteEvents and adds the result to the
+// registry the note services call (#93). panic は起動の失敗として返す。
+func (s *Server) registerPluginNoteEvents(def plugin.Definition, pctx plugin.Context) (err error) {
+	if s.noteEvents == nil {
+		return errors.New("note events registry is not wired")
+	}
+	reg, err := func() (reg plugin.NoteEventsRegistration, err error) {
+		defer func() {
+			if recover() != nil {
+				err = errors.New("NoteEvents panicked")
+			}
+		}()
+		return def.NoteEvents(pctx)
+	}()
+	if err != nil {
+		return err
+	}
+	return s.noteEvents.Add(def.Name, reg)
+}

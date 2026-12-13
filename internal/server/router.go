@@ -570,6 +570,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	noteDeleteService.SetChartHook(chartHooks)
 	// 配送先を絞るプラグインが書いた条件を、ノートの削除で片付ける (#4202)。
 	noteDeleteService.SetNoteDeliveryForgetter(s.noteDelivery, s.background)
+	// ノートの作成と削除を、知りたいプラグインへ知らせる (#93)。
+	noteCreateService.SetNoteEventsHook(s.noteEvents)
+	noteDeleteService.SetNoteEventsHook(s.noteEvents)
 	noteQueryService.SetFavoriteRepo(noteFavoriteRepo)
 	noteQueryService.SetThreadMutingRepo(noteThreadMutingRepo)
 	userService.SetMainStreamPublisher(mainStreamPublisher)

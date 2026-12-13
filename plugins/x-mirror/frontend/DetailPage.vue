@@ -106,7 +106,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
 import XNote from './XNote.vue';
-import { api, callCore, deniedByRole, shortCount, XMirrorApiError } from './api.js';
+import { api, byEngagement, callCore, deniedByRole, noteGone, shortCount, XMirrorApiError } from './api.js';
 import type { XPost } from './api.js';
 import { MkA, MkAvatar, MkLoading, MkNote, MkTime, MkUserName, PageWithHeader, definePage } from '@/plugin-api.js';
 
@@ -138,8 +138,11 @@ function selectSide(next: Side): void {
 }
 
 const reactionEntries = computed(() => Object.entries(detail.value?.post.reactions?.counts ?? {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]));
-const quoteCount = computed(() => detail.value?.localQuotes.filter(q => q.kind === 'quote').length ?? 0);
-const renoteCount = computed(() => detail.value?.localQuotes.filter(q => q.kind === 'renote').length ?? 0);
+// 数は、読み込めたノート(消えたものと見られないものを除く)で数える。読み込む前は記録の数。
+const quoteCount = computed(() => quoteNotes.value?.length ?? detail.value?.localQuotes.filter(q => q.kind === 'quote').length ?? 0);
+const renoteCount = computed(() => quoteNotes.value == null
+	? detail.value?.localQuotes.filter(q => q.kind === 'renote').length ?? 0
+	: renoters.value.reduce((sum, r) => sum + r.count, 0));
 const reactionCount = computed(() => reactionEntries.value.reduce((sum, [, n]) => sum + n, 0));
 // Elythia の側は手元の件数、X の側は X 上の件数(一覧に出るのはその一部)を添える。
 const tabs = computed<{ key: TabKey; side: Side; label: string; icon: string; count: string }[]>(() => {
@@ -245,9 +248,16 @@ function withoutPostUrl(note: CoreNote, url: string): CoreNote {
 	return { ...note, text: note.text.replace(pattern, '').trim() };
 }
 
-async function loadQuotes(quotes: Detail['localQuotes'], url: string): Promise<void> {
+async function loadQuotes(postId: string, quotes: Detail['localQuotes'], url: string): Promise<void> {
 	quoteNotes.value = null;
-	const got = await Promise.all(quotes.map(q => callCore<CoreNote>('notes/show', { noteId: q.noteId }).then(note => ({ note, kind: q.kind })).catch(() => null)));
+	const gone: string[] = [];
+	const got = await Promise.all(quotes.map(q => callCore<CoreNote>('notes/show', { noteId: q.noteId }).then(note => ({ note, kind: q.kind })).catch((err: unknown) => {
+		if (noteGone(err)) gone.push(q.noteId);
+		return null;
+	})));
+	// 消えていたノートの記録は、サーバーに確かめてもらって消す (#93)。削除の知らせが
+	// 届かなかったものが、数に残り続けないようにする。失敗しても表示は続ける。
+	if (gone.length > 0) void api('local-quotes/prune', { postId, noteIds: gone }).catch(() => undefined);
 	const visible = got.filter((x): x is { note: CoreNote; kind: Detail['localQuotes'][number]['kind'] } => x != null);
 	// URLだけのリノートは本文が空になるので、ノートとしてではなく「誰がリノートしたか」で出す。
 	// 件数はノートの数のまま。アイコンと「○人」は、同じ人の重複をまとめて数える。
@@ -262,8 +272,9 @@ async function loadQuotes(quotes: Detail['localQuotes'], url: string): Promise<v
 		}
 	}
 	renoters.value = [...byUser.values()].sort((a, b) => b.note.createdAt.localeCompare(a.note.createdAt));
-	quoteNotes.value = visible.filter(x => x.kind === 'quote').map(x => withoutPostUrl(x.note, url));
-	hiddenQuotes.value = got.length - visible.length;
+	// 反応の多い順(リアクションとリノートの数の和。返信は入れない)、同じなら新しい順 (#93)。
+	quoteNotes.value = visible.filter(x => x.kind === 'quote').map(x => withoutPostUrl(x.note, url)).sort(byEngagement);
+	hiddenQuotes.value = got.length - visible.length - gone.length;
 }
 
 watch(() => props.postId, async id => {
@@ -280,7 +291,7 @@ watch(() => props.postId, async id => {
 			ancestors: res.ancestors ?? [],
 			localQuotes: res.localQuotes ?? [],
 		};
-		void loadQuotes(detail.value.localQuotes, res.post.url);
+		void loadQuotes(res.post.id, detail.value.localQuotes, res.post.url);
 	} catch (err) {
 		error.value = detailError(err);
 	}
@@ -291,7 +302,7 @@ function onRenoted(created: { noteId: string; kind: 'renote' | 'quote' }): void 
 	const d = detail.value;
 	if (d == null || d.localQuotes.some(q => q.noteId === created.noteId)) return;
 	d.localQuotes = [{ noteId: created.noteId, userId: '', kind: created.kind, createdAt: new Date().toISOString() }, ...d.localQuotes];
-	void loadQuotes(d.localQuotes, d.post.url);
+	void loadQuotes(d.post.id, d.localQuotes, d.post.url);
 }
 
 function detailError(err: unknown): string {

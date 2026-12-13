@@ -171,6 +171,7 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/profile/posts", srv.profilePosts)
 	r.GET("/profile-media/:xUserId/:kind", srv.profileMedia)
 	r.POST("/renote", srv.renote)
+	r.POST("/local-quotes/prune", srv.pruneQuotes)
 	r.GET("/media/:postId/:kind/:index", srv.media)
 	r.POST("/admin/settings", srv.adminSettings)
 	r.POST("/admin/settings/update", srv.adminUpdateSettings)
@@ -486,7 +487,7 @@ func (srv *server) show(req plugin.Request) (any, error) {
 	if err := srv.withLocal(ctx, req.UserID(), all); err != nil {
 		return nil, err
 	}
-	quotes, err := srv.store.LocalQuotes(ctx, id, 20)
+	quotes, err := srv.store.LocalQuotes(ctx, id, maxLocalQuotes)
 	if err != nil {
 		return nil, err
 	}
@@ -559,6 +560,58 @@ func (srv *server) reactions(req plugin.Request) (any, error) {
 }
 
 const maxRelatedPosts = 40
+
+// noteIDPattern is the shape of an Elythia note ID (aidx などの小文字英数字)。
+var noteIDPattern = regexp.MustCompile(`^[0-9a-z]{1,32}$`)
+
+// pruneQuotes drops the records of notes that no longer exist (#93)。
+// ノートの削除の知らせは届かないことがある (上限を超えた、止まった) ので、詳細の
+// 画面がノートを読めなかったものを知らせてくる。画面は記録したノートをどのみち
+// 読むので、サーバーが詳細を返すたびに全件を確かめ直すことはしない。知らされた
+// うちこのポストの記録だけを、見ている人ではなく匿名で本体に聞き (見ている人の
+// ブロックなどで消してしまわない)、消えたと分かったもの (NO_SUCH_NOTE) だけを
+// 消す。ほかの失敗では残す。
+func (srv *server) pruneQuotes(req plugin.Request) (any, error) {
+	if _, err := allow(req, canAny, "x-mirror"); err != nil {
+		return nil, err
+	}
+	var body struct {
+		PostID  string   `json:"postId"`
+		NoteIDs []string `json:"noteIds"`
+	}
+	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) || len(body.NoteIDs) == 0 || len(body.NoteIDs) > maxLocalQuotes {
+		return nil, badRequest("invalid prune")
+	}
+	for _, id := range body.NoteIDs {
+		if !noteIDPattern.MatchString(id) {
+			return nil, badRequest("invalid prune")
+		}
+	}
+	ctx := req.Context()
+	known, err := srv.store.KnownLocalQuotes(ctx, body.PostID, body.NoteIDs)
+	if err != nil {
+		return nil, err
+	}
+	var gone []string
+	for _, id := range known {
+		_, err := srv.api.Anonymous().Call(ctx, "notes/show", map[string]any{"noteId": id})
+		var apiErr *plugin.APIError
+		if errors.As(err, &apiErr) && strings.Contains(string(apiErr.Body), `"NO_SUCH_NOTE"`) {
+			gone = append(gone, id)
+		}
+	}
+	if len(gone) > 0 {
+		if err := srv.store.ForgetLocalQuotes(ctx, gone); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"pruned": len(gone)}, nil
+}
+
+// maxLocalQuotes is how many Elythia notes about a post the detail returns.
+// 画面は反応の多い順に並べ直すので、新しい20件に絞ると古くて反応の多いものが
+// 落ちる (#93)。並べるのは画面なので、ここでは多めに返す。
+const maxLocalQuotes = 100
 
 // related lists the X-side replies or quotes of a post.
 //
@@ -634,6 +687,8 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 		PostID     string `json:"postId"`
 		Text       string `json:"text"`
 		Visibility string `json:"visibility"`
+		// LocalOnly は本体のリノートと同じく、利用者の設定から画面が決める (#93)。
+		LocalOnly bool `json:"localOnly"`
 	}
 	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) {
 		return nil, badRequest("invalid renote")
@@ -657,7 +712,7 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 		text = body.Text + "\n\n" + stored.Post.URL
 		kind = "quote"
 	}
-	raw, err := srv.api.AsUser(req.UserID()).Call(req.Context(), "notes/create", map[string]any{"text": text, "visibility": body.Visibility})
+	raw, err := srv.api.AsUser(req.UserID()).Call(req.Context(), "notes/create", map[string]any{"text": text, "visibility": body.Visibility, "localOnly": body.LocalOnly})
 	if err != nil {
 		var apiErr *plugin.APIError
 		if errors.As(err, &apiErr) && apiErr.Status < 500 {
@@ -673,10 +728,15 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 	if err := json.Unmarshal(raw, &created); err != nil || created.CreatedNote.ID == "" {
 		return nil, errors.New("notes/create returned no note")
 	}
-	if err := srv.store.RecordLocalQuote(req.Context(), created.CreatedNote.ID, body.PostID, req.UserID(), kind, time.Now()); err != nil {
-		return nil, err
+	// ノートの作成の知らせと同じく、誰でも見られるノートだけを反応として記録する。
+	// フォロワー限定のリノートは本体のノートとしては残るが、ここでは数えない。
+	recorded := countedVisibility(body.Visibility)
+	if recorded {
+		if err := srv.store.RecordLocalQuote(req.Context(), created.CreatedNote.ID, body.PostID, req.UserID(), kind, time.Now()); err != nil {
+			return nil, err
+		}
 	}
-	return map[string]any{"noteId": created.CreatedNote.ID, "kind": kind}, nil
+	return map[string]any{"noteId": created.CreatedNote.ID, "kind": kind, "recorded": recorded}, nil
 }
 
 // smallImage returns the small rendition of a pbs.twimg.com image (name=small)。
