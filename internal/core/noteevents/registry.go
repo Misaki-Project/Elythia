@@ -40,12 +40,23 @@ type Registry struct {
 	// 走るので、待たないと作成の記録が削除の後に入り、消えたノートが残る。
 	pendingMu sync.Mutex
 	creating  map[string]chan struct{}
+	// deletedAt holds the notes deleted lately. ノートを保存してから作成の知らせを
+	// 出すまでの間に消されると、削除の知らせが先に済んでしまう。遅れて来た作成の
+	// 知らせは、ここで捨てる。ノートの ID は使い回されないので、取り違えない。
+	deletedAt map[string]time.Time
 }
+
+// DeletedMemory is how long a deleted note is remembered to drop its late
+// Created event. MaxDeletedRemembered bounds how many are remembered.
+const (
+	DeletedMemory        = 10 * time.Minute
+	MaxDeletedRemembered = 10000
+)
 
 // New returns an empty registry whose calls run in g (the group of the
 // server generation, so stopping the generation waits for them).
 func New(g *bgwork.Group) *Registry {
-	return &Registry{group: g, creating: map[string]chan struct{}{}}
+	return &Registry{group: g, creating: map[string]chan struct{}{}, deletedAt: map[string]time.Time{}}
 }
 
 func pendingKey(plugin, noteID string) string { return plugin + "\x00" + noteID }
@@ -65,6 +76,34 @@ func (r *Registry) finishCreating(key string, done chan struct{}) {
 	}
 	r.pendingMu.Unlock()
 	close(done)
+}
+
+// rememberDeleted records a deleted note, forgetting the old ones.
+func (r *Registry) rememberDeleted(id string, now time.Time) {
+	r.pendingMu.Lock()
+	defer r.pendingMu.Unlock()
+	if len(r.deletedAt) >= MaxDeletedRemembered {
+		for k, at := range r.deletedAt {
+			if now.Sub(at) > DeletedMemory {
+				delete(r.deletedAt, k)
+			}
+		}
+		// それでも多ければ、どれかを忘れる (遅れた作成の知らせを捨てられないだけ)。
+		for k := range r.deletedAt {
+			if len(r.deletedAt) < MaxDeletedRemembered {
+				break
+			}
+			delete(r.deletedAt, k)
+		}
+	}
+	r.deletedAt[id] = now
+}
+
+func (r *Registry) deletedLately(id string, now time.Time) bool {
+	r.pendingMu.Lock()
+	defer r.pendingMu.Unlock()
+	at, ok := r.deletedAt[id]
+	return ok && now.Sub(at) <= DeletedMemory
 }
 
 func (r *Registry) creatingFor(key string) chan struct{} {
@@ -101,6 +140,10 @@ func (r *Registry) OnNoteCreated(n *model.Note) {
 	if n == nil || n.UserHost != nil {
 		return
 	}
+	plugins := r.snapshot()
+	if len(plugins) == 0 || r.deletedLately(n.ID, time.Now()) {
+		return // 知らせる先が無いか、知らせる前に消された
+	}
 	ev := plugin.NoteEvent{ID: n.ID, UserID: n.UserID, Visibility: string(n.Visibility), LocalOnly: n.LocalOnly}
 	if n.Text != nil {
 		ev.Text = *n.Text
@@ -108,7 +151,7 @@ func (r *Registry) OnNoteCreated(n *model.Note) {
 	if n.RenoteID != nil {
 		ev.RenoteID = *n.RenoteID
 	}
-	for _, p := range r.snapshot() {
+	for _, p := range plugins {
 		if p.reg.Created == nil {
 			continue
 		}
@@ -126,7 +169,11 @@ func (r *Registry) OnNoteDeleted(n *model.Note) {
 		return
 	}
 	ids := []string{n.ID}
-	for _, p := range r.snapshot() {
+	plugins := r.snapshot()
+	if len(plugins) > 0 {
+		r.rememberDeleted(n.ID, time.Now())
+	}
+	for _, p := range plugins {
 		if p.reg.Deleted == nil {
 			continue
 		}
