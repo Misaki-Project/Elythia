@@ -26,11 +26,13 @@ func newStore(db *sql.DB) *store { return &store{db: db} }
 // --- 購読 ---
 
 type subscription struct {
-	XUserID     string     `json:"xUserId"`
-	Handle      string     `json:"handle"`
-	Status      string     `json:"status"`
-	DisplayName string     `json:"displayName,omitempty"`
-	LastPolled  *time.Time `json:"lastPolledAt,omitempty"`
+	XUserID     string `json:"xUserId"`
+	Handle      string `json:"handle"`
+	Status      string `json:"status"`
+	DisplayName string `json:"displayName,omitempty"`
+	// AvatarURL is the same-origin path of the stored profile's icon (無ければ空)。
+	AvatarURL  string     `json:"avatarUrl,omitempty"`
+	LastPolled *time.Time `json:"lastPolledAt,omitempty"`
 	// FetchFailing is true while the last poll of an approved account failed.
 	// 原因の分類は管理画面にだけ出し、利用者には取れていないことだけを伝える。
 	FetchFailing bool `json:"fetchFailing,omitempty"`
@@ -117,8 +119,12 @@ func (s *store) Unsubscribe(ctx context.Context, userID, xUserID string) error {
 func (s *store) Subscriptions(ctx context.Context, userID string) ([]subscription, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT a.x_user_id, a.handle, a.status, COALESCE(a.display_name, ''), a.last_polled_at,
-		       a.status = 'approved' AND COALESCE(a.last_error, '') <> ''
+		       a.status = 'approved' AND COALESCE(a.last_error, '') <> '',
+		       COALESCE(p.payload->>'avatarUrl', '') <> '' AND NOT EXISTS (
+		           SELECT 1 FROM xm_block b
+		           WHERE b.x_user_id = a.x_user_id OR (b.x_user_id IS NULL AND b.handle = a.handle))
 		FROM xm_subscription s JOIN xm_account a ON a.x_user_id = s.x_user_id
+		LEFT JOIN xm_profile p ON p.x_user_id = a.x_user_id
 		WHERE s.user_id = $1 ORDER BY s.created_at
 	`, userID)
 	if err != nil {
@@ -128,8 +134,14 @@ func (s *store) Subscriptions(ctx context.Context, userID string) ([]subscriptio
 	out := []subscription{}
 	for rows.Next() {
 		var sub subscription
-		if err := rows.Scan(&sub.XUserID, &sub.Handle, &sub.Status, &sub.DisplayName, &sub.LastPolled, &sub.FetchFailing); err != nil {
+		var hasAvatar bool
+		if err := rows.Scan(&sub.XUserID, &sub.Handle, &sub.Status, &sub.DisplayName, &sub.LastPolled, &sub.FetchFailing, &hasAvatar); err != nil {
 			return nil, err
+		}
+		// アイコンは、プロフィールの画面と同じく同一オリジンのプロキシから出す (#96)。
+		// 取得を止めたアカウントは、プロフィールの画面と同じく出さない。
+		if hasAvatar {
+			sub.AvatarURL = profileMediaPath(sub.XUserID, "avatar")
 		}
 		out = append(out, sub)
 	}

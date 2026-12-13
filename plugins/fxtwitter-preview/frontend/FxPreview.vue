@@ -6,12 +6,20 @@ SPDX-License-Identifier: AGPL-3.0-only
 <template>
 <article v-if="(data.state === 'ready' || data.state === 'stale') && data.post" :class="$style.card">
 	<header :class="$style.header">
-		<a v-if="avatarSrc && authorProfileUrl" :class="$style.avatarLink" :href="authorProfileUrl" target="_blank" rel="nofollow noopener noreferrer" :aria-label="`${data.post.author.name}のXプロフィール`" @click.stop>
+		<!-- x-mirror で見られるときは、x-mirror のプロフィールへつなぐ (#96)。 -->
+		<MkA v-if="avatarSrc && authorTo" :class="$style.avatarLink" :to="authorTo" :aria-label="`${data.post.author.name}のプロフィール`" data-fx-x-mirror-profile @click.stop>
+			<img :class="$style.avatar" :src="avatarSrc" alt="" loading="lazy">
+		</MkA>
+		<a v-else-if="avatarSrc && authorProfileUrl" :class="$style.avatarLink" :href="authorProfileUrl" target="_blank" rel="nofollow noopener noreferrer" :aria-label="`${data.post.author.name}のXプロフィール`" @click.stop>
 			<img :class="$style.avatar" :src="avatarSrc" alt="" loading="lazy">
 		</a>
 		<img v-else-if="avatarSrc" :class="$style.avatar" :src="avatarSrc" alt="" loading="lazy">
 		<div :class="$style.identity">
-			<a v-if="authorProfileUrl" :class="$style.identityLink" :href="authorProfileUrl" target="_blank" rel="nofollow noopener noreferrer" @click.stop>
+			<MkA v-if="authorTo" :class="$style.identityLink" :to="authorTo" @click.stop>
+				<strong>{{ data.post.author.name }}</strong>
+				<span>@{{ data.post.author.screenName }}</span>
+			</MkA>
+			<a v-else-if="authorProfileUrl" :class="$style.identityLink" :href="authorProfileUrl" target="_blank" rel="nofollow noopener noreferrer" @click.stop>
 				<strong>{{ data.post.author.name }}</strong>
 				<span>@{{ data.post.author.screenName }}</span>
 			</a>
@@ -19,7 +27,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		</div>
 	</header>
 	<!-- ノートの詳細では全文を出す。タイムラインでは省略し、「もっと見る」でノートの詳細へ移る。 -->
-	<FxRichText :text="data.post.text" :entities="data.post.textEntities" :truncate="!context.detail" :moreTo="noteHref" :textClass="$style.text" :moreClass="$style.more"/>
+	<FxRichText :text="data.post.text" :entities="data.post.textEntities" :truncate="!context.detail" :moreTo="noteHref" :mentionTo="mentionTo" :textClass="$style.text" :moreClass="$style.more"/>
 	<p v-if="data.stale" :class="$style.stale">一時的に取得できないため、前回取得した内容を表示しています。</p>
 	<p v-if="!showAttachmentMedia && mediaSummary" :class="$style.mediaSummary">{{ mediaSummary }}</p>
 	<FxMediaGrid v-if="showAttachmentMedia && (renderedImages.length || mainVideos.length)" :key="`images:${data.post.id}`" v-model:revealed="imagesRevealed" :images="renderedImages" :videoCount="mainVideos.length" :isSensitive="data.post.isSensitive" @open="openImage">
@@ -37,21 +45,25 @@ SPDX-License-Identifier: AGPL-3.0-only
 			/>
 		</template>
 	</FxMediaGrid>
-	<MkTime v-if="postCreatedAt" data-fx-post-time="main" :class="$style.postTime" :time="postCreatedAt" mode="detail"/>
+	<!-- 日時は、x-mirror で見られるときは x-mirror のポストの詳細へつなぐ (#96)。 -->
+	<MkA v-if="postCreatedAt && postTo" :to="postTo" :class="$style.postTimeLink" data-fx-x-mirror-post @click.stop><MkTime data-fx-post-time="main" :class="$style.postTime" :time="postCreatedAt" mode="detail"/></MkA>
+	<MkTime v-else-if="postCreatedAt" data-fx-post-time="main" :class="$style.postTime" :time="postCreatedAt" mode="detail"/>
 	<p v-if="data.post.quoteUnavailableReason" :data-fx-quote-unavailable="data.post.quoteUnavailableReason">引用: {{ unavailableMessage(data.post.quoteUnavailableReason) }}</p>
 	<section
 		v-if="data.post.quote"
 		:class="$style.quote"
 	>
 		<header :class="$style.quoteHeader">
-			<a v-if="quoteAvatarSrc && quoteAuthorProfileUrl" :href="quoteAuthorProfileUrl" target="_blank" rel="nofollow noopener noreferrer" :aria-label="`${data.post.quote.author.name}のXプロフィール`" @click.stop><img :class="$style.quoteAvatar" :src="quoteAvatarSrc" alt="" loading="lazy"></a>
+			<MkA v-if="quoteAvatarSrc && quoteAuthorTo" :to="quoteAuthorTo" :aria-label="`${data.post.quote.author.name}のプロフィール`" @click.stop><img :class="$style.quoteAvatar" :src="quoteAvatarSrc" alt="" loading="lazy"></MkA>
+			<a v-else-if="quoteAvatarSrc && quoteAuthorProfileUrl" :href="quoteAuthorProfileUrl" target="_blank" rel="nofollow noopener noreferrer" :aria-label="`${data.post.quote.author.name}のXプロフィール`" @click.stop><img :class="$style.quoteAvatar" :src="quoteAvatarSrc" alt="" loading="lazy"></a>
 			<img v-else-if="quoteAvatarSrc" :class="$style.quoteAvatar" :src="quoteAvatarSrc" alt="" loading="lazy">
 			<div :class="$style.identity">
-				<a v-if="quoteAuthorProfileUrl" :class="$style.identityLink" :href="quoteAuthorProfileUrl" target="_blank" rel="nofollow noopener noreferrer" @click.stop><strong>{{ data.post.quote.author.name }}</strong><span>@{{ data.post.quote.author.screenName }}</span></a>
+				<MkA v-if="quoteAuthorTo" :class="$style.identityLink" :to="quoteAuthorTo" @click.stop><strong>{{ data.post.quote.author.name }}</strong><span>@{{ data.post.quote.author.screenName }}</span></MkA>
+				<a v-else-if="quoteAuthorProfileUrl" :class="$style.identityLink" :href="quoteAuthorProfileUrl" target="_blank" rel="nofollow noopener noreferrer" @click.stop><strong>{{ data.post.quote.author.name }}</strong><span>@{{ data.post.quote.author.screenName }}</span></a>
 				<template v-else><strong>{{ data.post.quote.author.name }}</strong><span>@{{ data.post.quote.author.screenName }}</span></template>
 			</div>
 		</header>
-		<FxRichText :text="data.post.quote.text" :entities="data.post.quote.textEntities" :textClass="$style.quoteText"/>
+		<FxRichText :text="data.post.quote.text" :entities="data.post.quote.textEntities" :mentionTo="mentionTo" :textClass="$style.quoteText"/>
 		<p v-if="!showAttachmentMedia && quoteMediaSummary" :class="$style.quoteMediaSummary">引用: {{ quoteMediaSummary }}</p>
 		<FxMediaGrid v-if="showAttachmentMedia && (renderedQuoteImages.length || quoteVideos.length)" :key="`quote-images:${data.post.quote.id}`" v-model:revealed="quoteImagesRevealed" :images="renderedQuoteImages" :videoCount="quoteVideos.length" :isSensitive="data.post.quote.isSensitive" @open="openQuoteImage">
 			<template #video="{ index, revealed }">
@@ -68,7 +80,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 				/>
 			</template>
 		</FxMediaGrid>
-		<MkTime v-if="quoteCreatedAt" data-fx-post-time="quote" :class="$style.postTime" :time="quoteCreatedAt" mode="detail"/>
+		<MkA v-if="quoteCreatedAt && quoteTo" :to="quoteTo" :class="$style.postTimeLink" data-fx-x-mirror-quote @click.stop><MkTime data-fx-post-time="quote" :class="$style.postTime" :time="quoteCreatedAt" mode="detail"/></MkA>
+		<MkTime v-else-if="quoteCreatedAt" data-fx-post-time="quote" :class="$style.postTime" :time="quoteCreatedAt" mode="detail"/>
 	</section>
 	<div v-if="mediaLoadFailed" :class="$style.mediaError" role="status">
 		<span data-fx-media-error>{{ mediaErrorMessage }}</span>
@@ -101,7 +114,9 @@ import type { PreviewResponse, PublicPost, PublicVideo } from './api.js';
 import type { PhotoState } from './photo-gallery.js';
 import type { PluginMediaItem, PreviewContext, PreviewInput } from '@/plugin-api.js';
 import type { ResourceLease } from './media-cache.js';
-import { MkTime } from '@/plugin-api.js';
+import { MkA, MkTime } from '@/plugin-api.js';
+import { xMirrorLinks, xMirrorPostPath, xMirrorProfilePath } from './x-mirror-links.js';
+import type { XMirrorLinks } from './x-mirror-links.js';
 import { isRetryablePhotoState, loadPhotoIndexesSequentially, orderPhotoPreviews, photoErrorMessage, photoStateForFailure } from './photo-gallery.js';
 import { fetchPreparedPublicBlob } from './public-media.js';
 import type { PreparedPublicMedia } from './public-media.js';
@@ -169,6 +184,14 @@ const quoteVideos = computed(() => !showAttachmentMedia.value ? [] : props.data.
 const mediaSummary = computed(() => formatMediaSummary((props.data.post?.images ?? []).length, props.data.post?.videos?.length ?? (props.data.post?.video ? 1 : 0)));
 const quoteMediaSummary = computed(() => formatMediaSummary((props.data.post?.quote?.images ?? []).length, props.data.post?.quote?.videos?.length ?? (props.data.post?.quote?.video ? 1 : 0)));
 const authorProfileUrl = computed(() => props.data.post?.author.profileUrl ?? null);
+// x-mirror へのつなぎ先 (#96)。見られないときは null で、今までどおり X へのリンクになる。
+const mirror = ref<XMirrorLinks>({ post: false, profile: false });
+void xMirrorLinks().then(links => { mirror.value = links; });
+const authorTo = computed(() => mirror.value.profile && props.data.post != null ? xMirrorProfilePath(props.data.post.author.screenName) : null);
+const postTo = computed(() => mirror.value.post && props.data.post != null ? xMirrorPostPath(props.data.post.id) : null);
+const quoteAuthorTo = computed(() => mirror.value.profile && props.data.post?.quote != null ? xMirrorProfilePath(props.data.post.quote.author.screenName) : null);
+const quoteTo = computed(() => mirror.value.post && props.data.post?.quote != null ? xMirrorPostPath(props.data.post.quote.id) : null);
+const mentionTo = computed(() => mirror.value.profile ? xMirrorProfilePath : undefined);
 const quoteAuthorProfileUrl = computed(() => props.data.post?.quote?.author.profileUrl ?? null);
 
 function xStatusUrl(id?: string): string | null {
@@ -570,6 +593,7 @@ onBeforeUnmount(() => { clearMedia(); });
 .identity { display: flex; min-width: 0; flex: 1; flex-direction: column; line-height: 1.25; }
 .identity span { color: var(--MI_THEME-fgTransparentWeak); overflow: hidden; text-overflow: ellipsis; }
 .identityLink { display: flex; min-width: 0; flex-direction: column; color: inherit; text-decoration: none; }
+.postTimeLink { color: inherit; text-decoration: none; }
 .postTime { display: block; padding: 6px 14px 10px; color: var(--MI_THEME-fgTransparentWeak); font-size: 0.82em; }
 .quote .postTime { padding: 6px 10px 10px; }
 .xMark { display: grid; width: 44px; height: 44px; place-items: center; border-radius: 50%; color: var(--MI_THEME-fg); text-decoration: none; font-size: 1.8em; font-weight: 700; }

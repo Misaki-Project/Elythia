@@ -51,11 +51,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 						<div v-if="data.state === 'blocked'" :class="$style.notice" data-testid="x-profile-blocked">
 							このアカウントは、モデレーターが表示を止めています。
 						</div>
-						<div v-else-if="data.state === 'not_found'" :class="$style.notice">
-							このアカウントはXに見つかりませんでした。削除・凍結されたか、ユーザー名が変わった可能性があります。
-						</div>
-						<div v-else-if="data.state === 'unavailable'" :class="$style.notice">
-							プロフィールをXから取得できませんでした。Elythiaに取り込み済みのポストだけを表示しています。
+						<!--
+							FxTwitter は実在するアカウントにも一時的に404を返すので、「無い」とは言い切らず、
+							開き直すよう案内する (#96)。
+						-->
+						<div v-else-if="data.state === 'not_found' || data.state === 'unavailable'" :class="$style.notice" data-testid="x-profile-unavailable">
+							いまはこのアカウントのプロフィールをXから取得できません。Xが一時的に答えないこともあるので、しばらくしてから開き直してください。Elythiaに取り込み済みのポストだけを表示しています。
+							<button class="_button" :class="$style.retry" @click="loadProfile(data.handle)">もう一度読み込む</button>
 						</div>
 						<div v-else-if="data.stale && data.fetchedAt" :class="$style.notice">
 							最新の情報を取得できなかったため、<MkTime :time="data.fetchedAt"/>に取得した情報を表示しています。
@@ -202,7 +204,9 @@ async function toggleSubscription(): Promise<void> {
 		const reasons: Record<string, string> = {
 			SUBSCRIPTION_LIMIT: '購読できる数の上限に達しています',
 			ACCOUNT_LIMIT: 'このサーバーで購読できるアカウントの数が上限に達しています',
-			FETCH_UNAVAILABLE: 'いまはアカウントを確かめられません。しばらくしてからやり直してください',
+			// 購読は、FxTwitter が一時的に答えないと登録できないことがある (#96)。
+			NO_SUCH_ACCOUNT: 'いまはこのアカウントを購読できませんでした。Xが一時的に答えないことがあるので、しばらく経ってから購読し直してください',
+			FETCH_UNAVAILABLE: 'いまはこのアカウントを購読できませんでした。Xが一時的に答えないことがあるので、しばらく経ってから購読し直してください',
 		};
 		subscribeError.value = (err instanceof XMirrorApiError ? reasons[err.code] : undefined) ?? '購読を変更できませんでした';
 	} finally {
@@ -498,6 +502,12 @@ definePage(() => ({
 	background: var(--MI_THEME-infoBg, var(--MI_THEME-buttonBg));
 	color: var(--MI_THEME-fgTransparentWeak);
 	font-size: 0.88em;
+}
+
+.retry {
+	display: block;
+	margin-top: 8px;
+	color: var(--MI_THEME-accent);
 }
 
 .description {

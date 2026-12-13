@@ -30,9 +30,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<div v-if="me.subscriptions.length === 0" :class="$style.muted">購読しているアカウントはありません。</div>
 				<ul :class="$style.list">
 					<li v-for="s in me.subscriptions" :key="s.xUserId" :class="$style.row">
+						<!-- アイコンと名前から、x-mirror のプロフィールへ直接飛べる (#96)。 -->
+						<MkA :to="profilePath(s.handle)" :class="$style.avatar" :title="`@${s.handle} のプロフィール`">
+							<XMedia :path="s.avatarUrl" round>{{ (s.displayName || s.handle).slice(0, 1) }}</XMedia>
+						</MkA>
 						<div :class="$style.who">
-							<span :class="$style.name">{{ s.displayName || s.handle }}</span>
-							<span :class="$style.muted">@{{ s.handle }}</span>
+							<MkA :to="profilePath(s.handle)" :class="$style.name" data-testid="x-subscription-profile">{{ s.displayName || s.handle }}</MkA>
+							<span :class="[$style.muted, $style.handle]">@{{ s.handle }}</span>
 							<!-- 購読中でも、直近の巡回が失敗していれば新しいポストは入らない。黙って空のままにしない。 -->
 							<span v-if="s.status === 'approved' && s.fetchFailing" :class="$style.failing" data-testid="x-subscription-failing">
 								<i class="ti ti-alert-triangle"></i> いまは新しいポストを取得できていません。自動で取り直します。
@@ -50,9 +54,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script lang="ts" setup>
 import { onMounted, ref } from 'vue';
-import { api, XMirrorApiError } from './api.js';
+import XMedia from './XMedia.vue';
+import { api, profilePath, XMirrorApiError } from './api.js';
 import type { Policy, Subscription } from './api.js';
-import { MkLoading, PageWithHeader, definePage } from '@/plugin-api.js';
+import { MkA, MkLoading, PageWithHeader, definePage } from '@/plugin-api.js';
 
 type Me = { subscriptions: Subscription[]; maxSubscriptions: number; mode: 'approval' | 'open'; externalFetchEnabled: boolean; policy: Policy };
 
@@ -63,8 +68,9 @@ const errorLabel: Record<string, string> = {
 	ACCOUNT_REJECTED: 'このアカウントは購読できません。',
 	INVALID_REQUEST: 'ユーザー名の形式が正しくありません。',
 	ACCOUNT_BLOCKED: 'このアカウントは、モデレーターが取得を止めています。',
-	NO_SUCH_ACCOUNT: 'このユーザー名のアカウントは、Xにありません。',
-	FETCH_UNAVAILABLE: 'いまはアカウントを確かめられません。しばらくしてからやり直してください。',
+	// FxTwitter は実在するアカウントにも一時的に404を返すので、「無い」とは言い切らない (#96)。
+	NO_SUCH_ACCOUNT: 'いまはこのアカウントを購読できませんでした。Xが一時的に答えないことがあるので、しばらく経ってから購読し直してください。',
+	FETCH_UNAVAILABLE: 'いまはこのアカウントを購読できませんでした。Xが一時的に答えないことがあるので、しばらく経ってから購読し直してください。',
 	NOT_ALLOWED_BY_ROLE: 'あなたのロールでは、Xアカウントを購読できません。',
 };
 
@@ -174,13 +180,30 @@ definePage(() => ({ title: 'Xの購読', icon: 'ti ti-brand-x' }));
 	flex: 1;
 	min-width: 0;
 	display: flex;
-	flex-wrap: wrap;
-	gap: 6px;
-	align-items: baseline;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.avatar {
+	display: block;
+	flex-shrink: 0;
+	align-self: flex-start;
+	width: 40px;
+	height: 40px;
+	overflow: clip;
+	border-radius: 50%;
+}
+
+.name,
+.handle {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .name {
 	font-weight: bold;
+	color: inherit;
 }
 
 .muted {
@@ -189,7 +212,6 @@ definePage(() => ({ title: 'Xの購読', icon: 'ti ti-brand-x' }));
 }
 
 .failing {
-	flex-basis: 100%;
 	font-size: 0.85em;
 	color: var(--MI_THEME-warn);
 }

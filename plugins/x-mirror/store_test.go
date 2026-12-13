@@ -417,3 +417,55 @@ func TestCatchupWaitsForTheMinimumGap(t *testing.T) {
 		t.Fatalf("due after the gap = %+v, %v", due, err)
 	}
 }
+
+// 購読の一覧には、保存したプロフィールのアイコンを、同一オリジンのプロキシの
+// パスで添える (#96)。プロフィールを保存していないアカウントには添えない。
+func TestSubscriptionsCarryTheStoredAvatar(t *testing.T) {
+	s := newStore(migratedDB(t))
+	ctx := context.Background()
+	now := time.Now()
+	approvedAccount(t, s, "alice", nil, "u1")
+	approvedAccount(t, s, "bob", nil, "u1")
+	if err := s.SaveProfile(ctx, xid("alice"), "alice", &profile{ID: xid("alice"), ScreenName: "alice", AvatarURL: "https://pbs.twimg.com/profile_images/1/a_normal.jpg"}, "ok", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveProfile(ctx, xid("bob"), "bob", &profile{ID: xid("bob"), ScreenName: "bob"}, "ok", "", now); err != nil {
+		t.Fatal(err)
+	}
+	subs, err := s.Subscriptions(ctx, "u1")
+	if err != nil || len(subs) != 2 {
+		t.Fatalf("subscriptions = %+v, %v", subs, err)
+	}
+	avatars := map[string]string{}
+	for _, sub := range subs {
+		avatars[sub.Handle] = sub.AvatarURL
+	}
+	if avatars["alice"] != "/api/plugin/x-mirror/profile-media/"+xid("alice")+"/avatar" || avatars["bob"] != "" {
+		t.Fatalf("avatars = %v", avatars)
+	}
+
+	// 改名しても、購読は ID で持つので同じ行のまま、今のハンドルで出す。
+	if err := s.LearnHandle(ctx, xid("alice"), "alice_new", now); err != nil {
+		t.Fatal(err)
+	}
+	subs, err = s.Subscriptions(ctx, "u1")
+	if err != nil || len(subs) != 2 || subs[0].XUserID != xid("alice") || subs[0].Handle != "alice_new" || subs[0].AvatarURL == "" {
+		t.Fatalf("renamed subscription = %+v, %v", subs, err)
+	}
+	if err := s.LearnHandle(ctx, xid("alice"), "alice", now); err != nil {
+		t.Fatal(err)
+	}
+	// 取得を止めたアカウントは、IDで止めても、ハンドルだけで止めてもアイコンを出さない。
+	for _, b := range [][2]string{{xid("alice"), "alice"}, {"", "alice"}} {
+		if err := s.Block(ctx, b[0], b[1], "", "mod", false, now); err != nil {
+			t.Fatal(err)
+		}
+		subs, err = s.Subscriptions(ctx, "u1")
+		if err != nil || len(subs) != 2 || subs[0].Handle != "alice" || subs[0].AvatarURL != "" {
+			t.Fatalf("blocked subscriptions = %+v, %v", subs, err)
+		}
+		if err := s.Unblock(ctx, b[0], b[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

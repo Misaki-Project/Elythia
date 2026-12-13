@@ -49,7 +49,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 			<div :class="$style.body">
 				<!-- 本文は fxtwitter-preview のカードと同じ部品で出す。詳細では全文、一覧では省略する (#91)。 -->
-				<FxRichText v-if="post.text !== ''" :text="post.text" :entities="post.textEntities" :truncate="!detailed" :moreTo="postPath(post.id)" :textClass="$style.text" :moreClass="$style.more"/>
+				<FxRichText v-if="post.text !== ''" :text="post.text" :entities="post.textEntities" :truncate="!detailed" :moreTo="postPath(post.id)" :mentionTo="profilePath" :textClass="$style.text" :moreClass="$style.more"/>
 				<div v-if="post.photos.length > 0 || post.hasVideo" :class="$style.media">
 					<FxMediaGrid :images="images" :videoCount="post.hasVideo ? 1 : 0" :isSensitive="post.sensitive" @open="openPhoto">
 						<template #video>

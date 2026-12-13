@@ -63,6 +63,20 @@ func (srv *server) profileAccount(ctx context.Context, handle string, now time.T
 	}
 }
 
+// staleProfileOwner returns who used handle last as far as known, without
+// asking X. 名前とIDの対応があればそれを使い (「無い」と記録していれば無し)、
+// 対応が無ければ、そのハンドルで保存したプロフィールの持ち主にする。
+func (srv *server) staleProfileOwner(ctx context.Context, handle string) (string, error) {
+	cached, err := srv.store.HandleLookup(ctx, handle)
+	if err != nil {
+		return "", err
+	}
+	if cached != nil {
+		return cached.XUserID, nil
+	}
+	return srv.store.ProfileIDByHandle(ctx, handle)
+}
+
 // profile returns an X account's profile and the viewer's subscription to it.
 //
 // state は ok(取れた)・not_found(X上に無い)・unavailable(まだ一度も取れていない)。
@@ -83,8 +97,26 @@ func (srv *server) profile(req plugin.Request) (any, error) {
 	xUserID, stored, err := srv.profileAccount(ctx, body.Handle, time.Now())
 	switch {
 	case errors.Is(err, errNoSuchAccount):
-		out["state"] = "not_found"
+		// FxTwitter は実在するアカウントにも一時的に404を返すので、404だけで「無い」と
+		// 決めず、「いまは表示できない」にする (#96)。ただし古い中身は出さない。ここに
+		// 来るのは、名前で引けず、前の持ち主がIDで見て別のハンドルを使っていると
+		// 分かったか、前の持ち主を知らないとき。前の持ち主のプロフィールを、この
+		// ハンドルの人として出してしまわないため。
+		out["stale"] = true
+		xUserID = ""
 	case errors.Is(err, errFetchUnavailable):
+		// 取れない (止まっている・聞けない・IDでも確かめられない) あいだは、この
+		// ハンドルの持ち主として最後に分かっている人の保存済みのプロフィールを、古い
+		// 中身として出す。持ち主が分からなければ出さない (#96)。
+		if xUserID, err = srv.staleProfileOwner(ctx, body.Handle); err != nil {
+			return nil, err
+		}
+		if xUserID != "" {
+			if stored, err = srv.store.Profile(ctx, xUserID); err != nil {
+				return nil, err
+			}
+		}
+		out["stale"] = true
 	case err != nil:
 		return nil, err
 	}
@@ -105,7 +137,7 @@ func (srv *server) profile(req plugin.Request) (any, error) {
 	out["xUserId"] = xUserID
 	if stored != nil {
 		out["fetchedAt"] = stored.FetchedAt
-		out["stale"] = stored.LastError != ""
+		out["stale"] = out["stale"] == true || stored.LastError != ""
 		if stored.State == "not_found" {
 			out["state"] = "not_found"
 		} else if stored.Profile != nil {
@@ -224,6 +256,17 @@ func (srv *server) profileMedia(req plugin.Request) (any, error) {
 	stored, err := srv.store.Profile(req.Context(), xUserID)
 	if err != nil {
 		return nil, err
+	}
+	if stored != nil && !req.IsModerator() {
+		// 取得を止めたアカウントの画像は、プロフィールの画面と同じく出さない。
+		// 止めたことも明かさないよう、画像が無いときと同じ404で返す。
+		blocked, err := srv.store.BlockedFor(req.Context(), xUserID, stored.Handle)
+		if err != nil {
+			return nil, err
+		}
+		if blocked != nil {
+			stored = nil
+		}
 	}
 	target := ""
 	if stored != nil && stored.Profile != nil {
