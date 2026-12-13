@@ -174,7 +174,6 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/profile/posts", srv.profilePosts)
 	r.GET("/profile-media/:xUserId/:kind", srv.profileMedia)
 	r.POST("/renote", srv.renote)
-	r.POST("/unrenote", srv.unrenote)
 	r.POST("/local-quotes/prune", srv.pruneQuotes)
 	r.GET("/media/:postId/:kind/:index", srv.media)
 	r.POST("/admin/settings", srv.adminSettings)
@@ -766,33 +765,6 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 		}
 	}
 	return map[string]any{"noteId": created.CreatedNote.ID, "kind": kind, "recorded": recorded}, nil
-}
-
-// unrenote deletes the viewer's renotes of a post (本文がリンクだけのノート)。
-// 本体のノートの「リノート解除」と同じく、自分のリノートをすべて消す (#93)。
-// 記録はノートの削除の知らせで消えるが、届かないこともあるので、ここでも消す。
-func (srv *server) unrenote(req plugin.Request) (any, error) {
-	if _, err := allow(req, canAny, "x-mirror"); err != nil {
-		return nil, err
-	}
-	id, err := bindPostID(req)
-	if err != nil {
-		return nil, err
-	}
-	notes, err := srv.store.MyRenotes(req.Context(), req.UserID(), id)
-	if err != nil {
-		return nil, err
-	}
-	for _, noteID := range notes {
-		if _, err := srv.api.AsUser(req.UserID()).Call(req.Context(), "notes/delete", map[string]any{"noteId": noteID}); err != nil {
-			var apiErr *plugin.APIError
-			// 既に消えたノートは、記録だけ消す。
-			if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadRequest {
-				return nil, err
-			}
-		}
-	}
-	return map[string]any{"deleted": len(notes)}, srv.store.ForgetLocalQuotes(req.Context(), notes)
 }
 
 // smallImage returns the small rendition of a pbs.twimg.com image (name=small)。
