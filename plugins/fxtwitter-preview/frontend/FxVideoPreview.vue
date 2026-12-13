@@ -33,6 +33,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api, apiSession, fetchPluginResource, openPluginMedia } from './api.js';
+import { isYouTubeVideoId, openYouTubePlayer } from '@/plugin-api.js';
 import type { PreviewContext, PluginMediaItem } from '@/plugin-api.js';
 import type { PublicVideo } from './api.js';
 import { loadPreview } from './preview-loader.js';
@@ -83,7 +84,10 @@ const postHref = computed(() => /^[0-9]{2,20}$/.test(props.contentPostId) ? `htt
 const sourceLinkLabel = computed(() => props.target === 'quote' ? 'Xで引用投稿を開く' : 'Xで投稿を開く');
 const canAccess = computed(() => props.context.revealed && props.context.active && props.revealed && sourceNoteId.value != null);
 const canLoad = computed(() => canAccess.value && props.context.inViewport);
-const canPlay = computed(() => canLoad.value && activeVideo.value.provider === 'x' && activeVideo.value.playbackAvailable === true && activeVideo.value.playbackUrl != null);
+// YouTube の動画は、押したときだけ本体の前面の再生画面で開く (#89)。それまで
+// YouTube へは通信しない。サーバーは officialEmbed のときだけ ID を送る。
+const youTubeVideoId = computed(() => activeVideo.value.provider === 'youtube' && isYouTubeVideoId(activeVideo.value.providerVideoId) ? activeVideo.value.providerVideoId : null);
+const canPlay = computed(() => canLoad.value && (youTubeVideoId.value != null || (activeVideo.value.provider === 'x' && activeVideo.value.playbackAvailable === true && activeVideo.value.playbackUrl != null)));
 const durationLabel = computed(() => formatDuration(activeVideo.value.durationMs));
 
 function formatDuration(value?: number): string | null {
@@ -133,7 +137,7 @@ async function loadPoster(): Promise<void> {
 		// authenticated poster route. Arbitrary poster URLs stay rejected.
 		const code = (error as { code?: unknown } | null)?.code;
 		const status = (error as { status?: unknown } | null)?.status;
-		if (status === 409 && code === 'PRIVATE_MEDIA_ONLY' && props.video.provider === 'external' && canLoad.value && !controller.signal.aborted) {
+		if (status === 409 && code === 'PRIVATE_MEDIA_ONLY' && (props.video.provider === 'external' || props.video.provider === 'youtube') && canLoad.value && !controller.signal.aborted) {
 			try {
 				const response = await fetchPluginResource(`${source.pathname}${source.search}`, { method: 'GET', cache: 'no-store', signal: controller.signal });
 				const mime = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
@@ -161,6 +165,11 @@ function validatePlaybackUrl(value: unknown, noteId: string): string {
 }
 
 async function play(): Promise<void> {
+	if (youTubeVideoId.value != null) {
+		// ボタンは見せていないときは押せない (canPlay)。
+		void openYouTubePlayer(youTubeVideoId.value);
+		return;
+	}
 	const noteId = sourceNoteId.value;
 	if (!canPlay.value || noteId == null || activeVideo.value.playbackUrl == null || state.value === 'loading' || terminalError.value) return;
 	const refreshDescriptor = state.value === 'error';

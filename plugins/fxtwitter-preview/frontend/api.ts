@@ -65,7 +65,8 @@ export type Capabilities = {
 };
 
 export type PublicVideo = {
-	provider: 'x' | 'external';
+	// youtube は officialEmbed のときだけ来る。providerVideoId が動画の ID (#89)。
+	provider: 'x' | 'external' | 'youtube';
 	providerVideoId?: string;
 	mediaIdentity?: string;
 	posterUrl?: string;

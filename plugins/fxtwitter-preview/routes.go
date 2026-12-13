@@ -472,10 +472,11 @@ func publicEntryForMode(entry *CacheEntry, noteID, videoPlaybackMode string) *Ca
 	if videoPlaybackMode == "nativeProxy" {
 		playbackToken = entry.PlaybackToken
 	}
-	post.Videos = rewriteVideoMetadata(post.Videos, post.ID, "main", noteID, playbackToken)
+	post.Videos = rewriteVideoMetadata(post.Videos, post.ID, "main", noteID, playbackToken, videoPlaybackMode)
 	if post.Video != nil {
 		video := *post.Video
 		video.PosterURL = mediaPath(post.ID, "poster", 0, noteID)
+		retireYouTube(&video.Provider, &video.ProviderVideoID, videoPlaybackMode)
 		if videoPlaybackMode == "nativeProxy" {
 			video.EmbedToken = ""
 			video.EmbedExpiresAt = nil
@@ -492,10 +493,11 @@ func publicEntryForMode(entry *CacheEntry, noteID, videoPlaybackMode string) *Ca
 		for i := range quote.Images {
 			quote.Images[i].URL = mediaPath(post.ID, "quote-image", i, noteID)
 		}
-		quote.Videos = rewriteVideoMetadata(quote.Videos, post.ID, "quote", noteID, playbackToken)
+		quote.Videos = rewriteVideoMetadata(quote.Videos, post.ID, "quote", noteID, playbackToken, videoPlaybackMode)
 		if post.Quote.Video != nil {
 			video := *post.Quote.Video
 			video.PosterURL = mediaPath(post.ID, "quote-poster", 0, noteID)
+			retireYouTube(&video.Provider, &video.ProviderVideoID, videoPlaybackMode)
 			if videoPlaybackMode == "nativeProxy" {
 				video.EmbedToken = ""
 				video.EmbedExpiresAt = nil
@@ -511,10 +513,19 @@ func publicEntryForMode(entry *CacheEntry, noteID, videoPlaybackMode string) *Ca
 	return &copyEntry
 }
 
-func rewriteVideoMetadata(videos []PublicVideoMetadata, postID, target, noteID, token string) []PublicVideoMetadata {
+// retireYouTube hides the YouTube video ID unless the operator chose
+// officialEmbed (#89)。ほかの設定では、ほかの外部の動画と同じくサムネイルだけを出す。
+func retireYouTube(provider, videoID *string, videoPlaybackMode string) {
+	if *provider == "youtube" && (videoPlaybackMode != "officialEmbed" || !youtubeVideoIDPattern.MatchString(*videoID)) {
+		*provider, *videoID = "external", ""
+	}
+}
+
+func rewriteVideoMetadata(videos []PublicVideoMetadata, postID, target, noteID, token, videoPlaybackMode string) []PublicVideoMetadata {
 	result := append([]PublicVideoMetadata(nil), videos...)
 	for i := range result {
 		result[i].PosterURL = mediaPath(postID, videoPosterKind(target), i, noteID)
+		retireYouTube(&result[i].Provider, &result[i].ProviderVideoID, videoPlaybackMode)
 		result[i].PlaybackURL = ""
 		if result[i].Provider == "x" && result[i].PlaybackAvailable && token != "" {
 			result[i].PlaybackURL = videoPlaybackPath(postID, target, i, noteID, token)

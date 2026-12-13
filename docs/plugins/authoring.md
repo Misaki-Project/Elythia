@@ -1103,6 +1103,10 @@ provideReactionTarget({ create: async reaction => {}, delete: async () => {}, us
 を返す。投稿しなければ空の配列。`NoteEvents`の知らせは応答の後に別に動くので、
 投稿したノートを画面へすぐ出したいときは、読み直さずにこの戻り値を使う。
 
+YouTube の動画は`openYouTubePlayer(videoId, title?)`で、本体の前面の再生画面で開く (#89)。
+外を押すか Esc で閉じ、閉じたらプレイヤーごと外すので再生も止まる。11文字の動画の ID で
+なければ何もせず`false`を返す。ID の形は`isYouTubeVideoId`で確かめられる。
+
 確かめと入力も、プラグインの画面の中にダイアログを作らず、本体のダイアログで聞く (#94)。
 `confirm({ title, text, okText })`は本体の確認のダイアログを出し、受けたら`true`を返す。
 `form(title, fields)`は本体のフォームのダイアログを出し、答えを項目のキーで返す

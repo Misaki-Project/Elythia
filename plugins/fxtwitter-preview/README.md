@@ -62,9 +62,11 @@ migration 7 は、429 を受けたときの全体の停止を覚える `fetch_pa
 
 `nativeProxy` では main/quote の各 X video に poster と個別の再生操作を表示し、選んだ1件だけを認証済み same-origin `GET /media/video/:postId/:target/:index` から Blob として読み込みます。各要求で login、checked role policy、note ACL と正確な status link、cache token/expiry、現在の target/index descriptor を取得前後に再検証します。upstream は固定 `video.twimg.com` HTTPS host、redirectなし、MP4 MIME/FTYP検証、32 MiB上限です。応答は `private, no-store` で、write deadline は2分です。raw video CDN URL は public DTO に含めません。
 
-`officialEmbed` はクリック後の認証済み `POST /embed/shell` で完全投稿の `https://platform.twitter.com/embed/index.html` URL を発行します。post ID、cache-bound token、有効期限、引用 target、theme/lang、per-click nonce を検証し、note ACL を再確認します。`linkOnly` は embed と native playback capability を公開しません。元の `Tweet.html` 動画専用 presentation と YouTube player は使わず、既存 cache の YouTube descriptor も capability として拒否します。
+`officialEmbed` はクリック後の認証済み `POST /embed/shell` で完全投稿の `https://platform.twitter.com/embed/index.html` URL を発行します。post ID、cache-bound token、有効期限、引用 target、theme/lang、per-click nonce を検証し、note ACL を再確認します。`linkOnly` は embed と native playback capability を公開しません。元の `Tweet.html` 動画専用 presentation は使いません。
 
-外部 video provider は poster と元の X 投稿リンクへの fallback に留めます。`linkOnly` は embed 発行を止めます。frontend は detail/CW reveal/active/viewport gate、mount/abort の cleanup、source-link UI を持ちます。動画モード省略時は `officialEmbed` ですが、外部取得の既定は OFF です。初回手順では `linkOnly` を明示し、公式 iframe は運営者が後で許可してもクリック後だけ読み込みます。
+投稿に YouTube の動画が付いているとき、`officialEmbed` ではサムネイルを出しておき、押したときだけ本体の前面の再生画面 (`openYouTubePlayer`) で `youtube-nocookie.com` のプレイヤーを開きます (#89)。外を押すか Esc で閉じ、プレイヤーごと外すので再生も止まります。押すまでは YouTube へ通信しません。サーバーが公開するのは URL から取り出した11文字の動画の ID だけで、再生リストや時刻などは持ちません。FxTwitter の応答に再生時間が無いので、時間は出しません。`nativeProxy` と `linkOnly` では、ほかの外部の動画と同じくサムネイルだけを出します。古い cache にある embed token 付きの YouTube descriptor は、今までどおり capability として拒否します。
+
+YouTube 以外の外部 video provider は poster と元の X 投稿リンクへの fallback に留めます。`linkOnly` は embed 発行を止めます。frontend は detail/CW reveal/active/viewport gate、mount/abort の cleanup、source-link UI を持ちます。動画モード省略時は `officialEmbed` ですが、外部取得の既定は OFF です。初回手順では `linkOnly` を明示し、公式 iframe は運営者が後で許可してもクリック後だけ読み込みます。
 
 ## 検証
 
