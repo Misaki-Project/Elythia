@@ -118,7 +118,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import FxMediaGrid from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import FxRichText from '../../fxtwitter-preview/frontend/FxRichText.vue';
 import XMedia from './XMedia.vue';
-import { XMirrorApiError, api, fetchMediaBlob, formatCount, openMedia, postPath, profilePath, viewer, xRenoteVisibility } from './api.js';
+import { XMirrorApiError, api, fetchMediaBlob, formatCount, linkedPostIds, openMedia, postPath, profilePath, viewer, xRenoteVisibility } from './api.js';
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import type { LocalReactions, XPost } from './api.js';
 import type { MenuItem } from '@/plugin-api.js';
@@ -324,9 +324,9 @@ async function renote(): Promise<void> {
 async function quote(): Promise<void> {
 	const posted = await openPostForm({ initialText: `\n\n${props.post.url}` });
 	// サーバーの記録は投稿の後に別に動くので、読み直さずに投稿したノートを先に出す。
-	// このポストのURLを含むノートは、公開範囲によらず記録される。数に入れるのは
+	// このポストへのリンクを含むノートは、公開範囲によらず記録される。数に入れるのは
 	// サーバーと同じく、ダイレクト以外 (#102)。
-	const linked = posted.filter(n => (n.text ?? '').includes(props.post.url));
+	const linked = posted.filter(n => linkedPostIds(n.text ?? '').includes(props.post.id));
 	let counted = 0;
 	for (const n of linked) {
 		const isCounted = n.visibility !== 'specified';
