@@ -49,6 +49,10 @@ export default definePlugin({
 			key: 'reposts',
 			label: 'リポスト',
 			options: [{ value: 'show', label: '表示する' }, { value: 'hide', label: '表示しない' }],
+		}, {
+			key: 'replies',
+			label: '返信',
+			options: [{ value: 'show', label: '表示する' }, { value: 'hide', label: '表示しない' }],
 		}],
 		// Xのタイムラインはノートを書く場所ではないので、上の投稿フォームを出さない (#94)。
 		postForm: false,

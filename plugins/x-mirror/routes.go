@@ -463,6 +463,8 @@ func (srv *server) timeline(req plugin.Request) (any, error) {
 		Limit   int    `json:"limit"`
 		// Reposts は show か hide (省くと show)。タイムラインの設定で選ぶ (#94)。
 		Reposts string `json:"reposts"`
+		// Replies は show か hide (省くと show)。リポストされた返信も含めて外す。
+		Replies string `json:"replies"`
 	}
 	if err := plugin.BindStrict(req, &body); err != nil {
 		return nil, badRequest("invalid timeline request")
@@ -473,13 +475,16 @@ func (srv *server) timeline(req plugin.Request) (any, error) {
 	if body.Reposts != "" && body.Reposts != "show" && body.Reposts != "hide" {
 		return nil, badRequest("reposts must be show or hide")
 	}
+	if body.Replies != "" && body.Replies != "show" && body.Replies != "hide" {
+		return nil, badRequest("replies must be show or hide")
+	}
 	if !validListCursor(body.UntilID) {
 		return nil, badRequest("invalid untilId")
 	}
 	if body.Limit <= 0 || body.Limit > pageLimit {
 		body.Limit = 20
 	}
-	posts, err := srv.store.Timeline(req.Context(), timelineQuery{UserID: req.UserID(), Subscribed: body.Scope == "subscribed", HideReposts: body.Reposts == "hide", UntilID: body.UntilID, Limit: body.Limit})
+	posts, err := srv.store.Timeline(req.Context(), timelineQuery{UserID: req.UserID(), Subscribed: body.Scope == "subscribed", HideReposts: body.Reposts == "hide", HideReplies: body.Replies == "hide", UntilID: body.UntilID, Limit: body.Limit})
 	if err != nil {
 		return nil, err
 	}

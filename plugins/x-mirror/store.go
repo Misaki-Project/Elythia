@@ -471,6 +471,8 @@ type timelineQuery struct {
 	Subscribed bool
 	// HideReposts leaves the reposts out (タイムラインの設定で選ぶ。#94)。
 	HideReposts bool
+	// HideReplies leaves the replies out, reposted ones too (タイムラインの設定で選ぶ)。
+	HideReplies bool
 	UntilID     string
 	Limit       int
 }
@@ -486,6 +488,7 @@ func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]storedPost, er
 		JOIN xm_account a ON a.x_user_id = p.owner_id AND a.status = 'approved'
 		WHERE p.in_timeline AND p.state = 'visible' AND NOT p.content_purged
 		  AND (NOT $2 OR EXISTS (SELECT 1 FROM xm_subscription s WHERE s.user_id = $1 AND s.x_user_id = p.owner_id))
+		  AND (NOT $4 OR p.reply_to_post_id IS NULL)
 		UNION ALL
 		SELECT `+repostKeySQL+`, r.post_id, r.reposted_at, r.reposter_id
 		FROM xm_repost r
@@ -497,7 +500,8 @@ func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]storedPost, er
 		  AND NOT EXISTS (SELECT 1 FROM xm_block b WHERE b.x_user_id = r.reposter_id)
 		  AND (NOT $2 OR EXISTS (SELECT 1 FROM xm_subscription s WHERE s.user_id = $1 AND s.x_user_id = r.reposter_id))
 		  AND NOT $3
-	`, q.UntilID, q.Limit, q.UserID, q.Subscribed, q.HideReposts)
+		  AND (NOT $4 OR p.reply_to_post_id IS NULL)
+	`, q.UntilID, q.Limit, q.UserID, q.Subscribed, q.HideReposts, q.HideReplies)
 }
 
 // repostKeySQL is the list key of a repost (xm_repost r).
