@@ -222,6 +222,10 @@ func TestLocalQuotesListsVisibleNotesNewestFirst(t *testing.T) {
 	if ids, _, _ = page(plugintest.Request{UserID: "u1", Body: `{"postId":"1001","kind":"renote","limit":5}`}); !reflect.DeepEqual(ids, []string{"n10"}) {
 		t.Fatalf("renotes = %v", ids)
 	}
+	// ulid の ID (大文字) も続きの起点にできる。
+	if ids, _, _ = page(plugintest.Request{UserID: "u1", Body: `{"postId":"1001","kind":"quote","limit":5,"untilId":"01JF0Z"}`}); len(ids) != 0 {
+		t.Fatalf("notes before an uppercase cursor = %v", ids)
+	}
 
 	// 非表示のポストの反応はモデレーターにだけ返し、ほかの人には無いポストと同じに答える。
 	if _, err := e.store.db.ExecContext(ctx, `UPDATE xm_post SET state = 'hidden' WHERE post_id = '1001'`); err != nil {

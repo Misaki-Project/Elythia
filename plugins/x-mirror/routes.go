@@ -590,8 +590,9 @@ func (srv *server) reactions(req plugin.Request) (any, error) {
 
 const maxRelatedPosts = 40
 
-// noteIDPattern is the shape of an Elythia note ID (aidx などの小文字英数字)。
-var noteIDPattern = regexp.MustCompile(`^[0-9a-z]{1,32}$`)
+// noteIDPattern is the shape of an Elythia note ID. 設定の id によって、aid / aidx /
+// meid / objectid は小文字、ulid は大文字の英数字になる。
+var noteIDPattern = regexp.MustCompile(`^[0-9A-Za-z]{1,32}$`)
 
 // maxQuoteScan bounds the records one /local-quotes request reads. 見ている人に
 // 見えないノートが続いても、1回で読む数はここまでにし、続きは次の呼び出しに回す。
