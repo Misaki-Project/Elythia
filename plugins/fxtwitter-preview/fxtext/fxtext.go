@@ -273,7 +273,9 @@ var hashtagPattern = regexp.MustCompile(`(?:^|[^\p{L}\p{M}\p{N}_&/#＃])([#＃])
 
 // urlSpan is a URL written in the text without a facet. その中の # はURLの一部
 // (https://example.com/a#b の #b) なので、ハッシュタグとして拾わない。
-var urlSpan = regexp.MustCompile(`https?://[^\s]+`)
+// 日本語の文では、URLの直後に空白を置かずに句読点や括弧が続くので、そこで止める
+// (URLの中のそれらの文字は、ふつうはエンコードされている)。
+var urlSpan = regexp.MustCompile(`https?://[^\s<>"'「」『』（）【】。、！？]+`)
 
 // addURLs links the http(s) URLs written in a text that came without facets
 // (entities はURLを含まない)。
@@ -284,7 +286,7 @@ func addURLs(text string, entities []Entity) []Entity {
 	}
 	out := append([]Entity(nil), entities...)
 	for _, m := range spans {
-		raw := text[m[0]:m[1]]
+		raw := trimTrailingProse(text[m[0]:m[1]])
 		href := SafeHTTPURL(raw)
 		if href == "" {
 			continue
@@ -294,6 +296,27 @@ func addURLs(text string, entities []Entity) []Entity {
 		out = append(out, Entity{Kind: "url", Start: start, End: end, Href: href, Display: raw})
 	}
 	return out
+}
+
+// trailingProse is the sentence punctuation that may follow a URL in prose
+// (「…/status/1。」の「。」など)。リンクの先には含めず、本文の文字として残す。
+const trailingProse = ".,!?;:。、！？；：…】』」"
+
+// trimTrailingProse drops the prose punctuation at the end of a URL. 閉じ括弧は、
+// URL の中に対になる開き括弧が無いときだけ外す (Wikipedia の「…_(曖昧さ回避)」などを残す)。
+func trimTrailingProse(raw string) string {
+	for {
+		trimmed := strings.TrimRight(raw, trailingProse)
+		for _, pair := range [][2]string{{"(", ")"}, {"（", "）"}, {"[", "]"}} {
+			if strings.HasSuffix(trimmed, pair[1]) && strings.Count(trimmed, pair[0]) < strings.Count(trimmed, pair[1]) {
+				trimmed = strings.TrimSuffix(trimmed, pair[1])
+			}
+		}
+		if trimmed == raw {
+			return raw
+		}
+		raw = trimmed
+	}
 }
 
 func addHashtags(text string, entities []Entity) []Entity {
