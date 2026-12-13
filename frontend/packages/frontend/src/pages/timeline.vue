@@ -252,7 +252,7 @@ const headerActions = computed<PageHeaderItem[]>(() => {
 			// 投稿フォームの切り替えだけを出す。投稿フォームを出さないタイムラインでは切り替えも出さない。
 			if (pluginTimeline.value != null) {
 				const tl = pluginTimeline.value;
-				menuItems.push(...pluginTimelineSettingItems(tl, pluginTlSaved.value, setPluginTlSetting));
+				menuItems.push(...pluginTimelineSettingItems(tl, () => pluginTlSaved.value, setPluginTlSetting));
 				if (tl.postForm !== false) {
 					if (menuItems.length > 0) menuItems.push({ type: 'divider' });
 					menuItems.push({
