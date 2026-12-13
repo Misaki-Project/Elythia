@@ -4,7 +4,8 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import { defineComponent } from 'vue';
+import { defineComponent, ref, unref } from 'vue';
+import type { Ref } from 'vue';
 import {
 	collectTimelines,
 	isPluginTimelineId,
@@ -79,14 +80,20 @@ describe('plugin timelines (#75)', () => {
 			settings: [{ key: 'reposts', label: 'リポスト', options: [{ value: 'show', label: '表示する' }, { value: 'hide', label: '表示しない' }] }],
 		});
 		const set: [string, string][] = [];
-		const items = pluginTimelineSettingItems(tl, { reposts: 'hide' }, (k, v) => set.push([k, v]));
+		const saved = ref<Record<string, string>>({ reposts: 'hide' });
+		const items = pluginTimelineSettingItems(tl, () => saved.value, (k, v) => {
+			set.push([k, v]);
+			saved.value = { ...saved.value, [k]: v };
+		});
 		expect(items).toHaveLength(1);
-		const parent = items[0] as { type: string; text: string; children: { text: string; active: boolean; action: () => void }[] };
+		const parent = items[0] as { type: string; text: string; children: { text: string; active: Ref<boolean>; action: () => void }[] };
 		expect(parent.type).toBe('parent');
 		expect(parent.text).toBe('リポスト');
-		expect(parent.children.map(c => [c.text, c.active])).toEqual([['表示する', false], ['表示しない', true]]);
+		expect(parent.children.map(c => [c.text, unref(c.active)])).toEqual([['表示する', false], ['表示しない', true]]);
 		parent.children[0].action();
 		expect(set).toEqual([['reposts', 'show']]);
-		expect(pluginTimelineSettingItems(timeline('plain'), undefined, () => {})).toEqual([]);
+		// メニューを開いたまま、印が選んだ方へ移る (閉じなくても選び直せる)。
+		expect(parent.children.map(c => unref(c.active))).toEqual([true, false]);
+		expect(pluginTimelineSettingItems(timeline('plain'), () => undefined, () => {})).toEqual([]);
 	});
 });

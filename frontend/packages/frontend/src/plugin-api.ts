@@ -1064,15 +1064,18 @@ export function timelineSettings(tl: PluginTimeline, saved: Record<string, strin
  * settings (#94). 設定ごとに、選択肢を並べた子メニューを作る。デッキではカラムの
  * 設定から選ぶ値を、タブではここから選ぶ。
  */
-export function pluginTimelineSettingItems(tl: PluginTimeline, saved: Record<string, string> | undefined, set: (key: string, value: string) => void): MenuItem[] {
-	const current = timelineSettings(tl, saved);
+export function pluginTimelineSettingItems(tl: PluginTimeline, saved: () => Record<string, string> | undefined, set: (key: string, value: string) => void): MenuItem[] {
+	// 印は、メニューを開いたままでも選び直した値に付け替える (本体のメニューと同じく
+	// computed で渡す)。開いたときの値で固めると、選び直した後も古い方に印が残り、
+	// 印の付いた項目は押せないので元に戻せなくなる。
+	const current = computed(() => timelineSettings(tl, saved()));
 	return (tl.settings ?? []).map(setting => ({
 		type: 'parent' as const,
 		text: setting.label,
 		children: setting.options.map(option => ({
 			type: 'radioOption' as const,
 			text: option.label,
-			active: current[setting.key] === option.value,
+			active: computed(() => current.value[setting.key] === option.value),
 			action: () => set(setting.key, option.value),
 		})),
 	}));
