@@ -213,7 +213,7 @@ func TestLocalQuotesListsVisibleNotesNewestFirst(t *testing.T) {
 		t.Fatalf("counts after reading as fan = %v", counts)
 	}
 	for _, shown := range e.api.shown {
-		if !strings.HasPrefix(shown, "fan:") && !strings.HasPrefix(shown, "u1:") {
+		if !strings.HasPrefix(shown, "fan:") && !strings.HasPrefix(shown, "u1:") && !strings.HasPrefix(shown, "mod:") {
 			t.Fatalf("a note was read as someone else: %s", shown)
 		}
 	}
@@ -221,6 +221,21 @@ func TestLocalQuotesListsVisibleNotesNewestFirst(t *testing.T) {
 	wantStatus(t, err, http.StatusUnauthorized)
 	if ids, _, _ = page(plugintest.Request{UserID: "u1", Body: `{"postId":"1001","kind":"renote","limit":5}`}); !reflect.DeepEqual(ids, []string{"n10"}) {
 		t.Fatalf("renotes = %v", ids)
+	}
+
+	// 非表示のポストの反応はモデレーターにだけ返し、ほかの人には無いポストと同じに答える。
+	if _, err := e.store.db.ExecContext(ctx, `UPDATE xm_post SET state = 'hidden' WHERE post_id = '1001'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.do(t, "POST /local-quotes", plugintest.Request{UserID: "u1", Body: `{"postId":"1001","kind":"renote","limit":5}`})
+	wantStatus(t, err, http.StatusNotFound)
+	if ids, _, _ = page(plugintest.Request{UserID: "mod", Moderator: true, Body: `{"postId":"1001","kind":"renote","limit":5}`}); !reflect.DeepEqual(ids, []string{"n10"}) {
+		t.Fatalf("a moderator sees %v", ids)
+	}
+	_, err = e.do(t, "POST /local-quotes", plugintest.Request{UserID: "u1", Body: `{"postId":"4242","kind":"quote","limit":5}`})
+	wantStatus(t, err, http.StatusNotFound)
+	if _, err := e.store.db.ExecContext(ctx, `UPDATE xm_post SET state = 'visible' WHERE post_id = '1001'`); err != nil {
+		t.Fatal(err)
 	}
 
 	// 本体が失敗したら、記録を残して失敗を返す。

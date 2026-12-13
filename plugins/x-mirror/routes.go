@@ -618,6 +618,15 @@ func (srv *server) localQuotes(req plugin.Request) (any, error) {
 		return nil, badRequest("invalid local quotes")
 	}
 	ctx := req.Context()
+	// 詳細と同じく、非表示・削除済みのポストの反応はモデレーターにだけ見せる。
+	// ほかの人には、保存していないポストと同じに答える (非表示であることも伝えない)。
+	stored, err := srv.store.Post(ctx, body.PostID)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil || (stored.State != "visible" && !req.IsModerator()) {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "post not found", "NO_SUCH_POST")
+	}
 	// 詳細はログインした人だけが開ける (canPost)。
 	caller := srv.api.AsUser(req.UserID())
 	notes := []json.RawMessage{}
