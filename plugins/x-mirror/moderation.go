@@ -260,11 +260,7 @@ func (srv *server) refetchPurged(ctx context.Context, postID string) error {
 
 // mediaCount is how many photos and videos the post has (動画は 1 件まで持つ)。
 func mediaCount(p post) int {
-	n := len(p.Photos)
-	if p.HasVideo {
-		n++
-	}
-	return n
+	return len(p.Photos) + len(p.videos())
 }
 
 // modlog records a moderator action in the host's moderation log.

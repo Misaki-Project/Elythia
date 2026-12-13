@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -190,9 +191,8 @@ func seedTimeline(t *testing.T, e routeEnv) {
 	reply := testPost("alice", "1001", now)
 	reply.ReplyToID, reply.ReplyToHandle, reply.QuoteID = "900", "bob", "800"
 	reply.Photos = []photo{{URL: "https://pbs.twimg.com/media/a.jpg"}}
-	reply.VideoThumb = "https://pbs.twimg.com/media/v.jpg"
-	reply.VideoSource = "https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/v.mp4"
-	reply.VideoDurationMS = 12300
+	reply.HasVideo = true
+	reply.Videos = []video{{Thumb: "https://pbs.twimg.com/media/v.jpg", Source: "https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/v.mp4", DurationMS: 12300}}
 	for _, p := range []struct {
 		handle string
 		post   post
@@ -499,13 +499,13 @@ func TestVideoRelayFollowsTheLendersPlaybackMode(t *testing.T) {
 	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u1", Params: map[string]string{"postId": "x"}})
 	wantStatus(t, err, http.StatusBadRequest)
 	// 動画でない応答は返さない。
-	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET payload = jsonb_set(payload, '{videoSource}', '"https://video.twimg.com/html/v.mp4"') WHERE post_id = '1001'`); err != nil {
+	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET payload = jsonb_set(payload, '{videos,0,source}', '"https://video.twimg.com/html/v.mp4"') WHERE post_id = '1001'`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u2", Params: map[string]string{"postId": "1001"}})
 	wantStatus(t, err, http.StatusBadGateway)
 	// MP4 でない中身も返さない。断ったときは枠を放す。
-	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET payload = jsonb_set(payload, '{videoSource}', '"https://video.twimg.com/junk/v.mp4"') WHERE post_id = '1001'`); err != nil {
+	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET payload = jsonb_set(payload, '{videos,0,source}', '"https://video.twimg.com/junk/v.mp4"') WHERE post_id = '1001'`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u4", Params: map[string]string{"postId": "1001"}})
@@ -514,7 +514,7 @@ func TestVideoRelayFollowsTheLendersPlaybackMode(t *testing.T) {
 		t.Fatalf("relays running after a refused video = %d", n)
 	}
 	// 非表示のポストはモデレーターにだけ。
-	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET state = 'hidden', payload = jsonb_set(payload, '{videoSource}', '"https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/v.mp4"') WHERE post_id = '1001'`); err != nil {
+	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET state = 'hidden', payload = jsonb_set(payload, '{videos,0,source}', '"https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/v.mp4"') WHERE post_id = '1001'`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u3", Params: map[string]string{"postId": "1001"}})
@@ -891,5 +891,139 @@ func TestPostsFollowTheAuthorsRenames(t *testing.T) {
 	detail := e.call(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"1001"}`})
 	if detail["post"].(map[string]any)["author"].(map[string]any)["screenName"] != "alice_new" {
 		t.Fatalf("detail author = %v", detail["post"])
+	}
+}
+
+// videosOpt gives a status n videos (fxtwitter の media.videos の形)。
+func videosOpt(n int) statusOpt {
+	return func(m map[string]any) {
+		var vs []any
+		for i := 1; i <= n; i++ {
+			src := fmt.Sprintf("https://video.twimg.com/ext_tw_video/%d/pu/vid/720x1280/v.mp4", i)
+			vs = append(vs, map[string]any{
+				"url": src, "thumbnail_url": fmt.Sprintf("https://pbs.twimg.com/thumb%d.jpg", i), "duration": float64(i) + 0.5,
+				"formats": []any{map[string]any{"url": src, "container": "mp4", "codec": "h264", "bitrate": 832000}},
+			})
+		}
+		m["media"] = map[string]any{"videos": vs}
+	}
+}
+
+// 動画は fxtwitter-preview と同じく複数持ち (4本まで)、それぞれを中継する。
+// 古い版で保存したポストは、詳細を開いたときと再生するときに取り直す。
+func TestVideosAreAllKeptAndStalePostsAreRefetched(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
+	e.api.videoMode = "nativeProxy"
+	ctx := context.Background()
+	now := time.Now()
+	// 3001: 1本だけを古い形で持つ行。Xでは2本ある。3002: 古い行で、Xから消えた。
+	old := testPost("alice", "3001", now)
+	old.MediaVersion = 0
+	old.HasVideo, old.VideoThumb = true, "https://pbs.twimg.com/thumb1.jpg"
+	gone := testPost("alice", "3002", now)
+	gone.MediaVersion = 0
+	for _, p := range []post{old, gone} {
+		if err := e.store.SavePost(ctx, xid("alice"), p, true, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.x.statuses["3001"] = statusJSON(t, statusMap("alice", "3001", "two videos", videosOpt(5)))
+	show := func(id string) map[string]any {
+		return e.call(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"` + id + `"}`})["post"].(map[string]any)
+	}
+
+	// 一覧では取り直さず、古い行の1本を再生できるものとして出す。
+	tl := e.call(t, "POST /timeline", plugintest.Request{UserID: "u1", Body: `{"scope":"all"}`})["posts"].([]any)
+	for _, p := range tl {
+		if m := p.(map[string]any); m["id"] == "3001" {
+			if vs := m["videos"].([]any); len(vs) != 1 || vs[0].(map[string]any)["available"] != true || vs[0].(map[string]any)["thumb"] != "/api/plugin/x-mirror/media/3001/video/0" {
+				t.Fatalf("stale videos = %v", vs)
+			}
+		}
+	}
+	if n := e.x.count(statusEndpoint + "3001"); n != 0 {
+		t.Fatalf("the timeline fetched %d times", n)
+	}
+
+	// 詳細を開くと取り直し、4本までを持つ。2回目は取り直さない。
+	got := show("3001")
+	vs := got["videos"].([]any)
+	if got["text"] != "two videos" || len(vs) != maxVideos {
+		t.Fatalf("refreshed = %v", got)
+	}
+	for i, v := range vs {
+		m := v.(map[string]any)
+		if m["available"] != true || m["thumb"] != fmt.Sprintf("/api/plugin/x-mirror/media/3001/video/%d", i) || m["durationMs"] != float64(1000*(i+1)+500) || m["source"] != nil {
+			t.Fatalf("video %d = %v", i, m)
+		}
+	}
+	show("3001")
+	if n := e.x.count(statusEndpoint + "3001"); n != 1 {
+		t.Fatalf("status fetched %d times", n)
+	}
+	// 2本目のサムネイルと動画も出せる。範囲の外は無い、形の違う番号は断る。
+	if _, err := e.do(t, "GET /media/:postId/:kind/:index", plugintest.Request{UserID: "u1", Params: map[string]string{"postId": "3001", "kind": "video", "index": "1"}}); err != nil {
+		t.Fatalf("second thumbnail: %v", err)
+	}
+	video := func(user, id, index string) (any, error) {
+		return e.do(t, "GET /video/:postId", plugintest.Request{UserID: user, Params: map[string]string{"postId": id}, Query: map[string]string{"index": index}})
+	}
+	if blob, err := video("u1", "3001", "1"); err != nil || string(blob.(plugin.Blob).Body) != testMP4 {
+		t.Fatalf("second video = %v, %v", blob, err)
+	}
+	if e.x.count("https://video.twimg.com/ext_tw_video/2/") != 1 {
+		t.Fatalf("requests = %v", e.x.requests)
+	}
+	_, err := video("u2", "3001", "x")
+	wantStatus(t, err, http.StatusBadRequest)
+	_, err = video("u2", "3001", "4")
+	wantStatus(t, err, http.StatusBadRequest)
+
+	// Xから消えた古い行は、印だけ付けてもう取り直さない。
+	if got := show("3002"); got["text"] != "post 3002" {
+		t.Fatalf("gone = %v", got)
+	}
+	show("3002")
+	if n := e.x.count(statusEndpoint + "3002"); n != 1 {
+		t.Fatalf("missing status fetched %d times", n)
+	}
+
+	// 取りに行けないあいだは手元の中身を出し、次に開いたときに取り直す。
+	stale := testPost("alice", "3003", now)
+	stale.MediaVersion = 0
+	if err := e.store.SavePost(ctx, xid("alice"), stale, true, now); err != nil {
+		t.Fatal(err)
+	}
+	e.x.statuses["3003"] = statusJSON(t, statusMap("alice", "3003", "fresh"))
+	e.api.paused = true
+	if got := show("3003"); got["text"] != "post 3003" {
+		t.Fatalf("paused = %v", got)
+	}
+	e.api.paused = false
+	if got := show("3003"); got["text"] != "fresh" {
+		t.Fatalf("after the pause = %v", got)
+	}
+}
+
+// 古い版で保存した動画は、再生するときに取り直して中継先を探す。
+func TestVideoRelayRefetchesStalePosts(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
+	e.api.videoMode = "nativeProxy"
+	ctx := context.Background()
+	now := time.Now()
+	old := testPost("alice", "3101", now)
+	old.MediaVersion = 0
+	old.HasVideo = true
+	if err := e.store.SavePost(ctx, xid("alice"), old, true, now); err != nil {
+		t.Fatal(err)
+	}
+	e.x.statuses["3101"] = statusJSON(t, statusMap("alice", "3101", "video", videosOpt(1)))
+	got, err := e.do(t, "GET /video/:postId", plugintest.Request{UserID: "u1", Params: map[string]string{"postId": "3101"}})
+	if blob, ok := got.(plugin.Blob); err != nil || !ok || string(blob.Body) != testMP4 {
+		t.Fatalf("video = %#v, %v", got, err)
+	}
+	stored, err := e.store.Post(ctx, "3101")
+	if err != nil || stored.Post.MediaVersion != mediaVersionCurrent || len(stored.Post.Videos) != 1 {
+		t.Fatalf("stored = %+v, %v", stored, err)
 	}
 }

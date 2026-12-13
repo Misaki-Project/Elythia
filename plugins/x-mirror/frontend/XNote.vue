@@ -50,15 +50,17 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<div :class="$style.body">
 				<!-- 本文は fxtwitter-preview のカードと同じ部品で出す。詳細では全文、一覧では省略する (#91)。 -->
 				<FxRichText v-if="post.text !== ''" :text="post.text" :entities="post.textEntities" :truncate="!detailed" :moreTo="postPath(post.id)" :mentionTo="profilePath" :textClass="$style.text" :moreClass="$style.more"/>
-				<div v-if="post.photos.length > 0 || post.hasVideo" :class="$style.media">
-					<FxMediaGrid :images="images" :videoCount="post.hasVideo ? 1 : 0" :isSensitive="post.sensitive" @open="openPhoto">
-						<template #video="{ revealed }">
+				<div v-if="post.photos.length > 0 || videos.length > 0" :class="$style.media">
+					<!-- 画像と動画の並べ方は fxtwitter-preview と同じ (動画も複数)。 -->
+					<FxMediaGrid :images="images" :videoCount="videos.length" :isSensitive="post.sensitive" @open="openPhoto">
+						<template #video="{ index, revealed }">
 							<!-- fxtwitter-preview が nativeProxy のときは、同じ部品でその場で再生する (#95)。 -->
 							<FxVideoPreview
-								v-if="videoSource"
-								:video="{ provider: 'x', durationMs: post.videoDurationMs }"
-								:source="videoSource"
-								:index="0"
+								v-if="videoSources[index]"
+								:key="`video:${post.id}:${index}`"
+								:video="{ provider: 'x', durationMs: videos[index].durationMs }"
+								:source="videoSources[index]!"
+								:index="index"
 								:cachePostId="post.id"
 								:contentPostId="post.id"
 								target="main"
@@ -67,7 +69,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 								:revealed="revealed"
 							/>
 							<a v-else :href="post.url" target="_blank" rel="noopener noreferrer" :class="$style.video">
-								<XMedia :path="post.videoThumb"><i class="ti ti-video"></i></XMedia>
+								<XMedia :path="videos[index].thumb"><i class="ti ti-video"></i></XMedia>
 								<span :class="$style.play"><i class="ti ti-player-play"></i> Xで再生</span>
 							</a>
 						</template>
@@ -134,7 +136,7 @@ import FxVideoPreview from '../../fxtwitter-preview/frontend/FxVideoPreview.vue'
 import XMedia from './XMedia.vue';
 import { XMirrorApiError, api, fetchMediaBlob, formatCount, linkKind, linkedPostIds, openMedia, postPath, profilePath, viewer, xRenoteVisibility, fetchVideoBlob } from './api.js';
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
-import type { LocalReactions, Viewer, XPost } from './api.js';
+import type { LocalReactions, Viewer, XPost, XVideo } from './api.js';
 import type { FxVideoSource } from '../../fxtwitter-preview/frontend/api.js';
 import type { MenuItem, PreviewContext } from '@/plugin-api.js';
 import { MkA, MkReactionsViewer, MkTime, alert, confirmReaction, getUsers, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, toast } from '@/plugin-api.js';
@@ -363,16 +365,17 @@ void viewer().then(v => {
 
 // 動画は、fxtwitter-preview が nativeProxy で、中継できるポストのときだけその場で再生する
 // (#95)。ほかの設定では、これまでどおり X で開く。サムネイルと動画は x-mirror の中継から読む。
-const videoSource = computed<FxVideoSource | null>(() => {
-	if (videoPlaybackMode.value !== 'nativeProxy' || props.post.videoAvailable !== true) return null;
+const videos = computed<XVideo[]>(() => props.post.videos);
+const videoSources = computed<(FxVideoSource | null)[]>(() => videos.value.map((v, index) => {
+	if (videoPlaybackMode.value !== 'nativeProxy' || !v.available) return null;
 	const postId = props.post.id;
-	const thumb = props.post.videoThumb;
+	const thumb = v.thumb;
 	return {
 		poster: thumb == null ? undefined : signal => fetchMediaBlob(thumb, signal),
-		video: signal => fetchVideoBlob(postId, signal),
+		video: signal => fetchVideoBlob(postId, index, signal),
 		openViewer: item => openMedia([item], item.id),
 	};
-});
+}));
 // x-mirror の画面は本体のページなので、見せる・見えている・動いているは常に真。
 // 見せてよいかの確かめ (センシティブ) は、格子 (FxMediaGrid) が revealed で渡す。
 const videoContext = computed<PreviewContext>(() => ({ detail: props.detailed === true, revealed: true, active: true, inViewport: true, source: null }));

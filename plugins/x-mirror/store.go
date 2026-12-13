@@ -411,6 +411,13 @@ func (s *store) SavePost(ctx context.Context, ownerID string, p post, inTimeline
 	return s.LearnHandle(ctx, p.Author.ID, authorHandle, now)
 }
 
+// MarkMediaVersion marks a stored post as read by this version without new
+// content (Xに無かったものを、もう取り直さないように)。
+func (s *store) MarkMediaVersion(ctx context.Context, postID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE xm_post SET payload = payload || jsonb_build_object('mediaVersion', $2::int) WHERE post_id = $1`, postID, mediaVersionCurrent)
+	return err
+}
+
 func normalizedScreenName(name string) string {
 	if handle, ok := normalizeHandle(name); ok {
 		return handle

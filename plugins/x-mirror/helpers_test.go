@@ -380,7 +380,7 @@ func testPost(handle, id string, at time.Time) post {
 	return post{
 		ID: id, URL: statusURL(handle, id), Text: "post " + id, CreatedAt: at,
 		Author: author{ID: xid(handle), Name: handle, ScreenName: handle, AvatarURL: "https://pbs.twimg.com/profile/" + handle + ".jpg"},
-		Photos: []photo{},
+		Photos: []photo{}, MediaVersion: mediaVersionCurrent,
 	}
 }
 
