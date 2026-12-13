@@ -21,6 +21,9 @@ export type XPost = {
 	photos: XPhoto[];
 	hasVideo: boolean;
 	videoThumb?: string;
+	// 動画を中継できるか、と長さ (#95)。中継先の URL は来ない。
+	videoAvailable?: boolean;
+	videoDurationMs?: number;
 	replyToId?: string;
 	replyToHandle?: string;
 	quoteId?: string;
@@ -94,6 +97,16 @@ export async function fetchMediaBlob(path: string, signal?: AbortSignal): Promis
 	}
 }
 
+// fetchVideoBlob reads a relayed video (#95)。失敗は投げる (画面は再試行を出す)。
+export async function fetchVideoBlob(postId: string, signal: AbortSignal): Promise<Blob> {
+	if (rawFetch == null) throw new Error('x-mirror api is not initialized');
+	const res = await rawFetch(`/api/plugin/x-mirror/video/${encodeURIComponent(postId)}`, { signal });
+	if (!res.ok) throw Object.assign(new Error(`video ${res.status}`), { status: res.status });
+	const blob = await res.blob();
+	if (blob.type !== 'video/mp4') throw new Error('not a video');
+	return blob;
+}
+
 export function openMedia(...args: Parameters<PluginHost['openMedia']>): Promise<void> {
 	return openMediaImpl?.(...args) ?? Promise.resolve();
 }
@@ -144,7 +157,8 @@ export function formatCount(n: number): string {
 
 export type Policy = { timeline: boolean; post: boolean; profile: boolean; subscribe: boolean; subscriptionLimit: number };
 export type Block = { xUserId?: string; handle: string; reason: string; blockedBy: string; blockedAt: string };
-export type Viewer = { moderator: boolean; policy: Policy };
+// videoPlaybackMode は fxtwitter-preview の設定 (#95)。nativeProxy のときだけその場で再生する。
+export type Viewer = { moderator: boolean; policy: Policy; videoPlaybackMode?: 'nativeProxy' | 'officialEmbed' | 'linkOnly' };
 
 // 閲覧者の情報(モデレーターか・ロールで何が使えるか)は、画面ごとに取り直さず1回だけ読む。
 // 失敗したときは次に呼ばれたときに読み直す。

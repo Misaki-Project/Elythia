@@ -191,6 +191,8 @@ func seedTimeline(t *testing.T, e routeEnv) {
 	reply.ReplyToID, reply.ReplyToHandle, reply.QuoteID = "900", "bob", "800"
 	reply.Photos = []photo{{URL: "https://pbs.twimg.com/media/a.jpg"}}
 	reply.VideoThumb = "https://pbs.twimg.com/media/v.jpg"
+	reply.VideoSource = "https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/v.mp4"
+	reply.VideoDurationMS = 12300
 	for _, p := range []struct {
 		handle string
 		post   post
@@ -427,6 +429,105 @@ func TestMediaProxyServesOnlyStoredImages(t *testing.T) {
 	wantStatus(t, err, http.StatusNotFound)
 	if len(disabled.x.requests) != 0 {
 		t.Fatalf("disabled proxy made requests: %v", disabled.x.requests)
+	}
+}
+
+// 動画は、fxtwitter-preview が nativeProxy のときだけ中継する (#95)。中継先は保存した
+// ときに選んだ video.twimg.com の MP4 で、画面には URL を出さず、中継できるかだけを返す。
+func TestVideoRelayFollowsTheLendersPlaybackMode(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
+	seedTimeline(t, e)
+	get := func(id string, user string) (any, error) {
+		return e.do(t, "GET /video/:postId", plugintest.Request{UserID: user, Params: map[string]string{"postId": id}})
+	}
+	posts := e.call(t, "POST /timeline", plugintest.Request{UserID: "u1", Body: `{"scope":"all"}`})["posts"].([]any)
+	var first map[string]any
+	for _, p := range posts {
+		if m := p.(map[string]any); m["id"] == "1001" {
+			first = m
+		}
+	}
+	if first["videoAvailable"] != true || first["videoDurationMs"] != float64(12300) || first["videoSource"] != nil {
+		t.Fatalf("video fields = %v / %v / %v", first["videoAvailable"], first["videoDurationMs"], first["videoSource"])
+	}
+	if mode := e.call(t, "POST /me", plugintest.Request{UserID: "u1"})["videoPlaybackMode"]; mode != "linkOnly" {
+		t.Fatalf("mode = %v", mode)
+	}
+	// linkOnly のあいだは中継しない。
+	_, err := get("1001", "u1")
+	wantStatus(t, err, http.StatusNotFound)
+
+	e2 := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
+	e2.api.videoMode = "nativeProxy"
+	seedTimeline(t, e2)
+	got, err := e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u1", Params: map[string]string{"postId": "1001"}})
+	if blob, ok := got.(plugin.Blob); err != nil || !ok || blob.ContentType != "video/mp4" || string(blob.Body) != "mp4-bytes" || blob.CacheControl != "private, no-store" {
+		t.Fatalf("video = %#v, %v", got, err)
+	}
+	if e2.x.count("https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/v.mp4") != 1 {
+		t.Fatalf("requests = %v", e2.x.requests)
+	}
+	// 再生方式はしばらく覚えておく (呼ぶたびに fxtwitter-preview へ聞かない)。
+	e2.api.videoMode = "officialEmbed"
+	if mode := e2.call(t, "POST /me", plugintest.Request{UserID: "u1"})["videoPlaybackMode"]; mode != "nativeProxy" {
+		t.Fatalf("cached mode = %v", mode)
+	}
+	// 聞けないときや、知らない答えのときは再生しない。
+	e3 := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
+	e3.api.videoMode = "somethingElse"
+	if mode := e3.call(t, "POST /me", plugintest.Request{UserID: "u1"})["videoPlaybackMode"]; mode != "linkOnly" {
+		t.Fatalf("unknown mode = %v", mode)
+	}
+	// 動画の無いポスト、無いポスト、形の違うID。
+	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u1", Params: map[string]string{"postId": "900"}})
+	wantStatus(t, err, http.StatusNotFound)
+	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u1", Params: map[string]string{"postId": "555"}})
+	wantStatus(t, err, http.StatusNotFound)
+	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u1", Params: map[string]string{"postId": "x"}})
+	wantStatus(t, err, http.StatusBadRequest)
+	// 動画でない応答は返さない。
+	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET payload = jsonb_set(payload, '{videoSource}', '"https://video.twimg.com/html/v.mp4"') WHERE post_id = '1001'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u2", Params: map[string]string{"postId": "1001"}})
+	wantStatus(t, err, http.StatusBadGateway)
+	// 非表示のポストはモデレーターにだけ。
+	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET state = 'hidden', payload = jsonb_set(payload, '{videoSource}', '"https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/v.mp4"') WHERE post_id = '1001'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u3", Params: map[string]string{"postId": "1001"}})
+	wantStatus(t, err, http.StatusNotFound)
+	if _, err := e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "mod", Moderator: true, Params: map[string]string{"postId": "1001"}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 同時に運ぶ数と、1人が1分に始める数を絞る。
+func TestRelayGateBoundsActiveAndPerMinute(t *testing.T) {
+	g := newRelayGate(2, 3)
+	now := time.Now()
+	r1, ok1 := g.acquire("a", now)
+	r2, ok2 := g.acquire("b", now)
+	if _, ok := g.acquire("c", now); !ok1 || !ok2 || ok {
+		t.Fatal("more relays than the limit ran at once")
+	}
+	r1()
+	r1()
+	r2()
+	for i := range 2 {
+		r, ok := g.acquire("a", now)
+		if !ok {
+			t.Fatalf("relay %d of a was refused", i+2)
+		}
+		r()
+	}
+	if _, ok := g.acquire("a", now); ok {
+		t.Fatal("a started more than 3 in a minute")
+	}
+	if r, ok := g.acquire("a", now.Add(time.Minute)); !ok {
+		t.Fatal("a was refused after a minute")
+	} else {
+		r()
 	}
 }
 

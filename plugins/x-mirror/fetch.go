@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"github.com/elythia-network/elythia/plugin"
 
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxtext"
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxvideo"
 )
 
 // fetchError classifies an outbound failure. class が "upstream_429" のときは
@@ -185,9 +187,8 @@ type fxStatus struct {
 			Height  int    `json:"height"`
 			AltText string `json:"altText"`
 		} `json:"photos"`
-		Videos []struct {
-			ThumbnailURL string `json:"thumbnail_url"`
-		} `json:"videos"`
+		// 動画の選び方は fxtwitter-preview と同じ (#95)。
+		Videos []fxvideo.Video `json:"videos"`
 	} `json:"media"`
 	// 返信先の形は版によって違う(IDの文字列か、screen_nameとstatusを持つ
 	// オブジェクト)。どちらも受ける。
@@ -279,7 +280,13 @@ func (st fxStatus) toPost(wantID string) (post, error) {
 		}
 	}
 	if len(st.Media.Videos) > 0 {
-		p.VideoThumb = allowedImage(st.Media.Videos[0].ThumbnailURL)
+		v := st.Media.Videos[0]
+		p.VideoThumb = allowedImage(v.ThumbnailURL)
+		// 中継する MP4 は保存だけし、画面には出さない (publicPost が外す)。
+		p.VideoSource = fxvideo.Source(v)
+		if v.Duration > 0 && v.Duration < 24*60*60 {
+			p.VideoDurationMS = int64(math.Round(v.Duration * 1000))
+		}
 	}
 	p.ReplyToID, p.ReplyToHandle = st.replyTarget()
 	if st.Quote != nil && statusIDPattern.MatchString(st.Quote.ID) {
@@ -469,6 +476,15 @@ func (l lender) Usage(ctx context.Context) (lenderUsage, error) {
 	var res lenderUsage
 	err := l.call(ctx, "usage", map[string]any{}, &res)
 	return res, err
+}
+
+// VideoMode reads fxtwitter-preview's videoPlaybackMode (#95)。
+func (l lender) VideoMode(ctx context.Context) (string, error) {
+	var res struct {
+		Mode string `json:"videoPlaybackMode"`
+	}
+	err := l.call(ctx, "video-mode", map[string]any{}, &res)
+	return res.Mode, err
 }
 
 func (l lender) Report429(ctx context.Context, retryAfter time.Duration) error {

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -20,6 +21,7 @@ import (
 	"github.com/elythia-network/elythia/plugin"
 
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxtext"
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxvideo"
 )
 
 const (
@@ -68,6 +70,9 @@ type postDTO struct {
 	// ContentPurged tells moderators that a purging block emptied the content
 	// (表示に戻すと取り直す)。
 	ContentPurged bool `json:"contentPurged,omitempty"`
+	// VideoAvailable tells that the video can be relayed (videoPlaybackMode が
+	// nativeProxy のときに、その場で再生できる。#95)。
+	VideoAvailable bool `json:"videoAvailable,omitempty"`
 	// EntryID and RepostedBy are set in lists. EntryID は一覧の中で一意な値で、
 	// 続きを読むときの untilId に使う (リポストは元のポストのIDと別になる)。
 	EntryID    string    `json:"entryId,omitempty"`
@@ -114,6 +119,9 @@ func publicPost(p post, state string) *postDTO {
 	if p.VideoThumb != "" {
 		out.VideoThumb = mediaPath(p.ID, "video", 0)
 	}
+	// 中継先の MP4 の URL は出さず、中継できるかだけを伝える (#95)。
+	out.VideoAvailable = p.VideoSource != ""
+	out.VideoSource = ""
 	return out
 }
 
@@ -125,6 +133,10 @@ type server struct {
 	http   *http.Client
 	log    *slog.Logger
 	pctx   plugin.Context
+
+	videoMu     sync.Mutex
+	videoMode   string
+	videoModeAt time.Time
 }
 
 func requireUser(req plugin.Request) error {
@@ -176,6 +188,7 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/renote", srv.renote)
 	r.POST("/local-quotes", srv.localQuotes)
 	r.GET("/media/:postId/:kind/:index", srv.media)
+	r.GET("/video/:postId", srv.video)
 	r.POST("/admin/settings", srv.adminSettings)
 	r.POST("/admin/settings/update", srv.adminUpdateSettings)
 	r.POST("/admin/accounts", srv.adminAccounts)
@@ -225,6 +238,8 @@ func (srv *server) me(req plugin.Request) (any, error) {
 		"moderator":            req.IsModerator(),
 		"mode":                 cfg.Mode,
 		"externalFetchEnabled": srv.cfg.ExternalFetchEnabled,
+		// 動画の再生方式は fxtwitter-preview に揃える (#95)。
+		"videoPlaybackMode": srv.currentVideoMode(req.Context()),
 	}, nil
 }
 
@@ -863,6 +878,83 @@ func (srv *server) media(req plugin.Request) (any, error) {
 		target = stored.Post.VideoThumb
 	}
 	return srv.proxyImage(req.Context(), target)
+}
+
+// videoModeTTL is how long fxtwitter-preview's videoPlaybackMode is reused.
+const videoModeTTL = time.Minute
+
+// currentVideoMode returns fxtwitter-preview's videoPlaybackMode (#95)。設定は
+// めったに変わらないので、しばらく覚えておく。聞けなければ linkOnly (再生しない)。
+func (srv *server) currentVideoMode(ctx context.Context) string {
+	srv.videoMu.Lock()
+	defer srv.videoMu.Unlock()
+	if srv.videoMode != "" && time.Since(srv.videoModeAt) < videoModeTTL {
+		return srv.videoMode
+	}
+	mode, err := srv.poller.lender.VideoMode(ctx)
+	if err != nil || (mode != "nativeProxy" && mode != "officialEmbed" && mode != "linkOnly") {
+		return "linkOnly"
+	}
+	srv.videoMode, srv.videoModeAt = mode, time.Now()
+	return mode
+}
+
+// videoRelay bounds the videos relayed at once, and per user per minute.
+// fxtwitter-preview と同じく、1本32MiBまでをメモリに持つので、同時に運ぶ数を絞る。
+var videoRelay = newRelayGate(2, 4)
+
+// video relays the post's MP4 from video.twimg.com (#95)。fxtwitter-preview が
+// nativeProxy のときだけ。中継先は保存したときに選んだもので、画面からは指せない。
+func (srv *server) video(req plugin.Request) (any, error) {
+	if _, err := allow(req, canPost, "X post details"); err != nil {
+		return nil, err
+	}
+	id := req.Param("postId")
+	if !statusIDPattern.MatchString(id) {
+		return nil, badRequest("invalid video")
+	}
+	ctx := req.Context()
+	if srv.currentVideoMode(ctx) != "nativeProxy" || !srv.cfg.ExternalFetchEnabled {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "video not found", "NO_SUCH_MEDIA")
+	}
+	stored, err := srv.store.Post(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil || (stored.State != "visible" && !req.IsModerator()) || stored.Post.VideoSource == "" {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "video not found", "NO_SUCH_MEDIA")
+	}
+	target, ok := fxvideo.SafeURL(stored.Post.VideoSource)
+	if !ok {
+		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "video not found", "NO_SUCH_MEDIA")
+	}
+	release, ok := videoRelay.acquire(req.UserID(), time.Now())
+	if !ok {
+		return nil, plugin.NewCodedStatusError(http.StatusTooManyRequests, "too many videos", "RATE_LIMIT_EXCEEDED")
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(ctx, srv.cfg.RequestTimeout)
+	defer cancel()
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	client := *srv.http
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client.Do(httpReq)
+	if err != nil {
+		return nil, plugin.NewCodedStatusError(http.StatusBadGateway, "video unavailable", "MEDIA_UNAVAILABLE")
+	}
+	defer res.Body.Close() //nolint:errcheck // 応答を読み終えたら閉じるだけ
+	mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if res.StatusCode != http.StatusOK || mediaType != "video/mp4" || res.ContentLength > fxvideo.MaxBytes {
+		return nil, plugin.NewCodedStatusError(http.StatusBadGateway, "video unavailable", "MEDIA_UNAVAILABLE")
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, fxvideo.MaxBytes+1))
+	if err != nil || len(data) > fxvideo.MaxBytes {
+		return nil, plugin.NewCodedStatusError(http.StatusBadGateway, "video unavailable", "MEDIA_UNAVAILABLE")
+	}
+	return plugin.Blob{ContentType: "video/mp4", Body: data, CacheControl: "private, no-store"}, nil
 }
 
 // proxyImage fetches one image from pbs.twimg.com and returns it as is.

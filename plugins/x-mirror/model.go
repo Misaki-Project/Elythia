@@ -38,17 +38,21 @@ type post struct {
 	// TextVersion is textVersionFxtext once Text was built by fxtext. リンクの
 	// 無い本文は TextEntities が空で保存されるので、作り済みかどうかはこちらで見る
 	// (作り直すと &amp;lt; のような二重のエスケープが崩れる)。
-	TextVersion   int       `json:"textVersion,omitempty"`
-	CreatedAt     time.Time `json:"createdAt"`
-	Author        author    `json:"author"`
-	Photos        []photo   `json:"photos"`
-	HasVideo      bool      `json:"hasVideo"`
-	VideoThumb    string    `json:"videoThumb,omitempty"`
-	ReplyToID     string    `json:"replyToId,omitempty"`
-	ReplyToHandle string    `json:"replyToHandle,omitempty"`
-	QuoteID       string    `json:"quoteId,omitempty"`
-	Counts        counts    `json:"counts"`
-	Sensitive     bool      `json:"sensitive"`
+	TextVersion int       `json:"textVersion,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
+	Author      author    `json:"author"`
+	Photos      []photo   `json:"photos"`
+	HasVideo    bool      `json:"hasVideo"`
+	VideoThumb  string    `json:"videoThumb,omitempty"`
+	// VideoSource is the video.twimg.com MP4 to relay (保存だけで、画面には出さない)。
+	VideoSource string `json:"videoSource,omitempty"`
+	// VideoDurationMS is the length of the video (分かれば)。
+	VideoDurationMS int64  `json:"videoDurationMs,omitempty"`
+	ReplyToID       string `json:"replyToId,omitempty"`
+	ReplyToHandle   string `json:"replyToHandle,omitempty"`
+	QuoteID         string `json:"quoteId,omitempty"`
+	Counts          counts `json:"counts"`
+	Sensitive       bool   `json:"sensitive"`
 	// RepostedByID is who reposted this post, when it came in a timeline as a
 	// repost (FxTwitter の reposted_by)。保存しない (リポストは xm_repost に持つ)。
 	RepostedByID string `json:"-"`
