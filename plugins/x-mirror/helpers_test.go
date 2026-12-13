@@ -352,7 +352,7 @@ func profileJSON(t *testing.T, handle string, edit func(map[string]any)) string 
 	t.Helper()
 	user := map[string]any{
 		"type": "profile", "id": xid(handle), "name": "Alice " + handle, "screen_name": handle,
-		"avatar_url": "https://pbs.twimg.com/profile_images/a.jpg", "banner_url": "https://pbs.twimg.com/profile_banners/b.jpg",
+		"avatar_url": "https://pbs.twimg.com/profile_images/a_normal.jpg", "banner_url": "https://pbs.twimg.com/profile_banners/b.jpg",
 		"description": "公式アカウントです https://example.test", "location": "東京", "url": "https://t.co/x", "protected": false,
 		"followers": 1200, "following": 30, "statuses": 4500, "media_count": 800, "likes": 10,
 		"joined":       "Tue Mar 21 20:50:14 +0000 2006",

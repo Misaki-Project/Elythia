@@ -4,7 +4,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <template>
-<div :class="[$style.root, { [$style.inDeck]: inDeck }]">
+<!-- 本体のタイムラインと同じく、設定に従って上から引っ張ると読み直す (#94)。 -->
+<component :is="prefs.pullToRefresh.value ? MkPullToRefresh : 'div'" :refresher="() => load(false)" :class="[$style.root, { [$style.inDeck]: inDeck }]">
 	<div v-if="!inDeck" :class="$style.bar">
 		<div :class="$style.scopes">
 			<button class="_button" :class="[$style.scope, { [$style.active]: scope === 'subscribed' }]" @click="scope = 'subscribed'">購読中</button>
@@ -24,8 +25,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<div v-else :class="[$style.notes, { _panel: !inDeck }]">
 		<XNote v-for="p in posts" :key="p.entryId ?? p.id" :post="p" :class="$style.note"/>
 	</div>
-	<button v-if="more" class="_button" :class="$style.more" :disabled="loading" @click="load(true)">もっと見る</button>
-</div>
+	<!-- 本体のタイムラインと同じく、設定に従って下まで来たら続きを自動で読む (#94)。 -->
+	<button v-if="more" v-appear="prefs.infiniteScroll.value ? loadOlder : null" class="_button" :class="$style.more" :disabled="loading" @click="loadOlder">
+		<div v-if="!loading">もっと見る</div>
+		<MkLoading v-else :inline="true"/>
+	</button>
+</component>
 </template>
 
 <script lang="ts" setup>
@@ -33,7 +38,7 @@ import { ref, watch } from 'vue';
 import XNote from './XNote.vue';
 import { api, deniedByRole } from './api.js';
 import type { XPost } from './api.js';
-import { MkA, MkLoading } from '@/plugin-api.js';
+import { MkA, MkLoading, MkPullToRefresh, timelinePreferences } from '@/plugin-api.js';
 
 const props = defineProps<{ settings: Record<string, string>; inDeck: boolean }>();
 
@@ -43,27 +48,44 @@ const more = ref(false);
 const loading = ref(false);
 const denied = ref(false);
 const pageSize = 20;
+const prefs = timelinePreferences();
+
+function loadOlder(): void {
+	if (loading.value || !more.value) return;
+	void load(true);
+}
+
+// 読み直し (引っ張る・購読中とすべての切り替え) の途中に届いた古い続きの応答で、
+// 新しい一覧を上書きしない。
+let generation = 0;
 
 async function load(append: boolean): Promise<void> {
+	const mine = append ? generation : ++generation;
 	loading.value = true;
 	try {
 		const current = append ? posts.value ?? [] : [];
 		const last = current.at(-1);
 		const untilId = last != null ? last.entryId ?? last.id : '';
-		if (!append) posts.value = null;
-		const res = await api<{ posts: XPost[] }>('timeline', { scope: scope.value, untilId, limit: pageSize });
+		const res = await api<{ posts: XPost[] }>('timeline', { scope: scope.value, reposts: props.settings.reposts === 'hide' ? 'hide' : 'show', untilId, limit: pageSize });
+		if (mine !== generation) return;
 		posts.value = [...current, ...res.posts];
 		more.value = res.posts.length === pageSize;
 	} catch (err) {
+		if (mine !== generation) return;
 		denied.value = deniedByRole(err);
 		if (!denied.value) console.error('[x-mirror] failed to load the timeline', err);
 		posts.value ??= [];
 	} finally {
-		loading.value = false;
+		if (mine === generation) loading.value = false;
 	}
 }
 
-watch(scope, () => { void load(false); }, { immediate: true });
+// 購読中とすべてを切り替えたときだけ一覧を消す。引っ張って読み直すときは、読めるまで
+// 今の一覧を残す (読めなければそのまま)。
+watch(scope, () => {
+	posts.value = null;
+	void load(false);
+}, { immediate: true });
 
 function reloadTimeline(): Promise<void> {
 	return load(false);

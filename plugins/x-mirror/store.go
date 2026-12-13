@@ -424,6 +424,11 @@ type reposter struct {
 	XUserID string `json:"xUserId"`
 	Handle  string `json:"handle"`
 	Name    string `json:"name"`
+	// At is when the repost was made (見積もりのこともある)。本体のノートの
+	// リノートと同じく、見出しの右に出す (#94)。
+	At time.Time `json:"at"`
+	// AvatarURL is the profile image path of the reposter (同一オリジンの経路)。
+	AvatarURL string `json:"avatarUrl,omitempty"`
 }
 
 func (s *store) Post(ctx context.Context, id string) (*storedPost, error) {
@@ -445,8 +450,10 @@ func (s *store) Post(ctx context.Context, id string) (*storedPost, error) {
 type timelineQuery struct {
 	UserID     string
 	Subscribed bool
-	UntilID    string
-	Limit      int
+	// HideReposts leaves the reposts out (タイムラインの設定で選ぶ。#94)。
+	HideReposts bool
+	UntilID     string
+	Limit       int
 }
 
 // Timeline lists timeline entries newest first: 購読先のポストと、購読先の
@@ -470,7 +477,8 @@ func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]storedPost, er
 		  -- ときに隠すか消すので、元のポストの側は state で落ちる)。
 		  AND NOT EXISTS (SELECT 1 FROM xm_block b WHERE b.x_user_id = r.reposter_id)
 		  AND (NOT $2 OR EXISTS (SELECT 1 FROM xm_subscription s WHERE s.user_id = $1 AND s.x_user_id = r.reposter_id))
-	`, q.UntilID, q.Limit, q.UserID, q.Subscribed)
+		  AND NOT $3
+	`, q.UntilID, q.Limit, q.UserID, q.Subscribed, q.HideReposts)
 }
 
 // repostKeySQL is the list key of a repost (xm_repost r).
@@ -494,7 +502,7 @@ func (s *store) listEntries(ctx context.Context, entries, untilKey string, limit
 			UNION ALL
 			SELECT reposted_at FROM xm_repost r WHERE `+repostKeySQL+` = `+until+`
 		)
-		SELECT e.key, p.payload, p.state, p.deleted_at, e.reposter_id,
+		SELECT e.key, p.payload, p.state, p.deleted_at, e.reposter_id, e.sort_at,
 		       COALESCE(a.handle, pr.handle, ''), COALESCE(a.display_name, pr.payload->>'name', '')
 		FROM entries e
 		JOIN xm_post p ON p.post_id = e.post_id
@@ -513,15 +521,16 @@ func (s *store) listEntries(ctx context.Context, entries, untilKey string, limit
 		var raw []byte
 		var sp storedPost
 		var reposterID sql.NullString
+		var sortAt time.Time
 		var handle, name string
-		if err := rows.Scan(&sp.Key, &raw, &sp.State, &sp.DeletedAt, &reposterID, &handle, &name); err != nil {
+		if err := rows.Scan(&sp.Key, &raw, &sp.State, &sp.DeletedAt, &reposterID, &sortAt, &handle, &name); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(raw, &sp.Post); err != nil {
 			return nil, err
 		}
 		if reposterID.Valid {
-			sp.RepostedBy = &reposter{XUserID: reposterID.String, Handle: handle, Name: name}
+			sp.RepostedBy = &reposter{XUserID: reposterID.String, Handle: handle, Name: name, At: sortAt.UTC(), AvatarURL: profileMediaPath(reposterID.String, "avatar")}
 		}
 		out = append(out, sp)
 	}

@@ -275,16 +275,30 @@ func TestRepostsFollowModerationAndBlocks(t *testing.T) {
 	if first["id"] != "5900" || first["entryId"] != "r"+alice+"_5900" || by["handle"] != "alice" || by["xUserId"] != alice {
 		t.Fatalf("repost = %v", first)
 	}
+	// 見出しに出すリポストの時刻とアイコン (#94)。
+	if by["at"] != now.Add(-30*time.Minute).UTC().Format(time.RFC3339Nano) || by["avatarUrl"] != "/api/plugin/x-mirror/profile-media/"+alice+"/avatar" {
+		t.Fatalf("reposter = %v", by)
+	}
 	if second := posts[1].(map[string]any); second["entryId"] != "6000" || second["repostedBy"] != nil {
 		t.Fatalf("post = %v", second)
 	}
+	// タイムラインの設定でリポストを出さないこともできる (#94)。
+	hide := u1
+	hide.Body = `{"scope":"subscribed","reposts":"hide"}`
+	if got := e.call(t, "POST /timeline", hide)["posts"].([]any); len(got) != 1 || got[0].(map[string]any)["entryId"] != "6000" {
+		t.Fatalf("timeline without reposts = %v", got)
+	}
+	bad := u1
+	bad.Body = `{"scope":"subscribed","reposts":"maybe"}`
+	_, err := e.do(t, "POST /timeline", bad)
+	wantStatus(t, err, http.StatusBadRequest)
 	// 続きを読む位置に、リポストの項目を渡せる。おかしな値は断る。
 	u1.Body = `{"scope":"subscribed","untilId":"r` + alice + `_5900"}`
 	if posts := e.call(t, "POST /timeline", u1)["posts"].([]any); len(posts) != 1 || posts[0].(map[string]any)["id"] != "6000" {
 		t.Fatalf("next page = %v", posts)
 	}
 	u1.Body = `{"scope":"subscribed","untilId":"r_5900"}`
-	_, err := e.do(t, "POST /timeline", u1)
+	_, err = e.do(t, "POST /timeline", u1)
 	wantStatus(t, err, http.StatusBadRequest)
 	u1.Body = `{"scope":"subscribed"}`
 

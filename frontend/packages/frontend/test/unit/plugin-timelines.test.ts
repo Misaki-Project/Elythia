@@ -10,6 +10,7 @@ import {
 	isPluginTimelineId,
 	pluginTimelineId,
 	resolvePluginTimeline,
+	pluginTimelineSettingItems,
 	timelineSettings,
 } from '@/plugin-api.js';
 import type { PluginDefinition, PluginTimeline } from '@/plugin-api.js';
@@ -70,5 +71,22 @@ describe('plugin timelines (#75)', () => {
 		expect(timelineSettings(tl, undefined)).toEqual({ scope: 'subscribed', media: 'only' });
 		expect(timelineSettings(tl, { scope: 'all', media: 'removed', extra: 'x' })).toEqual({ scope: 'all', media: 'only' });
 		expect(timelineSettings(timeline('plain'), { scope: 'all' })).toEqual({});
+	});
+
+	// タブの「…」から設定を選ぶ (#94)。今の値に印を付け、選ぶと保存の関数を呼ぶ。
+	test('builds the tab menu items of the settings', () => {
+		const tl = timeline('x', {
+			settings: [{ key: 'reposts', label: 'リポスト', options: [{ value: 'show', label: '表示する' }, { value: 'hide', label: '表示しない' }] }],
+		});
+		const set: [string, string][] = [];
+		const items = pluginTimelineSettingItems(tl, { reposts: 'hide' }, (k, v) => set.push([k, v]));
+		expect(items).toHaveLength(1);
+		const parent = items[0] as { type: string; text: string; children: { text: string; active: boolean; action: () => void }[] };
+		expect(parent.type).toBe('parent');
+		expect(parent.text).toBe('リポスト');
+		expect(parent.children.map(c => [c.text, c.active])).toEqual([['表示する', false], ['表示しない', true]]);
+		parent.children[0].action();
+		expect(set).toEqual([['reposts', 'show']]);
+		expect(pluginTimelineSettingItems(timeline('plain'), undefined, () => {})).toEqual([]);
 	});
 });

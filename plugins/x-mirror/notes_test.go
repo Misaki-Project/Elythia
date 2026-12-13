@@ -102,6 +102,39 @@ func TestRenotePassesVisibilityAndLocalOnly(t *testing.T) {
 	}
 }
 
+// タイムラインでは、保存済みの返信元を本体のノートと同じく上に出すために返す (#94)。
+// 見られない返信元は返さない(モデレーターには返す)。
+func TestTimelineAttachesStoredReplyParent(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{})
+	seedTimeline(t, e)
+	byID := func(req plugintest.Request) map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, p := range e.call(t, "POST /timeline", req)["posts"].([]any) {
+			m := p.(map[string]any)
+			out[m["id"].(string)] = m
+		}
+		return out
+	}
+	posts := byID(plugintest.Request{UserID: "u1", Body: `{"scope":"all"}`})
+	parent, _ := posts["1001"]["replyTo"].(map[string]any)
+	if parent == nil || parent["id"] != "900" || parent["replyTo"] != nil {
+		t.Fatalf("replyTo of 1001 = %v", posts["1001"]["replyTo"])
+	}
+	if posts["900"]["replyTo"] != nil {
+		t.Fatalf("a post without a reply target got one: %v", posts["900"]["replyTo"])
+	}
+
+	if _, err := e.store.db.ExecContext(context.Background(), `UPDATE xm_post SET state = 'hidden' WHERE post_id = '900'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := byID(plugintest.Request{UserID: "u1", Body: `{"scope":"all"}`})["1001"]["replyTo"]; got != nil {
+		t.Fatalf("a hidden parent was shown: %v", got)
+	}
+	if got := byID(plugintest.Request{UserID: "mod", Moderator: true, Body: `{"scope":"all"}`})["1001"]["replyTo"]; got == nil {
+		t.Fatal("a moderator did not see the hidden parent")
+	}
+}
+
 // 削除の知らせが届かなかったノートの記録は、詳細の画面が読めなかったノートを
 // 知らせてきたときに本体に聞いて消す (#93)。消えたと分かったものだけを消し、聞け
 // なかったものや別のポストの記録は残す。詳細を返すたびには確かめない。

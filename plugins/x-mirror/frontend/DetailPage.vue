@@ -36,14 +36,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 				<div v-if="tab === 'quotes'">
 					<MkLoading v-if="quoteNotes == null"/>
-					<div v-else-if="quoteNotes.length === 0" :class="$style.empty">まだ引用はありません。ポストの下の引用ボタンから話題にできます。</div>
+					<MkResult v-else-if="quoteNotes.length === 0" type="empty" text="まだ引用はありません"/>
 					<MkNote v-for="note in quoteNotes ?? []" :key="note.id" :note="note" :class="$style.quoteNote"/>
 					<div v-if="hiddenQuotes > 0" :class="[$style.muted, $style.pad]">表示できない引用やリノートが {{ hiddenQuotes }} 件あります(削除されたか、公開範囲の外です)。</div>
 				</div>
 
 				<div v-else-if="tab === 'renotes'" :class="$style.pad">
 					<MkLoading v-if="quoteNotes == null"/>
-					<div v-else-if="renoters.length === 0" :class="$style.empty">まだリノートはありません。</div>
+					<MkResult v-else-if="renoters.length === 0" type="empty" text="まだリノートはありません"/>
 					<ul v-else :class="$style.userList">
 						<li v-for="r in renoters" :key="r.note.userId" :class="$style.userRow">
 							<MkAvatar :user="r.note.user" :class="$style.userAvatar" link preview/>
@@ -58,7 +58,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				</div>
 
 				<div v-else-if="tab === 'reactions'" :class="$style.pad">
-					<div v-if="reactionEntries.length === 0" :class="$style.empty">まだリアクションはありません。</div>
+					<MkResult v-if="reactionEntries.length === 0" type="empty" text="まだリアクションはありません"/>
 					<template v-else>
 						<div :class="$style.reactionTabs">
 							<button
@@ -90,7 +90,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 						<div v-if="relatedNotice" :class="[$style.notice, $style.muted]">
 							{{ relatedNotice }}
 						</div>
-						<div v-if="related.posts.length === 0" :class="$style.empty">{{ tab === 'xReplies' ? 'まだ返信はありません。' : '表示できる引用はありません。' }}</div>
+						<MkResult v-if="related.posts.length === 0" type="empty" :text="tab === 'xReplies' ? 'まだ返信はありません' : '表示できる引用はありません'"/>
 						<XNote v-for="p in related.posts" :key="p.id" :post="p" :hideReplyTo="tab === 'xReplies'" :hideQuoteOf="detail.post.id" :class="$style.relatedPost"/>
 						<div :class="[$style.pad, $style.muted]">
 							<a :href="detail.post.url" target="_blank" rel="noopener noreferrer" :class="$style.link"><i class="ti ti-external-link"></i> Xですべて見る</a>
@@ -106,9 +106,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
 import XNote from './XNote.vue';
-import { api, byEngagement, callCore, deniedByRole, noteGone, shortCount, XMirrorApiError } from './api.js';
+import { api, byEngagement, callCore, deniedByRole, formatCount, noteGone, XMirrorApiError } from './api.js';
 import type { XPost } from './api.js';
-import { MkA, MkAvatar, MkLoading, MkNote, MkTime, MkUserName, PageWithHeader, definePage } from '@/plugin-api.js';
+import { MkA, MkAvatar, MkLoading, MkNote, MkResult, MkTime, MkUserName, PageWithHeader, definePage } from '@/plugin-api.js';
 
 const props = defineProps<{ postId: string }>();
 
@@ -147,7 +147,7 @@ const reactionCount = computed(() => reactionEntries.value.reduce((sum, [, n]) =
 // Elythia の側は手元の件数、X の側は X 上の件数(一覧に出るのはその一部)を添える。
 const tabs = computed<{ key: TabKey; side: Side; label: string; icon: string; count: string }[]>(() => {
 	const xCounts = detail.value?.post.counts;
-	const n = (v: number | undefined): string => (v ? shortCount(v) : '');
+	const n = (v: number | undefined): string => (v ? formatCount(v) : '');
 	return [
 		{ key: 'quotes', side: 'elythia', label: 'ポストへの反応', icon: 'ti ti-quote', count: n(quoteCount.value) },
 		{ key: 'renotes', side: 'elythia', label: 'リノート', icon: 'ti ti-repeat', count: n(renoteCount.value) },

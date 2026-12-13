@@ -8,25 +8,31 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<template v-if="state === 'hidden'"><i class="ti ti-eye-off"></i> このポストはモデレーターによって非表示にされています</template>
 	<template v-else><i class="ti ti-trash"></i> このポストは削除されました</template>
 </article>
-<article v-else :class="[$style.root, { [$style.inner]: inner, [$style.detailed]: detailed }]" :data-x-post="post.id">
+<article v-else :class="[$style.root, { [$style.inner]: inner, [$style.sub]: sub }]" :data-x-post="post.id">
+	<!-- 返信元は、本体のノート (MkNote の MkNoteSub) と同じく上に小さく出す (#94)。保存済みのときだけ。 -->
+	<XNote v-if="post.replyTo && !compact && !hideReplyTo" :post="post.replyTo" sub :class="$style.replyParent"/>
 	<div v-if="state === 'deleted'" :class="$style.modNote"><i class="ti ti-shield"></i> 削除済み(モデレーターにだけ表示)</div>
 	<div v-else-if="state === 'hidden'" :class="$style.modNote">
 		<!-- 改行が空白にならないよう、注記は同じ行に続ける。 -->
 		<i class="ti ti-shield"></i> 非表示(モデレーターにだけ表示)<template v-if="post.contentPurged">。取得を止めたときに中身を消しました。表示に戻すと、Xから取り直します</template>
 	</div>
-	<div v-if="post.repostedBy && !inner" :class="$style.repostedBy" data-testid="x-post-reposted-by">
-		<i class="ti ti-repeat"></i>
-		<MkA :to="profilePath(post.repostedBy.handle)">@{{ post.repostedBy.handle }}</MkA>
-		がリポスト
+	<!-- リポストは、本体のノートのリノートと同じ見出しにする (#94)。 -->
+	<div v-if="post.repostedBy && !compact" :class="$style.repostedBy" data-testid="x-post-reposted-by">
+		<MkA :to="profilePath(post.repostedBy.handle)" :class="$style.repostedByAvatar" :aria-label="`${post.repostedBy.name || post.repostedBy.handle} のプロフィール`">
+			<XMedia :path="post.repostedBy.avatarUrl" round>{{ (post.repostedBy.name || post.repostedBy.handle).slice(0, 1) }}</XMedia>
+		</MkA>
+		<i class="ti ti-repeat" style="margin-right: 4px;"></i>
+		<span :class="$style.repostedByText"><MkA :to="profilePath(post.repostedBy.handle)" :class="$style.repostedByName">{{ post.repostedBy.name || `@${post.repostedBy.handle}` }}</MkA>がリポスト</span>
+		<MkTime v-if="post.repostedBy.at" :class="$style.repostedByTime" :time="post.repostedBy.at"/>
 	</div>
-	<div v-if="post.replyToHandle && !inner && !hideReplyTo" :class="$style.replyTo">
+	<div v-if="post.replyToHandle && !post.replyTo && !compact && !hideReplyTo" :class="$style.replyTo">
 		<i class="ti ti-arrow-back-up"></i>
 		<MkA v-if="post.replyToId" :to="postPath(post.replyToId)">@{{ post.replyToHandle }}</MkA>
 		<span v-else>@{{ post.replyToHandle }}</span>
 		への返信
 	</div>
-	<div :class="$style.article">
-		<div :class="[$style.avatar, { [$style.avatarSmall]: inner }]">
+	<div :class="[$style.article, { [$style.articleDetailed]: detailed }]">
+		<div :class="[$style.avatar, { [$style.avatarSmall]: compact }]">
 			<MkA :to="profilePath(post.author.screenName)" :class="$style.authorLink" :aria-label="`${post.author.name} のプロフィール`">
 				<XMedia :path="post.author.avatarUrl" round>{{ post.author.name.slice(0, 1) }}</XMedia>
 			</MkA>
@@ -38,7 +44,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<span :class="$style.username">@{{ post.author.screenName }}</span>
 				</MkA>
 				<span :class="$style.xBadge" title="Xのポスト"><i class="ti ti-brand-x"></i></span>
-				<MkA :to="postPath(post.id)" :class="$style.time"><MkTime :time="post.createdAt"/></MkA>
+				<MkA v-if="!detailed" :to="postPath(post.id)" :class="$style.time"><MkTime :time="post.createdAt"/></MkA>
 			</header>
 
 			<div :class="$style.body">
@@ -54,21 +60,25 @@ SPDX-License-Identifier: AGPL-3.0-only
 						</template>
 					</FxMediaGrid>
 				</div>
-				<div v-if="post.quote && !inner && post.quote.id !== hideQuoteOf" :class="$style.quote">
+				<div v-if="post.quote && !compact && post.quote.id !== hideQuoteOf" :class="$style.quote">
 					<XNote :post="post.quote" inner/>
 				</div>
 			</div>
 
-			<div v-if="!inner" :class="$style.xCounts" title="X上の数">
-				<span><i class="ti ti-arrow-back-up"></i> {{ short(post.counts.replies) }}</span>
-				<span><i class="ti ti-repeat"></i> {{ short(repostCount) }}</span>
-				<span><i class="ti ti-heart"></i> {{ short(post.counts.likes) }}</span>
-				<span :class="$style.xLabel">X上の数</span>
+			<!-- 詳細では、本体のノートの詳細 (MkNoteDetailed) と同じく本文の下に日時を出す (#94)。 -->
+			<div v-if="detailed" :class="$style.detailTime">
+				<MkTime :time="post.createdAt" mode="detail"/>
+				<span :class="$style.detailSource"><i class="ti ti-brand-x"></i> Xのポスト</span>
+			</div>
+			<div v-if="!compact" :class="$style.xCounts" aria-label="Xでの返信・リポスト・いいねの数">
+				<span><i class="ti ti-arrow-back-up"></i> {{ formatCount(post.counts.replies) }}</span>
+				<span><i class="ti ti-repeat"></i> {{ formatCount(repostCount) }}</span>
+				<span><i class="ti ti-heart"></i> {{ formatCount(post.counts.likes) }}</span>
 			</div>
 
 			<!-- リアクションは本体のノートと同じ部品で出す。送り先は provideReactionTarget で差し替える (#92)。 -->
 			<MkReactionsViewer
-				v-if="!inner"
+				v-if="!compact"
 				:class="$style.reactions"
 				:noteId="post.id"
 				:reactions="reactions.counts"
@@ -76,7 +86,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				:myReaction="reactions.mine ?? null"
 			/>
 
-			<footer v-if="!inner" :class="$style.footer">
+			<footer v-if="!compact" :class="$style.footer">
 				<!--
 					本体のノートと同じく、リノート・リアクション・その他の3つにする。Xへは返信できないので
 					返信のボタンは置かず、リノートのボタンからURLだけのノートと引用を選ばせる。
@@ -108,14 +118,16 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import FxMediaGrid from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import FxRichText from '../../fxtwitter-preview/frontend/FxRichText.vue';
 import XMedia from './XMedia.vue';
-import { XMirrorApiError, api, linkKind, linkedPostIds, xRenoteVisibility, fetchMediaBlob, openMedia, postPath, profilePath, shortCount as short, viewer } from './api.js';
+import { XMirrorApiError, api, fetchMediaBlob, formatCount, linkKind, linkedPostIds, openMedia, postPath, profilePath, viewer, xRenoteVisibility } from './api.js';
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import type { LocalReactions, XPost } from './api.js';
 import type { MenuItem } from '@/plugin-api.js';
 import { MkA, MkReactionsViewer, MkTime, alert, confirmReaction, getUsers, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, toast } from '@/plugin-api.js';
 
 // hideQuoteOf: 引用先がこのIDのときは埋め込みを出さない(詳細画面で、引用元の一覧に並べるとき)。
-const props = defineProps<{ post: XPost; inner?: boolean; detailed?: boolean; hideReplyTo?: boolean; hideQuoteOf?: string }>();
+// sub: 返信元として上に小さく出すとき (MkNoteSub と同じ役割。フッターなどを出さない)。
+const props = defineProps<{ post: XPost; inner?: boolean; sub?: boolean; detailed?: boolean; hideReplyTo?: boolean; hideQuoteOf?: string }>();
+const compact = computed(() => props.inner === true || props.sub === true);
 // 作ったリノート・引用を知らせる。詳細の画面は、これを受けて反応の一覧にその場で足す。
 const emit = defineEmits<{ renoted: [created: { noteId: string; kind: 'renote' | 'quote' }] }>();
 
@@ -382,10 +394,6 @@ async function copyLink(): Promise<void> {
 	border-radius: 8px;
 }
 
-.detailed {
-	box-shadow: inset 0 0 0 2px var(--MI_THEME-accentedBg);
-}
-
 .gone {
 	color: var(--MI_THEME-fgTransparentWeak);
 	font-size: 0.9em;
@@ -397,14 +405,52 @@ async function copyLink(): Promise<void> {
 	color: var(--MI_THEME-error);
 }
 
+// 本体のノートのリノートの見出し (MkNote の .renote) と同じ寸法。
 .repostedBy {
-	margin: 0 0 8px 72px;
-	font-size: 0.85em;
+	display: flex;
+	align-items: center;
+	margin: -12px 0 8px;
+	line-height: 28px;
+	white-space: pre;
 	color: var(--MI_THEME-renote);
+}
 
-	@container (max-width: 500px) {
-		margin-left: 54px;
-	}
+.repostedByAvatar {
+	flex-shrink: 0;
+	display: inline-block;
+	width: 28px;
+	height: 28px;
+	margin: 0 8px 0 0;
+	border-radius: 100%;
+	overflow: clip;
+}
+
+.repostedByText {
+	overflow: hidden;
+	flex-shrink: 1;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.repostedByName {
+	font-weight: bold;
+}
+
+.repostedByTime {
+	flex-shrink: 0;
+	margin-left: auto;
+	font-size: 0.9em;
+}
+
+// 返信元 (MkNote の .replyTo と同じく薄く出し、下の余白を詰める)。
+.sub {
+	padding: 0 0 12px;
+	opacity: 0.7;
+	font-size: 0.95em;
+}
+
+.replyParent {
+	margin-bottom: 4px;
 }
 
 .replyTo {
@@ -419,6 +465,57 @@ async function copyLink(): Promise<void> {
 
 .article {
 	display: flex;
+}
+
+// 詳細 (MkNoteDetailed と同じ配置): アイコンの横に名前とIDを2段で出し、本文から下は幅いっぱいに出す。
+.articleDetailed {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	align-items: center;
+
+	.main {
+		display: contents;
+	}
+
+	.main > * {
+		grid-column: 1 / -1;
+	}
+
+	.main > .header {
+		grid-column: 2;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0;
+	}
+
+	.authorName {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.body {
+		margin-top: 12px;
+	}
+}
+
+.detailTime {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5em;
+	margin: 12px 0 0;
+	font-size: 0.9em;
+	opacity: 0.7;
+}
+
+.detailSource {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+
+	&::before {
+		content: '|';
+		margin-right: 0.5em;
+	}
 }
 
 .avatar {
@@ -558,10 +655,12 @@ async function copyLink(): Promise<void> {
 	margin: 6px 0 0;
 }
 
+// 本体のノート (MkNote) と同じく、ボタンの内側の余白の分だけ下に詰める (#94)。
 .footer {
 	display: flex;
 	align-items: center;
 	margin-top: 4px;
+	margin-bottom: -14px;
 }
 
 .footerButton {
@@ -601,10 +700,6 @@ async function copyLink(): Promise<void> {
 	opacity: 0.55;
 	white-space: nowrap;
 	overflow: hidden;
-}
-
-.xLabel {
-	margin-left: auto;
 }
 
 // リノートのボタンは行の左端にあるので、左端を揃えて開く。.menu の右揃えより

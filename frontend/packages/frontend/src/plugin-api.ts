@@ -24,7 +24,8 @@
  * 組み込むこと。
  */
 
-import { defineAsyncComponent, provide, shallowRef } from 'vue';
+import { computed, defineAsyncComponent, provide, shallowRef } from 'vue';
+import type { ComputedRef } from 'vue';
 import type { Component } from 'vue';
 import type { entities } from 'misskey-js';
 import { FILE_TYPE_BROWSERSAFE } from '@@/js/const.js';
@@ -33,6 +34,7 @@ import { misskeyApi } from '@/utility/misskey-api.js';
 import { $i } from '@/i.js';
 import { instance } from '@/instance.js';
 import { DI } from '@/di.js';
+import { prefer } from '@/preferences.js';
 import type { MenuItem } from '@/types/menu.js';
 import type { ReactionTarget } from '@/utility/reaction-target.js';
 
@@ -56,6 +58,8 @@ export { default as MkSwitch } from '@/components/MkSwitch.vue';
 export { default as MkAvatar } from '@/components/global/MkAvatar.vue';
 export { default as MkUserName } from '@/components/global/MkUserName.vue';
 export { default as MkTime } from '@/components/global/MkTime.vue';
+// 空や見つからないときの表示 (本体の一覧と同じ絵と文言の形。#94)。
+export { default as MkResult } from '@/components/global/MkResult.vue';
 // ルーターやダイアログをAPIモジュールの読み込みだけで初期化しない。
 export const MkA = defineAsyncComponent(() => import('@/components/global/MkA.vue'));
 export const MkUrl = defineAsyncComponent(() => import('@/components/global/MkUrl.vue'));
@@ -105,6 +109,27 @@ export const MkReactionsViewer = defineAsyncComponent(() => import('@/components
 export type { MenuItem, ReactionTarget };
 
 /**
+ * Pull-to-refresh of the host timelines (#94).
+ *
+ * `refresher` に読み直す関数を渡す。本体のタイムラインと同じく、利用者の設定
+ * (`timelinePreferences().pullToRefresh`) が無効なら使わない。
+ */
+export const MkPullToRefresh = defineAsyncComponent(() => import('@/components/MkPullToRefresh.vue'));
+
+/**
+ * The user's settings the host timelines follow (#94).
+ *
+ * pullToRefresh: 上から引っ張って読み直すか。infiniteScroll: 下までスクロールしたら
+ * 続きを自動で読むか (本体は「もっと見る」のボタンに `v-appear` を付けて読む)。
+ */
+export function timelinePreferences(): { pullToRefresh: ComputedRef<boolean>; infiniteScroll: ComputedRef<boolean> } {
+	return {
+		pullToRefresh: computed(() => prefer.s.enablePullToRefresh),
+		infiniteScroll: computed(() => prefer.s.enableInfiniteScroll),
+	};
+}
+
+/**
  * Sends the reactions of `MkReactionsViewer` inside this component to `target` (#92).
  *
  * `<script setup>` の中で呼ぶ (`provide` なので)。
@@ -149,6 +174,39 @@ export async function toast(message: string): Promise<void> {
 export async function alert(props: { type?: 'error' | 'info' | 'success' | 'warning'; title?: string; text?: string }): Promise<void> {
 	const os = await import('@/os.js');
 	await os.alert(props);
+}
+
+/** Asks with the host's confirm dialog (`os.confirm`). Resolves true when accepted (#94). */
+export async function confirm(props: { type?: 'error' | 'info' | 'success' | 'warning' | 'question'; title?: string; text?: string; okText?: string; cancelText?: string }): Promise<boolean> {
+	const os = await import('@/os.js');
+	const { canceled } = await os.confirm({ type: props.type ?? 'question', title: props.title, text: props.text, okText: props.okText, cancelText: props.cancelText });
+	return !canceled;
+}
+
+/** A field of {@link form}: 本体のフォームのダイアログの項目のうち、文字と切り替えだけ。 */
+export type PluginFormField =
+	| { type: 'string'; label: string; description?: string; default?: string; required?: boolean; multiline?: boolean }
+	| { type: 'boolean'; label: string; description?: string; default?: boolean };
+
+/** The answers of {@link form}, keyed like the fields. */
+export type PluginFormResult<F extends Record<string, PluginFormField>> = {
+	[K in keyof F]: F[K] extends { type: 'boolean' } ? boolean : string;
+};
+
+/**
+ * Asks with the host's form dialog (`os.form`) (#94). やめたら null。
+ * 入力欄をプラグインの画面の中に出さずに、本体のダイアログで聞くために使う。
+ */
+export async function form<F extends Record<string, PluginFormField>>(title: string, fields: F): Promise<PluginFormResult<F> | null> {
+	const os = await import('@/os.js');
+	const res = await os.form(title, fields);
+	if (res.canceled === true) return null;
+	const out: Record<string, string | boolean> = {};
+	for (const [key, field] of Object.entries(fields)) {
+		const v = (res.result as Record<string, unknown>)[key];
+		out[key] = field.type === 'boolean' ? v === true : typeof v === 'string' ? v : '';
+	}
+	return out as PluginFormResult<F>;
 }
 
 /**
@@ -528,6 +586,12 @@ export type PluginTimeline = {
 	/** 表示してよいか。省くとログイン中だけ表示する。 */
 	available?: (me: SlotUser | null) => boolean;
 	settings?: PluginTimelineSetting[];
+	/**
+	 * Whether the timeline page shows the fixed post form above it (#94).
+	 * 省くと本体の設定 (「タイムライン上部に投稿フォームを表示する」) に従う。false なら
+	 * 投稿フォームも、その切り替えも出さない (ノートを書く場所ではないタイムライン向け)。
+	 */
+	postForm?: false;
 };
 
 export type PluginTimelineProps = {
@@ -977,6 +1041,25 @@ export function timelineSettings(tl: PluginTimeline, saved: Record<string, strin
 		}
 	}
 	return out;
+}
+
+/**
+ * Builds the items of the timeline page's "…" menu for a plugin timeline's
+ * settings (#94). 設定ごとに、選択肢を並べた子メニューを作る。デッキではカラムの
+ * 設定から選ぶ値を、タブではここから選ぶ。
+ */
+export function pluginTimelineSettingItems(tl: PluginTimeline, saved: Record<string, string> | undefined, set: (key: string, value: string) => void): MenuItem[] {
+	const current = timelineSettings(tl, saved);
+	return (tl.settings ?? []).map(setting => ({
+		type: 'parent' as const,
+		text: setting.label,
+		children: setting.options.map(option => ({
+			type: 'radioOption' as const,
+			text: option.label,
+			active: current[setting.key] === option.value,
+			action: () => set(setting.key, option.value),
+		})),
+	}));
 }
 
 /** Returns the mounts registered for a slot, ordered by plugin name. */
