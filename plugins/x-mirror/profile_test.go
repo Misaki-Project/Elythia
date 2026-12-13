@@ -376,18 +376,6 @@ func TestProfileRoutes(t *testing.T) {
 	if got := e.call(t, "POST /profile", with(`{"handle":"nobody"}`)); got["state"] != "unavailable" || got["stale"] != true || got["profile"] != nil || got["subscription"] != nil {
 		t.Fatalf("missing = %v", got)
 	}
-	// 前に取れたプロフィールがあれば、名前で引けなくなっても古い中身として出す。
-	e.x.missing["alice"] = true
-	if err := e.store.MarkHandleMissing(context.Background(), "alice", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if got := e.call(t, "POST /profile", with(`{"handle":"alice"}`)); got["state"] != "ok" || got["stale"] != true || got["profile"] == nil {
-		t.Fatalf("404 with a stored profile = %v", got)
-	}
-	delete(e.x.missing, "alice")
-	if err := e.store.LearnHandle(context.Background(), xid("alice"), "alice", time.Now()); err != nil {
-		t.Fatal(err)
-	}
 	off := newRouteEnv(t, map[string]any{})
 	if got := off.call(t, "POST /profile", with(`{"handle":"carol"}`)); got["state"] != "unavailable" || got["url"] != "https://x.com/carol" {
 		t.Fatalf("unavailable = %v", got)
@@ -479,5 +467,48 @@ func TestLargeAvatar(t *testing.T) {
 		if got := largeAvatar(in); got != want {
 			t.Errorf("largeAvatar(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// FxTwitter は実在するアカウントにも一時的に404を返す (#96)。名前で引けず、IDでも
+// 確かめられない (Xが答えない) あいだは、前に取れた持ち主のプロフィールを古い中身
+// として出し、「無い」とは記録しない。IDで見て、前の持ち主が別のハンドルに改名して
+// いたら、その人のプロフィールをこのハンドルの人として出さない。
+func TestProfileStaleFallbackOnlyForTheKnownOwner(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
+	ctx := context.Background()
+	with := func(body string) plugintest.Request { return plugintest.Request{UserID: "u1", Body: body} }
+	if got := e.call(t, "POST /profile", with(`{"handle":"alice"}`)); got["state"] != "ok" {
+		t.Fatalf("first profile = %v", got)
+	}
+	// 名前で引けず、IDでも確かめられない (Xが答えない) あいだは、前に取れた持ち主の
+	// プロフィールを古い中身として出す。「無い」とは記録しない。
+	expire := func() {
+		t.Helper()
+		if _, err := e.store.db.ExecContext(ctx, `UPDATE xm_handle_lookup SET checked_at = now() - interval '13 hours' WHERE handle = 'alice'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expire()
+	e.x.nameDown = true
+	e.x.status[profileEndpoint+"id:"+xid("alice")+"?about_account=1"] = http.StatusServiceUnavailable
+	if got := e.call(t, "POST /profile", with(`{"handle":"alice"}`)); got["state"] != "ok" || got["stale"] != true || got["profile"] == nil || got["xUserId"] != xid("alice") {
+		t.Fatalf("404 with an unverifiable owner = %v", got)
+	}
+	if l, _ := e.store.HandleLookup(ctx, "alice"); l == nil || l.XUserID != xid("alice") {
+		t.Fatalf("an unverified 404 was recorded as missing: %+v", l)
+	}
+	// IDで見て、前の持ち主が別のハンドルに改名していたら、その人のプロフィールを
+	// このハンドルの人として出さない (「いまは表示できない」)。
+	expire()
+	delete(e.x.status, profileEndpoint+"id:"+xid("alice")+"?about_account=1")
+	e.x.renamed[xid("alice")] = "alice_moved"
+	if got := e.call(t, "POST /profile", with(`{"handle":"alice"}`)); got["state"] != "unavailable" || got["stale"] != true || got["profile"] != nil || got["xUserId"] != nil {
+		t.Fatalf("404 after the owner renamed = %v", got)
+	}
+	e.x.nameDown = false
+	delete(e.x.renamed, xid("alice"))
+	if err := e.store.LearnHandle(ctx, xid("alice"), "alice", time.Now()); err != nil {
+		t.Fatal(err)
 	}
 }
