@@ -442,6 +442,18 @@ func TestProfileRoutes(t *testing.T) {
 	}
 	_, err = media(xid("nobody"), "avatar")
 	wantStatus(t, err, http.StatusNotFound)
+	// 取得を止めたアカウントの画像は、モデレーター以外には画像が無いときと同じ404にする。
+	if err := e.store.Block(context.Background(), xid("alice"), "alice", "", "mod", false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, err = media(xid("alice"), "banner")
+	wantStatus(t, err, http.StatusNotFound)
+	if _, err := e.do(t, "GET /profile-media/:xUserId/:kind", plugintest.Request{UserID: "mod", Moderator: true, Params: map[string]string{"xUserId": xid("alice"), "kind": "banner"}}); err != nil {
+		t.Fatalf("moderator banner: %v", err)
+	}
+	if err := e.store.Unblock(context.Background(), xid("alice"), "alice"); err != nil {
+		t.Fatal(err)
+	}
 	for _, bad := range [][2]string{{xid("alice"), "photo"}, {"alice", "avatar"}} {
 		_, err = media(bad[0], bad[1])
 		wantStatus(t, err, http.StatusBadRequest)
