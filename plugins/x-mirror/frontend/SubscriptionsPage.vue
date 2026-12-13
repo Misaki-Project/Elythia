@@ -36,7 +36,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 						</MkA>
 						<div :class="$style.who">
 							<MkA :to="profilePath(s.handle)" :class="$style.name" data-testid="x-subscription-profile">{{ s.displayName || s.handle }}</MkA>
-							<span :class="$style.muted">@{{ s.handle }}</span>
+							<span :class="[$style.muted, $style.handle]">@{{ s.handle }}</span>
 							<!-- 購読中でも、直近の巡回が失敗していれば新しいポストは入らない。黙って空のままにしない。 -->
 							<span v-if="s.status === 'approved' && s.fetchFailing" :class="$style.failing" data-testid="x-subscription-failing">
 								<i class="ti ti-alert-triangle"></i> いまは新しいポストを取得できていません。自動で取り直します。
@@ -180,9 +180,8 @@ definePage(() => ({ title: 'Xの購読', icon: 'ti ti-brand-x' }));
 	flex: 1;
 	min-width: 0;
 	display: flex;
-	flex-wrap: wrap;
-	gap: 6px;
-	align-items: baseline;
+	flex-direction: column;
+	gap: 2px;
 }
 
 .avatar {
@@ -193,6 +192,13 @@ definePage(() => ({ title: 'Xの購読', icon: 'ti ti-brand-x' }));
 	height: 40px;
 	overflow: clip;
 	border-radius: 50%;
+}
+
+.name,
+.handle {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .name {
@@ -206,7 +212,6 @@ definePage(() => ({ title: 'Xの購読', icon: 'ti ti-brand-x' }));
 }
 
 .failing {
-	flex-basis: 100%;
 	font-size: 0.85em;
 	color: var(--MI_THEME-warn);
 }
