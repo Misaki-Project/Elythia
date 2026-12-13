@@ -83,7 +83,12 @@ func (c *fakeCaller) Call(_ context.Context, endpoint string, params any) (json.
 		if text, _ := p["text"].(string); strings.HasPrefix(text, "fail") {
 			return nil, &plugin.APIError{Endpoint: endpoint, Status: 400, Body: json.RawMessage(`{}`)}
 		}
-		return json.Marshal(map[string]any{"createdNote": map[string]any{"id": fmt.Sprintf("note%d", len(a.notes))}})
+		// 本体はサイレンスされた人の公開のノートをホームにする。quiet をその人とする。
+		visibility, _ := p["visibility"].(string)
+		if c.user == "quiet" && (visibility == "public" || visibility == "") {
+			visibility = "home"
+		}
+		return json.Marshal(map[string]any{"createdNote": map[string]any{"id": fmt.Sprintf("note%d", len(a.notes)), "visibility": visibility}})
 	case "notes/show":
 		// ノートの ID の終わりの1文字で、本体の notes/show の答え方を変える。
 		// g: 消えている、b: 本体が失敗する、p: fan にだけ見える (ほかには伏せて返す)、
