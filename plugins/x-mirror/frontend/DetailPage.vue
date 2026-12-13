@@ -11,7 +11,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<div v-else-if="detail" class="_gaps">
 			<div class="_panel" :class="$style.thread">
 				<XNote v-for="a in detail.ancestors" :key="a.id" :post="a" hideReplyTo :class="$style.ancestor"/>
-				<XNote :key="detail.post.id" :post="detail.post" detailed :hideReplyTo="detail.ancestors.length > 0" @renoted="onRenoted" @changed="reloadQuotes"/>
+				<XNote :key="detail.post.id" :post="detail.post" detailed :hideReplyTo="detail.ancestors.length > 0" @renoted="onRenoted"/>
 				<!-- 上の段で Elythia での反応と X での反応を分け、下の段は本体のノート詳細と同じタブにする。 -->
 				<div :class="$style.sides" role="tablist">
 					<button
@@ -298,19 +298,6 @@ watch(() => props.postId, async id => {
 }, { immediate: true });
 
 // 自分で作ったリノート・引用を、読み込み直さなくても「ポストへの反応」「リノート」に出す。
-// 引用やリノート解除の後に、記録を読み直す(引用はサーバーがノートの作成の知らせで記録する)。
-async function reloadQuotes(): Promise<void> {
-	const d = detail.value;
-	if (d == null) return;
-	try {
-		const res = await api<{ localQuotes?: Detail['localQuotes'] }>('show', { postId: d.post.id });
-		d.localQuotes = res.localQuotes ?? [];
-		void loadQuotes(d.post.id, d.localQuotes, d.post.url);
-	} catch {
-		// 読み直せなくても、今の一覧のままにする。
-	}
-}
-
 function onRenoted(created: { noteId: string; kind: 'renote' | 'quote' }): void {
 	const d = detail.value;
 	if (d == null || d.localQuotes.some(q => q.noteId === created.noteId)) return;

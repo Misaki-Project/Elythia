@@ -117,8 +117,7 @@ import { MkA, MkReactionsViewer, MkTime, alert, confirmReaction, getUsers, openP
 // hideQuoteOf: 引用先がこのIDのときは埋め込みを出さない(詳細画面で、引用元の一覧に並べるとき)。
 const props = defineProps<{ post: XPost; inner?: boolean; detailed?: boolean; hideReplyTo?: boolean; hideQuoteOf?: string }>();
 // 作ったリノート・引用を知らせる。詳細の画面は、これを受けて反応の一覧にその場で足す。
-// changed は、引用や解除で反応の一覧が変わりうることを知らせる (読み直してもらう)。
-const emit = defineEmits<{ renoted: [created: { noteId: string; kind: 'renote' | 'quote' }]; changed: [] }>();
+const emit = defineEmits<{ renoted: [created: { noteId: string; kind: 'renote' | 'quote' }] }>();
 
 // Xのリポストの数は、fxtwitter-preview のカードと同じくリポストと引用を足して出す
 // (同じポストで、カードとこの画面の数がずれないように)。
@@ -261,15 +260,13 @@ function toggleReact(): void {
 	});
 }
 
-// 本体のノートのリノートのメニューと同じ並び。リノートしていれば「リノート解除」を足す (#93)。
+// 本体のノートのリノートのメニューと同じ並び。Xのポストは何度でもリノートでき、
+// 「リノート解除」は出さない。取り消すときは、本体で自分のノートとして消す (#93)。
 function openRenoteMenu(ev: MouseEvent): void {
 	const items: MenuItem[] = [
 		{ text: 'リノート', icon: 'ti ti-repeat', action: () => { void renote(); } },
 		{ text: '引用', icon: 'ti ti-quote', action: () => { void quote(); } },
 	];
-	if (reactions.value.renoted === true) {
-		items.push({ type: 'divider' }, { text: 'リノート解除', icon: 'ti ti-trash', danger: true, action: () => { void unrenote(); } });
-	}
 	void popupMenu(items, ev.currentTarget);
 }
 
@@ -302,7 +299,7 @@ async function renote(): Promise<void> {
 		// (サーバーが記録しない)。
 		if (created.recorded) {
 			emit('renoted', created);
-			reactions.value = { ...reactions.value, quotes: reactions.value.quotes + 1, renoted: true };
+			reactions.value = { ...reactions.value, quotes: reactions.value.quotes + 1 };
 		}
 		void toast('リノートしました');
 	} catch {
@@ -319,28 +316,8 @@ async function quote(): Promise<void> {
 	// サーバーの記録は投稿の後に別に動くので、読み直さずに投稿したノートを先に出す。
 	// 数えるのはサーバーと同じく、このポストのURLを含む、誰でも見られるノートだけ。
 	const counted = posted.filter(n => (n.visibility === 'public' || n.visibility === 'home') && (n.text ?? '').includes(props.post.url));
-	let renoted = false;
-	for (const n of counted) {
-		// URLだけの投稿はリノートとして記録されるので、リノート解除もできるようにする。
-		const kind = (n.text ?? '').trim() === props.post.url ? 'renote' : 'quote';
-		if (kind === 'renote') renoted = true;
-		emit('renoted', { noteId: n.id, kind });
-	}
-	if (counted.length > 0) reactions.value = { ...reactions.value, quotes: reactions.value.quotes + counted.length, renoted: reactions.value.renoted === true || renoted };
-}
-
-async function unrenote(): Promise<void> {
-	busy.value = true;
-	try {
-		// 同じポストを何度もリノートしていれば、すべて消える。消えた数だけ減らす。
-		const { deleted } = await api<{ deleted: number }>('unrenote', { postId: props.post.id });
-		reactions.value = { ...reactions.value, quotes: Math.max(0, reactions.value.quotes - deleted), renoted: false };
-		emit('changed');
-	} catch {
-		void alert({ type: 'error', text: 'リノートを解除できませんでした' });
-	} finally {
-		busy.value = false;
-	}
+	for (const n of counted) emit('renoted', { noteId: n.id, kind: (n.text ?? '').trim() === props.post.url ? 'renote' : 'quote' });
+	if (counted.length > 0) reactions.value = { ...reactions.value, quotes: reactions.value.quotes + counted.length };
 }
 
 // モデレーターの操作。結果はこの表示にだけ反映し、一覧は読み直さない。

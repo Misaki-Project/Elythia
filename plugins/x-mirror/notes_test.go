@@ -80,61 +80,16 @@ func TestNoteEventsRecordLinkedNotes(t *testing.T) {
 		t.Fatalf("a link to an unsaved post was recorded: %v, %v", other, err)
 	}
 	rs, err := e.store.Reactions(ctx, "u1", []string{"1001"})
-	if err != nil || rs["1001"].Quotes != 2 || !rs["1001"].Renoted {
+	if err != nil || rs["1001"].Quotes != 2 {
 		t.Fatalf("reactions = %+v, %v", rs["1001"], err)
-	}
-	if rs, _ := e.store.Reactions(ctx, "u2", []string{"1001"}); rs["1001"].Renoted {
-		t.Fatal("a quote counted as the viewer's renote")
 	}
 
 	if err := reg.Deleted(ctx, []string{"n-renote"}); err != nil {
 		t.Fatal(err)
 	}
-	if rs, _ := e.store.Reactions(ctx, "u1", []string{"1001"}); rs["1001"].Quotes != 1 || rs["1001"].Renoted {
+	if rs, _ := e.store.Reactions(ctx, "u1", []string{"1001"}); rs["1001"].Quotes != 1 {
 		t.Fatalf("after delete = %+v", rs["1001"])
 	}
-}
-
-// リノート解除は、自分のリノートのノートを本体で消し、記録も消す。
-func TestUnrenoteDeletesMyRenotes(t *testing.T) {
-	e := newRouteEnv(t, map[string]any{})
-	seedTimeline(t, e)
-	ctx := context.Background()
-	for _, q := range []struct{ note, user, kind string }{
-		{"mine1", "u1", "renote"}, {"gone1", "u1", "renote"}, {"myquote", "u1", "quote"}, {"theirs", "u2", "renote"},
-	} {
-		if err := e.store.RecordLocalQuote(ctx, q.note, "1001", q.user, q.kind, time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got := e.call(t, "POST /unrenote", plugintest.Request{UserID: "u1", Body: `{"postId":"1001"}`})
-	if got["deleted"] != float64(2) && got["deleted"] != 2 {
-		t.Fatalf("unrenote = %v", got)
-	}
-	if len(e.api.deleted) != 1 || e.api.deleted[0] != "mine1" {
-		t.Fatalf("deleted notes = %v", e.api.deleted)
-	}
-	quotes, _ := e.store.LocalQuotes(ctx, "1001", 100)
-	left := map[string]bool{}
-	for _, q := range quotes {
-		left[q.NoteID] = true
-	}
-	if len(left) != 2 || !left["myquote"] || !left["theirs"] {
-		t.Fatalf("left = %v", left)
-	}
-
-	// 本体の削除が 400 以外で失敗したら、記録を残して失敗を返す。
-	if err := e.store.RecordLocalQuote(ctx, "broken1", "1001", "u1", "renote", time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.do(t, "POST /unrenote", plugintest.Request{UserID: "u1", Body: `{"postId":"1001"}`}); err == nil {
-		t.Fatal("a failed delete was reported as success")
-	}
-	if notes, _ := e.store.MyRenotes(ctx, "u1", "1001"); len(notes) != 1 {
-		t.Fatalf("records after a failed delete = %v", notes)
-	}
-	_, err := e.do(t, "POST /unrenote", plugintest.Request{UserID: "u1", Body: `{"postId":"x"}`})
-	wantStatus(t, err, http.StatusBadRequest)
 }
 
 // リノートの公開範囲と localOnly は、画面が本体の決め方で決めたものをそのまま使う (#93)。

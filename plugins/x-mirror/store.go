@@ -596,9 +596,6 @@ type localReactions struct {
 	Counts map[string]int `json:"counts"`
 	Mine   string         `json:"mine,omitempty"`
 	Quotes int            `json:"quotes"`
-	// Renoted is whether the viewer renoted the post (本文がリンクだけのノート)。
-	// 本体のノートと同じく、メニューに「リノート解除」を出すのに使う (#93)。
-	Renoted bool `json:"renoted,omitempty"`
 }
 
 func (s *store) Reactions(ctx context.Context, userID string, ids []string) (map[string]*localReactions, error) {
@@ -633,9 +630,8 @@ func (s *store) Reactions(ctx context.Context, userID string, ids []string) (map
 		return nil, err
 	}
 	quoteRows, err := s.db.QueryContext(ctx, `
-		SELECT post_id, count(*), bool_or(kind = 'renote' AND user_id = $2)
-		FROM xm_local_quote WHERE post_id = ANY($1) GROUP BY post_id
-	`, ids, userID)
+		SELECT post_id, count(*) FROM xm_local_quote WHERE post_id = ANY($1) GROUP BY post_id
+	`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -643,12 +639,10 @@ func (s *store) Reactions(ctx context.Context, userID string, ids []string) (map
 	for quoteRows.Next() {
 		var id string
 		var count int
-		var renoted bool
-		if err := quoteRows.Scan(&id, &count, &renoted); err != nil {
+		if err := quoteRows.Scan(&id, &count); err != nil {
 			return nil, err
 		}
 		out[id].Quotes = count
-		out[id].Renoted = renoted
 	}
 	return out, quoteRows.Err()
 }
@@ -713,26 +707,6 @@ func (s *store) RecordLocalQuote(ctx context.Context, noteID, postID, userID, ki
 		ON CONFLICT (note_id) DO NOTHING
 	`, noteID, postID, userID, kind, now.UTC())
 	return err
-}
-
-// MyRenotes returns the notes by which userID renoted postID (#93)。
-func (s *store) MyRenotes(ctx context.Context, userID, postID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT note_id FROM xm_local_quote WHERE post_id = $1 AND user_id = $2 AND kind = 'renote' ORDER BY note_id
-	`, postID, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
-	out := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
 }
 
 // ForgetLocalQuotes drops the records of deleted notes (#93).
