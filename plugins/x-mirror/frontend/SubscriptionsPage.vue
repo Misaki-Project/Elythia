@@ -30,8 +30,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<div v-if="me.subscriptions.length === 0" :class="$style.muted">購読しているアカウントはありません。</div>
 				<ul :class="$style.list">
 					<li v-for="s in me.subscriptions" :key="s.xUserId" :class="$style.row">
+						<!-- アイコンと名前から、x-mirror のプロフィールへ直接飛べる (#96)。 -->
+						<MkA :to="profilePath(s.handle)" :class="$style.avatar" :title="`@${s.handle} のプロフィール`">
+							<XMedia :path="s.avatarUrl" round>{{ (s.displayName || s.handle).slice(0, 1) }}</XMedia>
+						</MkA>
 						<div :class="$style.who">
-							<span :class="$style.name">{{ s.displayName || s.handle }}</span>
+							<MkA :to="profilePath(s.handle)" :class="$style.name" data-testid="x-subscription-profile">{{ s.displayName || s.handle }}</MkA>
 							<span :class="$style.muted">@{{ s.handle }}</span>
 							<!-- 購読中でも、直近の巡回が失敗していれば新しいポストは入らない。黙って空のままにしない。 -->
 							<span v-if="s.status === 'approved' && s.fetchFailing" :class="$style.failing" data-testid="x-subscription-failing">
@@ -50,9 +54,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script lang="ts" setup>
 import { onMounted, ref } from 'vue';
-import { api, XMirrorApiError } from './api.js';
+import XMedia from './XMedia.vue';
+import { api, profilePath, XMirrorApiError } from './api.js';
 import type { Policy, Subscription } from './api.js';
-import { MkLoading, PageWithHeader, definePage } from '@/plugin-api.js';
+import { MkA, MkLoading, PageWithHeader, definePage } from '@/plugin-api.js';
 
 type Me = { subscriptions: Subscription[]; maxSubscriptions: number; mode: 'approval' | 'open'; externalFetchEnabled: boolean; policy: Policy };
 
@@ -180,8 +185,19 @@ definePage(() => ({ title: 'Xの購読', icon: 'ti ti-brand-x' }));
 	align-items: baseline;
 }
 
+.avatar {
+	display: block;
+	flex-shrink: 0;
+	align-self: flex-start;
+	width: 40px;
+	height: 40px;
+	overflow: clip;
+	border-radius: 50%;
+}
+
 .name {
 	font-weight: bold;
+	color: inherit;
 }
 
 .muted {
