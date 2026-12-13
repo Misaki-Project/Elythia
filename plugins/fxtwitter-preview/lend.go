@@ -252,6 +252,19 @@ func registerLendRoutes(r plugin.Router, s *store, cfg config) {
 		return map[string]any{"paused": true, "pausedUntil": until.UTC()}, nil
 	})
 
+	// 動画の再生方式 (videoPlaybackMode) を借り手に教える (#95)。x-mirror も同じ方式で
+	// 動画を出す。外部取得が止まっていれば linkOnly と同じに扱う。
+	r.POST("/internal/video-mode", func(req plugin.Request) (any, error) {
+		if _, err := borrower(req); err != nil {
+			return nil, err
+		}
+		mode := cfg.VideoPlaybackMode
+		if !cfg.ExternalFetchEnabled {
+			mode = "linkOnly"
+		}
+		return map[string]any{"videoPlaybackMode": mode}, nil
+	})
+
 	// 借り手の管理画面に出すための、今の1時間に自分が借りた数と停止。枠は消費しない。
 	r.POST("/internal/usage", func(req plugin.Request) (any, error) {
 		name, err := borrower(req)
