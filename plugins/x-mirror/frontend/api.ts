@@ -197,6 +197,24 @@ function engagement(note: EngagementNote): number {
 	return Object.values(note.reactions).reduce((sum, n) => sum + n, 0) + note.renoteCount;
 }
 
+const urlInText = /https?:\/\/[^\s<>"'()（）「」]+/g;
+const trailingProse = /[.,!?;:。、！？；：…)）\]】』」]+$/;
+const statusUrl = /^https?:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com\/(?:[A-Za-z0-9_]{1,15}|i(?:\/web)?)\/status(?:es)?\/([0-9]{1,20})(?:[/?#].*)?$/;
+
+/**
+ * The X posts a note body links to, each once, in order. サーバーの notes.go と
+ * 同じ見つけ方 (文末の句読点は外す)。投稿したノートが、どのポストへの反応として
+ * 記録されるかを画面で先に決めるのに使う。
+ */
+export function linkedPostIds(text: string): string[] {
+	const out: string[] = [];
+	for (const m of text.matchAll(urlInText)) {
+		const id = statusUrl.exec(m[0].replace(trailingProse, ''))?.[1];
+		if (id != null && !out.includes(id)) out.push(id);
+	}
+	return out;
+}
+
 // Xのポストのリノートの公開範囲 (#93)。宛先を指定する形は選べない(宛先が無い)ので、
 // 一番狭いフォロワー限定にする。ほかは本体のリノートの決め方のまま。
 export function xRenoteVisibility(v: 'public' | 'home' | 'followers' | 'specified'): 'public' | 'home' | 'followers' {

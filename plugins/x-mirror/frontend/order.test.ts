@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 import { expect, test } from 'vitest';
-import { byEngagement, noteGone, xRenoteVisibility } from './api.js';
+import { byEngagement, linkedPostIds, noteGone, xRenoteVisibility } from './api.js';
 
 const note = (id: string, reactions: Record<string, number>, renoteCount: number, createdAt: string) => ({ id, reactions, renoteCount, repliesCount: 99, createdAt });
 
@@ -33,4 +33,11 @@ test('only a missing note counts as gone', () => {
 	expect(noteGone({ code: 'CREDENTIAL_REQUIRED' })).toBe(false);
 	expect(noteGone(new Error('network'))).toBe(false);
 	expect(noteGone(null)).toBe(false);
+});
+
+// 投稿したノートがどのポストへのリンクか。サーバーと同じく文末の句読点を外し、同じポストは1回。
+test('linked post ids follow the server', () => {
+	expect(linkedPostIds('見て https://x.com/a/status/1。 https://twitter.com/b/status/2?s=20 https://x.com/a/status/1')).toEqual(['1', '2']);
+	expect(linkedPostIds('https://mobile.x.com/i/web/status/3 https://x.com/a https://example.com/a/status/4')).toEqual(['3']);
+	expect(linkedPostIds('リンクなし')).toEqual([]);
 });
