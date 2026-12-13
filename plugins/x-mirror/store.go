@@ -120,7 +120,9 @@ func (s *store) Subscriptions(ctx context.Context, userID string) ([]subscriptio
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT a.x_user_id, a.handle, a.status, COALESCE(a.display_name, ''), a.last_polled_at,
 		       a.status = 'approved' AND COALESCE(a.last_error, '') <> '',
-		       COALESCE(p.payload->>'avatarUrl', '') <> ''
+		       COALESCE(p.payload->>'avatarUrl', '') <> '' AND NOT EXISTS (
+		           SELECT 1 FROM xm_block b
+		           WHERE b.x_user_id = a.x_user_id OR (b.x_user_id IS NULL AND b.handle = a.handle))
 		FROM xm_subscription s JOIN xm_account a ON a.x_user_id = s.x_user_id
 		LEFT JOIN xm_profile p ON p.x_user_id = a.x_user_id
 		WHERE s.user_id = $1 ORDER BY s.created_at
@@ -137,6 +139,7 @@ func (s *store) Subscriptions(ctx context.Context, userID string) ([]subscriptio
 			return nil, err
 		}
 		// アイコンは、プロフィールの画面と同じく同一オリジンのプロキシから出す (#96)。
+		// 取得を止めたアカウントは、プロフィールの画面と同じく出さない。
 		if hasAvatar {
 			sub.AvatarURL = profileMediaPath(sub.XUserID, "avatar")
 		}

@@ -443,4 +443,18 @@ func TestSubscriptionsCarryTheStoredAvatar(t *testing.T) {
 	if avatars["alice"] != "/api/plugin/x-mirror/profile-media/"+xid("alice")+"/avatar" || avatars["bob"] != "" {
 		t.Fatalf("avatars = %v", avatars)
 	}
+
+	// 取得を止めたアカウントは、IDで止めても、ハンドルだけで止めてもアイコンを出さない。
+	for _, b := range [][2]string{{xid("alice"), "alice"}, {"", "alice"}} {
+		if err := s.Block(ctx, b[0], b[1], "", "mod", false, now); err != nil {
+			t.Fatal(err)
+		}
+		subs, err = s.Subscriptions(ctx, "u1")
+		if err != nil || len(subs) != 2 || subs[0].Handle != "alice" || subs[0].AvatarURL != "" {
+			t.Fatalf("blocked subscriptions = %+v, %v", subs, err)
+		}
+		if err := s.Unblock(ctx, b[0], b[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

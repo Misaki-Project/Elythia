@@ -257,6 +257,17 @@ func (srv *server) profileMedia(req plugin.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if stored != nil && !req.IsModerator() {
+		// 取得を止めたアカウントの画像は、プロフィールの画面と同じく出さない。
+		// 止めたことも明かさないよう、画像が無いときと同じ404で返す。
+		blocked, err := srv.store.BlockedFor(req.Context(), xUserID, stored.Handle)
+		if err != nil {
+			return nil, err
+		}
+		if blocked != nil {
+			stored = nil
+		}
+	}
 	target := ""
 	if stored != nil && stored.Profile != nil {
 		// プロフィールの画面は大きく出すので、大きい版を取る (#94)。保存済みの
