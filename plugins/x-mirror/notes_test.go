@@ -70,6 +70,10 @@ func TestNoteEventsRecordLinkedNotes(t *testing.T) {
 		{ID: "n5", UserID: "u1", Text: "両方 https://x.com/alice/status/1001 https://x.com/bob/status/900", Visibility: "public"},
 		{ID: "n6", UserID: "u1", Text: "https://x.com/alice/status/4242", Visibility: "public"},
 		{ID: "n7", UserID: "u1", Text: "ただの本文", Visibility: "public"},
+		// 反応したノートを本体でリノート・引用しても、ポストへの反応には数えない。
+		// 数えるのは、Xのリンクを本文に含むノートだけ。
+		{ID: "n8", UserID: "u2", RenoteID: "n2", Visibility: "public"},
+		{ID: "n9", UserID: "u2", Text: "いいね", RenoteID: "n2", Visibility: "public"},
 	} {
 		if err := reg.Created(ctx, n); err != nil {
 			t.Fatalf("%s: %v", n.ID, err)
