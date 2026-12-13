@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 import { expect, test } from 'vitest';
-import { byEngagement, linkedPostIds, noteGone, xRenoteVisibility } from './api.js';
+import { byEngagement, linkKind, linkedPostIds, noteGone, xRenoteVisibility } from './api.js';
 
 const note = (id: string, reactions: Record<string, number>, renoteCount: number, createdAt: string) => ({ id, reactions, renoteCount, repliesCount: 99, createdAt });
 
@@ -40,4 +40,14 @@ test('linked post ids follow the server', () => {
 	expect(linkedPostIds('見て https://x.com/a/status/1。 https://twitter.com/b/status/2?s=20 https://x.com/a/status/1')).toEqual(['1', '2']);
 	expect(linkedPostIds('https://mobile.x.com/i/web/status/3 https://x.com/a https://example.com/a/status/4')).toEqual(['3']);
 	expect(linkedPostIds('リンクなし')).toEqual([]);
+});
+
+// リノートか引用かも、サーバーと同じ決め方で決める。リンク1つだけならリノート。
+test('link kind follows the server', () => {
+	expect(linkKind('  https://twitter.com/a/status/1?s=20\n')).toBe('renote');
+	expect(linkKind('https://x.com/a/status/1')).toBe('renote');
+	expect(linkKind('https://x.com/a/status/1.')).toBe('quote');
+	expect(linkKind('見て https://x.com/a/status/1')).toBe('quote');
+	expect(linkKind('https://x.com/a/status/1 https://x.com/a/status/1')).toBe('quote');
+	expect(linkKind('https://example.com/a')).toBe('quote');
 });
