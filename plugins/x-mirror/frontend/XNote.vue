@@ -118,7 +118,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import FxMediaGrid from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import FxRichText from '../../fxtwitter-preview/frontend/FxRichText.vue';
 import XMedia from './XMedia.vue';
-import { XMirrorApiError, api, fetchMediaBlob, formatCount, linkedPostIds, openMedia, postPath, profilePath, viewer, xRenoteVisibility } from './api.js';
+import { XMirrorApiError, api, fetchMediaBlob, formatCount, linkKind, linkedPostIds, openMedia, postPath, profilePath, viewer, xRenoteVisibility } from './api.js';
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import type { LocalReactions, XPost } from './api.js';
 import type { MenuItem } from '@/plugin-api.js';
@@ -329,7 +329,7 @@ async function quote(): Promise<void> {
 	// 数えるのはサーバーと同じく、このポストへのリンクを含む、誰でも見られるノートだけ。
 	// サーバーが記録するのは、本文で最初にリンクしたポストだけ。
 	const counted = posted.filter(n => (n.visibility === 'public' || n.visibility === 'home') && linkedPostIds(n.text ?? '')[0] === props.post.id);
-	for (const n of counted) emit('renoted', { noteId: n.id, kind: (n.text ?? '').trim() === props.post.url ? 'renote' : 'quote' });
+	for (const n of counted) emit('renoted', { noteId: n.id, kind: linkKind(n.text ?? '') });
 	if (counted.length > 0) reactions.value = { ...reactions.value, quotes: reactions.value.quotes + counted.length };
 }
 

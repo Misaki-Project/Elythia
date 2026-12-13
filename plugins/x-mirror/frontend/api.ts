@@ -218,6 +218,25 @@ export function linkedPostIds(text: string): string[] {
 	return out;
 }
 
+/**
+ * Whether the server records a note as a renote (本文がXのポストへのリンク1つだけ) or
+ * a quote. サーバーの notes.go と同じ決め方で、リンクの後ろの句読点は本文に残る。
+ */
+export function linkKind(text: string): 'renote' | 'quote' {
+	let rest = '';
+	let last = 0;
+	let links = 0;
+	for (const m of text.matchAll(urlInText)) {
+		const url = m[0].replace(trailingProse, '');
+		if (statusUrl.exec(url) == null) continue;
+		rest += text.slice(last, m.index);
+		last = m.index + url.length;
+		links++;
+	}
+	rest += text.slice(last);
+	return links === 1 && rest.trim() === '' ? 'renote' : 'quote';
+}
+
 // Xのポストのリノートの公開範囲 (#93)。宛先を指定する形は選べない(宛先が無い)ので、
 // 一番狭いフォロワー限定にする。ほかは本体のリノートの決め方のまま。
 export function xRenoteVisibility(v: 'public' | 'home' | 'followers' | 'specified'): 'public' | 'home' | 'followers' {

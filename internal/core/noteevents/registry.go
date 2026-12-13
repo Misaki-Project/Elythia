@@ -61,12 +61,22 @@ func New(g *bgwork.Group) *Registry {
 
 func pendingKey(plugin, noteID string) string { return plugin + "\x00" + noteID }
 
-func (r *Registry) startCreating(key string) chan struct{} {
-	done := make(chan struct{})
+// beginCreating registers the Created calls of a note, unless the note was
+// deleted lately. 削除の確かめと登録を同じロックの中で行う。間に削除が入ると、
+// 削除の知らせが待たずに済んでしまうため。
+func (r *Registry) beginCreating(id string, plugins []string, now time.Time) (map[string]chan struct{}, bool) {
 	r.pendingMu.Lock()
-	r.creating[key] = done
-	r.pendingMu.Unlock()
-	return done
+	defer r.pendingMu.Unlock()
+	if at, ok := r.deletedAt[id]; ok && now.Sub(at) <= DeletedMemory {
+		return nil, false
+	}
+	dones := make(map[string]chan struct{}, len(plugins))
+	for _, name := range plugins {
+		done := make(chan struct{})
+		r.creating[pendingKey(name, id)] = done
+		dones[name] = done
+	}
+	return dones, true
 }
 
 func (r *Registry) finishCreating(key string, done chan struct{}) {
@@ -78,8 +88,9 @@ func (r *Registry) finishCreating(key string, done chan struct{}) {
 	close(done)
 }
 
-// rememberDeleted records a deleted note, forgetting the old ones.
-func (r *Registry) rememberDeleted(id string, now time.Time) {
+// beginDeleting records a deleted note and returns the Created calls of it
+// still running, by plugin. 記録と取り出しを同じロックの中で行う。
+func (r *Registry) beginDeleting(id string, plugins []string, now time.Time) map[string]chan struct{} {
 	r.pendingMu.Lock()
 	defer r.pendingMu.Unlock()
 	if len(r.deletedAt) >= MaxDeletedRemembered {
@@ -97,19 +108,13 @@ func (r *Registry) rememberDeleted(id string, now time.Time) {
 		}
 	}
 	r.deletedAt[id] = now
-}
-
-func (r *Registry) deletedLately(id string, now time.Time) bool {
-	r.pendingMu.Lock()
-	defer r.pendingMu.Unlock()
-	at, ok := r.deletedAt[id]
-	return ok && now.Sub(at) <= DeletedMemory
-}
-
-func (r *Registry) creatingFor(key string) chan struct{} {
-	r.pendingMu.Lock()
-	defer r.pendingMu.Unlock()
-	return r.creating[key]
+	waits := map[string]chan struct{}{}
+	for _, name := range plugins {
+		if done, ok := r.creating[pendingKey(name, id)]; ok {
+			waits[name] = done
+		}
+	}
+	return waits
 }
 
 // Add registers a plugin. 同じ名前を2度は登録しない。
@@ -140,9 +145,20 @@ func (r *Registry) OnNoteCreated(n *model.Note) {
 	if n == nil || n.UserHost != nil {
 		return
 	}
-	plugins := r.snapshot()
-	if len(plugins) == 0 || r.deletedLately(n.ID, time.Now()) {
-		return // 知らせる先が無いか、知らせる前に消された
+	var names []string
+	var calls []entry
+	for _, p := range r.snapshot() {
+		if p.reg.Created != nil {
+			names = append(names, p.name)
+			calls = append(calls, p)
+		}
+	}
+	if len(calls) == 0 {
+		return
+	}
+	dones, ok := r.beginCreating(n.ID, names, time.Now())
+	if !ok {
+		return // 知らせる前に消された
 	}
 	ev := plugin.NoteEvent{ID: n.ID, UserID: n.UserID, Visibility: string(n.Visibility), LocalOnly: n.LocalOnly}
 	if n.Text != nil {
@@ -151,13 +167,9 @@ func (r *Registry) OnNoteCreated(n *model.Note) {
 	if n.RenoteID != nil {
 		ev.RenoteID = *n.RenoteID
 	}
-	for _, p := range plugins {
-		if p.reg.Created == nil {
-			continue
-		}
+	for _, p := range calls {
 		created := p.reg.Created
-		key := pendingKey(p.name, ev.ID)
-		done := r.startCreating(key)
+		key, done := pendingKey(p.name, ev.ID), dones[p.name]
 		r.run(p.name, "created", func(ctx context.Context) error { return created(ctx, ev) }, func() { r.finishCreating(key, done) })
 	}
 }
@@ -170,15 +182,20 @@ func (r *Registry) OnNoteDeleted(n *model.Note) {
 	}
 	ids := []string{n.ID}
 	plugins := r.snapshot()
-	if len(plugins) > 0 {
-		r.rememberDeleted(n.ID, time.Now())
+	if len(plugins) == 0 {
+		return
 	}
+	names := make([]string, 0, len(plugins))
+	for _, p := range plugins {
+		names = append(names, p.name)
+	}
+	waits := r.beginDeleting(n.ID, names, time.Now())
 	for _, p := range plugins {
 		if p.reg.Deleted == nil {
 			continue
 		}
 		deleted := p.reg.Deleted
-		creating := r.creatingFor(pendingKey(p.name, n.ID))
+		creating := waits[p.name]
 		r.run(p.name, "deleted", func(ctx context.Context) error {
 			if creating != nil {
 				select {
