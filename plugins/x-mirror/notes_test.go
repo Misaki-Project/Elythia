@@ -128,6 +128,12 @@ func TestRenotePassesVisibilityAndLocalOnly(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[0].Visibility != "followers" || rows[1].Visibility != "home" {
 		t.Fatalf("recorded renotes = %+v, %v", rows, err)
 	}
+	// 記録するのは頼んだ公開範囲ではなく、本体が作ったノートの公開範囲。
+	e.call(t, "POST /renote", plugintest.Request{UserID: "quiet", Body: `{"postId":"1001","visibility":"public"}`})
+	rows, err = e.store.LocalQuotePage(context.Background(), "1001", "renote", "", 20)
+	if err != nil || len(rows) != 3 || rows[0].Visibility != "home" {
+		t.Fatalf("renote of a silenced user = %+v, %v", rows, err)
+	}
 }
 
 // タイムラインでは、保存済みの返信元を本体のノートと同じく上に出すために返す (#94)。
