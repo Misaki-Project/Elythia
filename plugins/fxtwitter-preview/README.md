@@ -19,6 +19,10 @@ Fx への送信は固定 `https://api.fxtwitter.com/2/status/{numeric-id}` の�
 
 画像・avatar・poster は認証済み same-origin route で毎回 note ACL を検証します。外部画像は正確な HTTPS `pbs.twimg.com` のみを許可します。response は `Cache-Control: private, no-store` とし、viewer の権限変更後に browser/shared cache から認証を迂回して再利用できない契約です。frontend は認証付き Blob 取得と活動状態の gate、abort・URL 解放を行います。
 
+## 本文
+
+本文とリンクは `fxtext` (`plugins/fxtwitter-preview/fxtext`) で `raw_text` と facet から組み立て、x-mirror と共有します (#91)。facet にハッシュタグが無くても本文の `#タグ` を拾い、Elythia のハッシュタグ (`/tags/<タグ>`) へつなぎます。引用先のある投稿では、本文の末尾の引用先のURLを消します。
+
 ## cache と理由 DTO
 
 post ごとの再取得間隔は既定 60 分です。これは lease/refetch の間隔で、保存行が 60 分で消えるという意味ではありません。利用者別 hourly/daily 上限は `admin/roles` の checked policy、全利用者・プロセス共通の hourly abuse cap は Fx 管理画面の global 設定、lease は PostgreSQL で管理します。旧 `role_rate_limit` 行と per-user 設定列は互換性のため保持しますが、現行 route の権限や取得上限には使いません。旧role-limit fieldsを含む更新payloadは拒否します。

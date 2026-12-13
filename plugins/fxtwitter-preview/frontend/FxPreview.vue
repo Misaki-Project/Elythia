@@ -18,8 +18,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<template v-else><strong>{{ data.post.author.name }}</strong><span>@{{ data.post.author.screenName }}</span></template>
 		</div>
 	</header>
-	<p :class="$style.text"><template v-for="segment in displayedTextSegments" :key="segment.key"><MkUrl v-if="segment.kind === 'url' && segment.href" :url="segment.href" :aria-label="segment.text" @click.stop/><MkA v-else-if="segment.kind === 'hashtag' && segment.href" class="_link" :to="segment.href" @click.stop>{{ segment.text }}</MkA><a v-else-if="segment.kind === 'mention' && segment.href" class="_link" :href="segment.href" target="_blank" rel="nofollow noopener noreferrer" @click.stop>{{ segment.text }}</a><span v-else>{{ segment.text }}</span></template><span v-if="textSummary.truncated && !context.detail">…</span></p>
-	<MkA v-if="textSummary.truncated && !context.detail && noteHref" :class="$style.more" :to="noteHref" data-fx-more @click.stop>もっと見る</MkA>
+	<!-- ノートの詳細では全文を出す。タイムラインでは省略し、「もっと見る」でノートの詳細へ移る。 -->
+	<FxRichText :text="data.post.text" :entities="data.post.textEntities" :truncate="!context.detail" :moreTo="noteHref" :textClass="$style.text" :moreClass="$style.more"/>
 	<p v-if="data.stale" :class="$style.stale">一時的に取得できないため、前回取得した内容を表示しています。</p>
 	<p v-if="!showAttachmentMedia && mediaSummary" :class="$style.mediaSummary">{{ mediaSummary }}</p>
 	<FxMediaGrid v-if="showAttachmentMedia && (renderedImages.length || mainVideos.length)" :key="`images:${data.post.id}`" v-model:revealed="imagesRevealed" :images="renderedImages" :videoCount="mainVideos.length" :isSensitive="data.post.isSensitive" @open="openImage">
@@ -51,7 +51,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<template v-else><strong>{{ data.post.quote.author.name }}</strong><span>@{{ data.post.quote.author.screenName }}</span></template>
 			</div>
 		</header>
-		<p :class="$style.quoteText"><template v-for="segment in quoteTextSegments" :key="segment.key"><MkUrl v-if="segment.kind === 'url' && segment.href" :url="segment.href" :aria-label="segment.text" @click.stop/><MkA v-else-if="segment.kind === 'hashtag' && segment.href" class="_link" :to="segment.href" @click.stop>{{ segment.text }}</MkA><a v-else-if="segment.kind === 'mention' && segment.href" class="_link" :href="segment.href" target="_blank" rel="nofollow noopener noreferrer" @click.stop>{{ segment.text }}</a><span v-else>{{ segment.text }}</span></template></p>
+		<FxRichText :text="data.post.quote.text" :entities="data.post.quote.textEntities" :textClass="$style.quoteText"/>
 		<p v-if="!showAttachmentMedia && quoteMediaSummary" :class="$style.quoteMediaSummary">引用: {{ quoteMediaSummary }}</p>
 		<FxMediaGrid v-if="showAttachmentMedia && (renderedQuoteImages.length || quoteVideos.length)" :key="`quote-images:${data.post.quote.id}`" v-model:revealed="quoteImagesRevealed" :images="renderedQuoteImages" :videoCount="quoteVideos.length" :isSensitive="data.post.quote.isSensitive" @open="openQuoteImage">
 			<template #video="{ index, revealed }">
@@ -92,15 +92,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import FxMediaGrid from './FxMediaGrid.vue';
+import FxRichText from './FxRichText.vue';
 import FxVideoPreview from './FxVideoPreview.vue';
-import { api, apiSession, fetchPluginResource, openPluginMedia, truncatePostText, unavailableMessage } from './api.js';
+import { api, apiSession, fetchPluginResource, openPluginMedia, unavailableMessage } from './api.js';
 import { retainResource } from './media-cache.js';
 import { loadPreview } from './preview-loader.js';
-import type { PreviewResponse, PublicPost, PublicTextEntity, PublicVideo } from './api.js';
+import type { PreviewResponse, PublicPost, PublicVideo } from './api.js';
 import type { PhotoState } from './photo-gallery.js';
 import type { PluginMediaItem, PreviewContext, PreviewInput } from '@/plugin-api.js';
 import type { ResourceLease } from './media-cache.js';
-import { MkA, MkTime, MkUrl } from '@/plugin-api.js';
+import { MkTime } from '@/plugin-api.js';
 import { isRetryablePhotoState, loadPhotoIndexesSequentially, orderPhotoPreviews, photoErrorMessage, photoStateForFailure } from './photo-gallery.js';
 import { fetchPreparedPublicBlob } from './public-media.js';
 import type { PreparedPublicMedia } from './public-media.js';
@@ -160,11 +161,6 @@ const previewMode = computed(() => {
 });
 const isTextMode = computed(() => previewMode.value === 'text');
 const showAttachmentMedia = computed(() => previewMode.value === 'media');
-const textSummary = computed(() => truncatePostText(props.data.post?.text ?? ''));
-// ノートの詳細では全文を出す。タイムラインでは省略し、「もっと見る」でノートの詳細へ移る。
-const displayedText = computed(() => props.context.detail ? props.data.post?.text ?? '' : textSummary.value.text);
-const displayedTextSegments = computed(() => richTextSegments(displayedText.value, props.data.post?.textEntities ?? []));
-const quoteTextSegments = computed(() => richTextSegments(props.data.post?.quote?.text ?? '', props.data.post?.quote?.textEntities ?? []));
 const noteHref = computed(() => props.context.source?.kind === 'note' ? `/notes/${encodeURIComponent(props.context.source.noteId)}` : null);
 const postCreatedAt = computed(() => validDate(props.data.post?.createdAt));
 const quoteCreatedAt = computed(() => validDate(props.data.post?.quote?.createdAt));
@@ -216,27 +212,6 @@ function samePhotoOwnership(left: NonNullable<PreviewResponse['post']>, right: N
 	if ((left.quote == null) !== (right.quote == null)) return false;
 	if (left.quote == null || right.quote == null) return left.quote == null && right.quote == null;
 	return left.quote.id === right.quote.id && (left.quote.isSensitive === true) === (right.quote.isSensitive === true) && sameImageDescriptors(left.quote.images, right.quote.images);
-}
-
-type TextSegment = { key: string; kind?: PublicTextEntity['kind']; text: string; href?: string };
-
-function richTextSegments(text: string, entities: PublicTextEntity[]): TextSegment[] {
-	const segments: TextSegment[] = [];
-	let cursor = 0;
-	for (const entity of entities) {
-		if (entity.start < cursor || entity.end > text.length || entity.end <= entity.start) continue;
-		if (entity.start > cursor) segments.push({ key: `text:${cursor}`, text: text.slice(cursor, entity.start) });
-		if (entity.kind === 'hashtag' && entity.tag != null) {
-			segments.push({ key: `tag:${entity.start}`, kind: 'hashtag', text: entity.display, href: `/tags/${encodeURIComponent(entity.tag)}` });
-		} else if (entity.href != null) {
-			segments.push({ key: `${entity.kind}:${entity.start}`, kind: entity.kind, text: entity.display, href: entity.href });
-		} else {
-			segments.push({ key: `text:${entity.start}`, text: text.slice(entity.start, entity.end) });
-		}
-		cursor = entity.end;
-	}
-	if (cursor < text.length) segments.push({ key: `text:${cursor}`, text: text.slice(cursor) });
-	return segments.length > 0 ? segments : [{ key: 'text:0', text }];
 }
 
 function clearIdentity(): void {

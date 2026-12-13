@@ -4,6 +4,7 @@
  */
 
 import type { PluginHost } from '@/plugin-api.js';
+import type { PublicTextEntity } from '../../fxtwitter-preview/frontend/api.js';
 
 export type XAuthor = { id: string; name: string; screenName: string; avatarUrl?: string };
 export type XPhoto = { url: string; thumbUrl?: string; width?: number; height?: number; alt?: string };
@@ -13,6 +14,8 @@ export type XPost = {
 	id: string;
 	url: string;
 	text: string;
+	// 本文のリンク(fxtwitter-preview と同じ形)。ハッシュタグは Elythia のハッシュタグへつなぐ。
+	textEntities?: PublicTextEntity[];
 	createdAt: string;
 	author: XAuthor;
 	photos: XPhoto[];

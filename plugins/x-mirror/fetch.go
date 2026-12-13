@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/elythia-network/elythia/plugin"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxtext"
 )
 
 // fetchError classifies an outbound failure. class が "upstream_429" のときは
@@ -192,6 +194,7 @@ type fxStatus struct {
 	ReplyingTo       json.RawMessage `json:"replying_to"`
 	ReplyingToStatus json.RawMessage `json:"replying_to_status"`
 	Quote            *fxStatus       `json:"quote"`
+	RawText          fxtext.RawText  `json:"raw_text"`
 	// RepostedBy is set when the status came in a timeline as a repost. ポストの
 	// 中身は元のポストのもので、リポスト自体のIDと時刻は無い。
 	RepostedBy *struct {
@@ -203,6 +206,8 @@ const (
 	maxTextBytes = 64 << 10
 	// fxtwitter-preview の上限(maxFxPhotoItems)に揃える。表示は6枚目までで、残りは「+n」。
 	maxPhotos = 20
+	// fxtwitter-preview の上限(maxFxTextFacets)に揃える。
+	maxFacets = 64
 )
 
 func rawString(raw json.RawMessage) string {
@@ -241,7 +246,7 @@ func (st fxStatus) toPost(wantID string) (post, error) {
 	if st.ID != wantID || !statusIDPattern.MatchString(st.ID) {
 		return post{}, errors.New("status id mismatch")
 	}
-	if len(st.Text) > maxTextBytes || !utf8.ValidString(st.Text) {
+	if len(st.Text) > maxTextBytes || !utf8.ValidString(st.Text) || len(st.RawText.Text) > maxTextBytes || !utf8.ValidString(st.RawText.Text) || len(st.RawText.Facets) > maxFacets {
 		return post{}, errors.New("invalid text")
 	}
 	// 作者のIDが無いと、どのアカウントのポストか(改名をまたいで)決められない。
@@ -280,6 +285,9 @@ func (st fxStatus) toPost(wantID string) (post, error) {
 	if st.Quote != nil && statusIDPattern.MatchString(st.Quote.ID) {
 		p.QuoteID = st.Quote.ID
 	}
+	// 本文とリンクは fxtwitter-preview のカードと同じ作り方にする (#91)。
+	p.Text, p.TextEntities = fxtext.Text(st.Text, st.RawText, p.QuoteID)
+	p.TextVersion = textVersionFxtext
 	if st.RepostedBy != nil && userIDPattern.MatchString(st.RepostedBy.ID) {
 		p.RepostedByID = st.RepostedBy.ID
 	}

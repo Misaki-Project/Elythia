@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxtext"
 )
 
 var (
@@ -21,12 +23,22 @@ func normalizeHandle(raw string) (string, bool) {
 	return strings.ToLower(handle), true
 }
 
+// textVersionFxtext marks a post whose Text and TextEntities came from fxtext.Text (#91).
+const textVersionFxtext = 1
+
 // post is what x-mirror keeps for one X post. Fx の応答をそのまま保存せず、
 // 表示に使う項目だけに絞る(取得元の形が変わっても保存済みの行は読める)。
 type post struct {
-	ID            string    `json:"id"`
-	URL           string    `json:"url"`
-	Text          string    `json:"text"`
+	ID   string `json:"id"`
+	URL  string `json:"url"`
+	Text string `json:"text"`
+	// TextEntities are the links in Text (fxtext). 保存済みの古い行には無く、
+	// 返すときに本文から作る (publicPost)。
+	TextEntities []fxtext.Entity `json:"textEntities,omitempty"`
+	// TextVersion is textVersionFxtext once Text was built by fxtext. リンクの
+	// 無い本文は TextEntities が空で保存されるので、作り済みかどうかはこちらで見る
+	// (作り直すと &amp;lt; のような二重のエスケープが崩れる)。
+	TextVersion   int       `json:"textVersion,omitempty"`
 	CreatedAt     time.Time `json:"createdAt"`
 	Author        author    `json:"author"`
 	Photos        []photo   `json:"photos"`

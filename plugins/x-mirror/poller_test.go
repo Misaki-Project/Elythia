@@ -473,3 +473,31 @@ func TestToPostKeepsUpToTwentyPhotosAndTheSensitiveFlag(t *testing.T) {
 		t.Fatal("a post without the flag became sensitive")
 	}
 }
+
+// 本文は fxtwitter-preview と同じ作りにする (#91)。raw_text の facet をリンクにし、
+// 末尾の引用先のURLを消し、ハッシュタグを拾う。
+func TestToPostBuildsTextLikeFxtwitterPreview(t *testing.T) {
+	m := statusMap("Alice", "1234", "見て #タグ https://x.com/carol/status/1100", quoting(statusMap("carol", "1100", "q")))
+	m["raw_text"] = map[string]any{
+		"text": "見て #タグ https://t.co/q",
+		"facets": []map[string]any{
+			{"type": "url", "indices": []int{7, 21}, "original": "https://t.co/q", "replacement": "https://x.com/carol/status/1100"},
+		},
+	}
+	p, err := fxStatusFrom(t, m).toPost("1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Text != "見て #タグ" || len(p.TextEntities) != 1 || p.TextEntities[0].Kind != "hashtag" || p.TextEntities[0].Tag != "タグ" {
+		t.Fatalf("text=%q entities=%+v", p.Text, p.TextEntities)
+	}
+	if p.TextVersion != textVersionFxtext {
+		t.Fatalf("textVersion = %d", p.TextVersion)
+	}
+
+	// 大きすぎる facet の並びは受け取らない(fxtwitter-preview と同じ上限)。
+	m["raw_text"] = map[string]any{"text": "x", "facets": make([]map[string]any, maxFacets+1)}
+	if _, err := fxStatusFrom(t, m).toPost("1234"); err == nil {
+		t.Fatal("too many facets were accepted")
+	}
+}
