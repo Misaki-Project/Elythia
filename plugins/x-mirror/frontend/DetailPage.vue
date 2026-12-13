@@ -10,7 +10,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<div v-else-if="error" :class="$style.empty">{{ error }}</div>
 		<div v-else-if="detail" class="_gaps">
 			<div class="_panel" :class="$style.thread">
-				<XNote v-for="a in detail.ancestors" :key="a.id" :post="a" hideReplyTo :class="$style.ancestor"/>
+				<!-- 返信先は、本体のノートの詳細 (MkNoteDetailed の MkNoteSub) と同じく、半透明の小さい字で上に出す。 -->
+				<div v-for="a in detail.ancestors" :key="a.id" :class="$style.ancestor">
+					<XNote :post="a" sub hideReplyTo/>
+				</div>
 				<XNote :key="detail.post.id" :post="detail.post" detailed :hideReplyTo="detail.ancestors.length > 0" @renoted="onRenoted"/>
 				<!-- 上の段で Elythia での反応と X での反応を分け、下の段は本体のノート詳細と同じタブにする。 -->
 				<div :class="$style.sides" role="tablist">
@@ -333,8 +336,11 @@ definePage(() => ({
 }
 
 .ancestor {
-	border-bottom: solid 0.5px var(--MI_THEME-divider);
-	opacity: 0.85;
+	padding: 16px 32px 0;
+
+	@container (max-width: 500px) {
+		padding: 10px 16px 0;
+	}
 }
 
 .muted {
