@@ -4,7 +4,7 @@
  */
 
 import { ref } from 'vue';
-import type { PluginHost } from '@/plugin-api.js';
+import type { PluginHost, PluginMediaItem } from '@/plugin-api.js';
 
 export const apiSession = ref(0);
 
@@ -76,6 +76,16 @@ export type PublicVideo = {
 	playbackUrl?: string;
 	embedToken?: string;
 	embedExpiresAt?: string;
+};
+
+/**
+ * Where FxVideoPreview reads the poster and the video outside a note's card
+ * (#95)。x-mirror は自分の中継のルートから読む。video が無ければ再生できない。
+ */
+export type FxVideoSource = {
+	poster?: (signal: AbortSignal) => Promise<Blob | null>;
+	video?: (signal: AbortSignal) => Promise<Blob>;
+	openViewer: (item: PluginMediaItem) => Promise<void>;
 };
 
 export type PublicPost = {

@@ -27,6 +27,8 @@ type fakeAPI struct {
 	noteUsers []string
 	shown     []string // notes/show を呼んだ人とノート ("user:noteId"、匿名は ":noteId")
 	lendErr   error
+	// videoMode is what fxtwitter-preview answers for videoPlaybackMode (空なら linkOnly)。
+	videoMode string
 }
 
 func (a *fakeAPI) Anonymous() plugin.Caller           { return &fakeCaller{api: a} }
@@ -74,6 +76,15 @@ func (c *fakeCaller) Call(_ context.Context, endpoint string, params any) (json.
 			out["pause"] = map[string]any{"until": "2026-12-11T13:00:00Z", "reportedBy": "fxtwitter-preview"}
 		}
 		return json.Marshal(out)
+	case "plugin/fxtwitter-preview/internal/video-mode":
+		if a.lendErr != nil {
+			return nil, a.lendErr
+		}
+		mode := a.videoMode
+		if mode == "" {
+			mode = "linkOnly"
+		}
+		return json.Marshal(map[string]any{"videoPlaybackMode": mode})
 	case "plugin/fxtwitter-preview/internal/report-429":
 		a.reports = append(a.reports, int(p["retryAfterSeconds"].(float64)))
 		return json.Marshal(map[string]any{})
@@ -267,9 +278,21 @@ func (x *fakeX) client() *http.Client {
 		if strings.HasPrefix(url, "https://pbs.twimg.com/") {
 			return response(200, "image/png", "png-bytes"), nil
 		}
+		if strings.HasPrefix(url, "https://video.twimg.com/") {
+			if strings.Contains(url, "/html/") {
+				return response(200, "text/html", "<html>"), nil
+			}
+			if strings.Contains(url, "/junk/") {
+				return response(200, "video/mp4", "not an mp4 at all"), nil
+			}
+			return response(200, "video/mp4", testMP4), nil
+		}
 		return nil, fmt.Errorf("unexpected request %s", url)
 	})}
 }
+
+// testMP4 starts with an ftyp box, as a relayed MP4 must.
+const testMP4 = "\x00\x00\x00\x10ftypisom\x00\x00\x02\x00mp4-bytes"
 
 func (x *fakeX) count(prefix string) int {
 	x.mu.Lock()

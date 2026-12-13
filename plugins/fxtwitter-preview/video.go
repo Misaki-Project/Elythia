@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,36 +16,26 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxvideo"
 	"github.com/elythia-network/elythia/plugin"
 )
 
 const (
-	nativeVideoMaxBytes        = 32 << 20
-	nativeVideoMaxBitrate      = 2_500_000
+	nativeVideoMaxBytes        = fxvideo.MaxBytes
+	nativeVideoMaxBitrate      = fxvideo.MaxBitrate
 	nativeVideoUserPerMinute   = 4
 	nativeVideoGlobalPerMinute = 12
 )
 
-type fxVideo struct {
-	Type         string          `json:"type"`
-	Format       string          `json:"format"`
-	URL          string          `json:"url"`
-	ThumbnailURL string          `json:"thumbnail_url"`
-	Duration     float64         `json:"duration"`
-	Formats      []fxVideoFormat `json:"formats"`
-}
-
-type fxVideoFormat struct {
-	URL       string `json:"url"`
-	Container string `json:"container"`
-	Codec     string `json:"codec"`
-	Bitrate   int    `json:"bitrate"`
-}
+// 動画の選び方は x-mirror と共有する (#95)。
+type (
+	fxVideo       = fxvideo.Video
+	fxVideoFormat = fxvideo.Format
+)
 
 type privateVideoSource struct {
 	URL string `json:"url,omitempty"`
@@ -73,50 +62,11 @@ func selectVideoSources(videos []fxVideo) []privateVideoSource {
 }
 
 func selectVideoSource(video fxVideo) privateVideoSource {
-	candidates := append([]fxVideoFormat(nil), video.Formats...)
-	if video.URL != "" {
-		candidates = append(candidates, fxVideoFormat{URL: video.URL, Container: "mp4"})
-	}
-	best := fxVideoFormat{}
-	bestScore := -1
-	for _, candidate := range candidates {
-		container := strings.ToLower(candidate.Container)
-		if container != "" && container != "mp4" {
-			continue
-		}
-		if candidate.Bitrate < 0 || candidate.Bitrate > nativeVideoMaxBitrate || (candidate.Codec != "" && !strings.EqualFold(candidate.Codec, "h264") && !strings.EqualFold(candidate.Codec, "avc1")) {
-			continue
-		}
-		if _, ok := safeNativeVideoURL(candidate.URL); !ok {
-			continue
-		}
-		if candidate.Bitrate > 0 && video.Duration > 0 && video.Duration*float64(candidate.Bitrate)/8 > nativeVideoMaxBytes {
-			continue
-		}
-		score := candidate.Bitrate
-		if score == 0 {
-			score = 1
-		}
-		if score > bestScore {
-			best, bestScore = candidate, score
-		}
-	}
-	if bestScore < 0 {
-		return privateVideoSource{}
-	}
-	u, _ := safeNativeVideoURL(best.URL)
-	return privateVideoSource{URL: u.String()}
+	return privateVideoSource{URL: fxvideo.Source(video)}
 }
 
 func safeNativeVideoURL(raw string) (*url.URL, bool) {
-	if len(raw) == 0 || len(raw) > 4096 {
-		return nil, false
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "video.twimg.com") || !strings.EqualFold(u.Host, "video.twimg.com") || u.User != nil || u.Port() != "" || u.Fragment != "" || !strings.EqualFold(path.Ext(u.Path), ".mp4") {
-		return nil, false
-	}
-	return u, true
+	return fxvideo.SafeURL(raw)
 }
 
 func marshalCachedPostPayload(post PublicPost, nativeProxy bool) ([]byte, error) {
@@ -281,11 +231,7 @@ func fetchVideoWithAdmission(ctx context.Context, base *http.Client, rawURL stri
 }
 
 func validMP4FTYP(body []byte) bool {
-	if len(body) < 12 || string(body[4:8]) != "ftyp" {
-		return false
-	}
-	boxSize := binary.BigEndian.Uint32(body[:4])
-	return boxSize >= 12 && boxSize <= uint32(len(body))
+	return fxvideo.ValidMP4(body)
 }
 
 type videoProxyLimiter struct {

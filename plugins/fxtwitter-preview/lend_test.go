@@ -378,3 +378,23 @@ func TestUsageRouteShowsOnlyTheCallersBorrowing(t *testing.T) {
 		t.Fatalf("usage while paused = %#v", got)
 	}
 }
+
+// 借り手に動画の再生方式を教える (#95)。外部取得が止まっていれば linkOnly と同じ。
+func TestVideoModeRouteTellsBorrowersThePlaybackMode(t *testing.T) {
+	for _, tc := range []struct {
+		config map[string]any
+		want   string
+	}{
+		{map[string]any{"externalFetchEnabled": true, "videoPlaybackMode": "nativeProxy", "lendBorrowers": []string{"x-mirror"}}, "nativeProxy"},
+		{map[string]any{"externalFetchEnabled": true, "videoPlaybackMode": "officialEmbed", "lendBorrowers": []string{"x-mirror"}}, "officialEmbed"},
+		{map[string]any{"externalFetchEnabled": false, "videoPlaybackMode": "nativeProxy", "lendBorrowers": []string{"x-mirror"}}, "linkOnly"},
+	} {
+		routes, _ := lendHarness(t, tc.config)
+		_, err := routes.Call(t, "POST /internal/video-mode", plugintest.Request{InternalCaller: "stranger"})
+		requireStatus(t, err, http.StatusForbidden)
+		got, err := routes.Call(t, "POST /internal/video-mode", plugintest.Request{InternalCaller: "x-mirror"})
+		if m, ok := got.(map[string]any); err != nil || !ok || m["videoPlaybackMode"] != tc.want {
+			t.Fatalf("%v: video mode = %#v, %v", tc.config, got, err)
+		}
+	}
+}

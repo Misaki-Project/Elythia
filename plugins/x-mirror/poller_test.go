@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxvideo"
 )
 
 func TestParseFeedReadsRSSAndAtom(t *testing.T) {
@@ -41,15 +43,13 @@ func TestToPostNarrowsAndValidates(t *testing.T) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		t.Fatal(err)
 	}
-	st.Media.Videos = append(st.Media.Videos, struct {
-		ThumbnailURL string `json:"thumbnail_url"`
-	}{ThumbnailURL: "https://evil.example/t.jpg"})
+	st.Media.Videos = append(st.Media.Videos, fxvideo.Video{ThumbnailURL: "https://evil.example/t.jpg", URL: "https://evil.example/v.mp4", Duration: 12.3})
 	p, err := st.toPost("1234")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.URL != "https://x.com/Alice/status/1234" || p.ReplyToID != "1200" || p.ReplyToHandle != "bob" || p.QuoteID != "1100" ||
-		len(p.Photos) != 1 || !p.HasVideo || p.VideoThumb != "" || p.Counts.Quotes != 4 {
+		len(p.Photos) != 1 || !p.HasVideo || p.VideoThumb != "" || p.VideoSource != "" || p.VideoDurationMS != 12300 || p.Counts.Quotes != 4 {
 		t.Fatalf("post = %+v", p)
 	}
 	if _, err := st.toPost("9999"); err == nil {

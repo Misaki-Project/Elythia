@@ -35,13 +35,16 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api, apiSession, fetchPluginResource, openPluginMedia } from './api.js';
 import { isYouTubeVideoId, openYouTubePlayer } from '@/plugin-api.js';
 import type { PreviewContext, PluginMediaItem } from '@/plugin-api.js';
-import type { PublicVideo } from './api.js';
+import type { FxVideoSource, PublicVideo } from './api.js';
 import { loadPreview } from './preview-loader.js';
 import { fetchPreparedPublicBlob, isHttpForbidden, readBoundedMediaBlob } from './public-media.js';
 import type { PreparedPublicMedia } from './public-media.js';
 
 const props = defineProps<{
 	video: PublicVideo;
+	// source は、ノートのカードの外 (x-mirror など) で、サムネイルと動画の取得先を差し替える
+	// (#95)。渡されたら、ノートの権限の確かめと取得の手順を使わず、これで読む。
+	source?: FxVideoSource;
 	index: number;
 	cachePostId: string;
 	contentPostId: string;
@@ -82,12 +85,12 @@ let generation = 0;
 const sourceNoteId = computed(() => props.context.source?.kind === 'note' ? props.context.source.noteId : null);
 const postHref = computed(() => /^[0-9]{2,20}$/.test(props.contentPostId) ? `https://x.com/i/status/${props.contentPostId}` : null);
 const sourceLinkLabel = computed(() => props.target === 'quote' ? 'Xで引用投稿を開く' : 'Xで投稿を開く');
-const canAccess = computed(() => props.context.revealed && props.context.active && props.revealed && sourceNoteId.value != null);
+const canAccess = computed(() => props.context.revealed && props.context.active && props.revealed && (props.source != null || sourceNoteId.value != null));
 const canLoad = computed(() => canAccess.value && props.context.inViewport);
 // YouTube の動画は、押したときだけ本体の前面の再生画面で開く (#89)。それまで
 // YouTube へは通信しない。サーバーは officialEmbed のときだけ ID を送る。
 const youTubeVideoId = computed(() => activeVideo.value.provider === 'youtube' && isYouTubeVideoId(activeVideo.value.providerVideoId) ? activeVideo.value.providerVideoId : null);
-const canPlay = computed(() => canLoad.value && (youTubeVideoId.value != null || (activeVideo.value.provider === 'x' && activeVideo.value.playbackAvailable === true && activeVideo.value.playbackUrl != null)));
+const canPlay = computed(() => canLoad.value && (props.source != null ? props.source.video != null : youTubeVideoId.value != null || (activeVideo.value.provider === 'x' && activeVideo.value.playbackAvailable === true && activeVideo.value.playbackUrl != null)));
 const durationLabel = computed(() => formatDuration(activeVideo.value.durationMs));
 
 function formatDuration(value?: number): string | null {
@@ -115,7 +118,45 @@ function stopPlayback(): void {
 	if (state.value === 'loading') state.value = 'idle';
 }
 
+async function loadSourcePoster(source: FxVideoSource): Promise<void> {
+	if (!canLoad.value || source.poster == null || posterSrc.value != null || posterController != null) return;
+	const controller = new AbortController();
+	posterController = controller;
+	try {
+		const blob = await source.poster(controller.signal);
+		if (blob == null || !canLoad.value || controller.signal.aborted) return;
+		posterObjectUrl = URL.createObjectURL(blob);
+		posterSrc.value = posterObjectUrl;
+	} catch { /* サムネイルは無くてもよい */ } finally {
+		if (posterController === controller) posterController = null;
+	}
+}
+
+async function playSource(source: FxVideoSource): Promise<void> {
+	if (!canPlay.value || source.video == null || state.value === 'loading' || terminalError.value) return;
+	errorCode.value = null;
+	const current = ++generation;
+	const controller = new AbortController();
+	playbackController = controller;
+	state.value = 'loading';
+	try {
+		const blob = await source.video(controller.signal);
+		if (controller.signal.aborted || current !== generation || !canPlay.value) return;
+		const item: PluginMediaItem = { id: `${props.contentPostId}:video:${props.index}`, type: 'video', blob, filename: `x-${props.contentPostId}-${props.index + 1}.mp4`, isSensitive: props.isSensitive === true, initiallyRevealed: true };
+		await source.openViewer(item);
+		if (current === generation) state.value = 'idle';
+	} catch (error) {
+		if (current === generation && !controller.signal.aborted) {
+			terminalError.value = isHttpForbidden(error);
+			state.value = 'error';
+		}
+	} finally {
+		if (playbackController === controller) playbackController = null;
+	}
+}
+
 async function loadPoster(): Promise<void> {
+	if (props.source != null) return loadSourcePoster(props.source);
 	const noteId = sourceNoteId.value;
 	const path = props.video.posterUrl;
 	if (!canLoad.value || noteId == null || path == null || posterSrc.value != null || posterController != null) return;
@@ -165,6 +206,7 @@ function validatePlaybackUrl(value: unknown, noteId: string): string {
 }
 
 async function play(): Promise<void> {
+	if (props.source != null) return playSource(props.source);
 	if (youTubeVideoId.value != null) {
 		// ボタンは見せていないときは押せない (canPlay)。
 		void openYouTubePlayer(youTubeVideoId.value);
@@ -247,7 +289,7 @@ watch(() => props.context.inViewport, value => {
 	}
 });
 watch(apiSession, () => { revokePoster(); stopPlayback(); });
-watch(() => [props.video, props.index, props.cachePostId, props.contentPostId, props.target, sourceNoteId.value], () => {
+watch(() => [props.video, props.source, props.index, props.cachePostId, props.contentPostId, props.target, sourceNoteId.value], () => {
 	activeVideo.value = props.video;
 	terminalError.value = false;
 	errorCode.value = null;
