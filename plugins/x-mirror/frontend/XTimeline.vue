@@ -66,7 +66,7 @@ async function load(append: boolean): Promise<void> {
 		const current = append ? posts.value ?? [] : [];
 		const last = current.at(-1);
 		const untilId = last != null ? last.entryId ?? last.id : '';
-		const res = await api<{ posts: XPost[] }>('timeline', { scope: scope.value, reposts: props.settings.reposts === 'hide' ? 'hide' : 'show', untilId, limit: pageSize });
+		const res = await api<{ posts: XPost[] }>('timeline', { scope: scope.value, reposts: props.settings.reposts === 'hide' ? 'hide' : 'show', replies: props.settings.replies === 'hide' ? 'hide' : 'show', untilId, limit: pageSize });
 		if (mine !== generation) return;
 		posts.value = [...current, ...res.posts];
 		more.value = res.posts.length === pageSize;
