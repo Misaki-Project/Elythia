@@ -45,7 +45,7 @@ func linkedPosts(text string) (postIDs []string, onlyLink bool) {
 	return postIDs, links == 1 && strings.TrimSpace(rest.String()) == ""
 }
 
-// noteEvents records local notes that link to stored X posts as reactions to
+// noteEvents records local notes that link to X posts as reactions to
 // each of them, and forgets them when the notes are deleted (#93, #102)。
 // 公開範囲によらず記録し、数えるか・誰に見せるかは読むときに決める。
 func noteEvents(ctx plugin.Context) (plugin.NoteEventsRegistration, error) {

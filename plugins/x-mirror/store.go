@@ -722,12 +722,13 @@ func (s *store) Unreact(ctx context.Context, userID, postID string) error {
 	return err
 }
 
-// RecordLocalQuote records a local note linking to a stored post (#93, #102)。
-// 保存済みのポストへのリンクだけを記録し、同じノートとポストの組は1行にする。
+// RecordLocalQuote records a local note linking to an X post (#93, #102)。
+// まだ保存していないポストへのリンクも記録する (保存したときに反応が揃っているよう
+// に)。同じノートとポストの組は1行にする。
 func (s *store) RecordLocalQuote(ctx context.Context, noteID, postID, userID, kind, visibility string, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO xm_local_quote (note_id, post_id, user_id, kind, visibility, created_at)
-		SELECT $1, $2, $3, $4, $5, $6 WHERE EXISTS (SELECT 1 FROM xm_post WHERE post_id = $2)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (note_id, post_id) DO NOTHING
 	`, noteID, postID, userID, kind, visibility, now.UTC())
 	return err
