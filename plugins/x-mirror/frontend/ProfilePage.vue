@@ -388,7 +388,10 @@ async function refresh(): Promise<void> {
 	const which = feed.value;
 	await Promise.all([
 		api<ProfileResponse>('profile', { handle }).then(res => {
-			if (props.handle === handle) data.value = res;
+			if (props.handle !== handle) return;
+			data.value = res;
+			// 最初の読み込みで出したエラーは、読み直せたら消す (エラーの方を先に出すため)。
+			error.value = null;
 		}).catch(() => undefined),
 		loadPosts(handle, which),
 	]);

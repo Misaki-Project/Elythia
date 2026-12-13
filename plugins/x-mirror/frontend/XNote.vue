@@ -327,8 +327,18 @@ async function renote(): Promise<void> {
 // 引用は、本体の投稿フォームをURLを入れた状態で開く。投稿したノートは、サーバーが
 // ノートの作成の知らせで反応として数える (#93)。
 async function quote(): Promise<void> {
-	await openPostForm({ initialText: `\n\n${props.post.url}` });
-	emit('changed');
+	const posted = await openPostForm({ initialText: `\n\n${props.post.url}` });
+	// サーバーの記録は投稿の後に別に動くので、読み直さずに投稿したノートを先に出す。
+	// 数えるのはサーバーと同じく、このポストのURLを含む、誰でも見られるノートだけ。
+	const counted = posted.filter(n => (n.visibility === 'public' || n.visibility === 'home') && (n.text ?? '').includes(props.post.url));
+	let renoted = false;
+	for (const n of counted) {
+		// URLだけの投稿はリノートとして記録されるので、リノート解除もできるようにする。
+		const kind = (n.text ?? '').trim() === props.post.url ? 'renote' : 'quote';
+		if (kind === 'renote') renoted = true;
+		emit('renoted', { noteId: n.id, kind });
+	}
+	if (counted.length > 0) reactions.value = { ...reactions.value, quotes: reactions.value.quotes + counted.length, renoted: reactions.value.renoted === true || renoted };
 }
 
 async function unrenote(): Promise<void> {

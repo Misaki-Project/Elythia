@@ -179,13 +179,33 @@ export async function alert(props: { type?: 'error' | 'info' | 'success' | 'warn
 /**
  * Opens the host's post form (`os.post`) with the text filled in (#93).
  *
- * フォームを閉じると解決する。投稿されたかどうかは返さない
- * (投稿したノートは `NoteEvents` でサーバー側のプラグインに届く)。
+ * フォームを閉じると、そのあいだに投稿したノートを返す (投稿しなければ空)。
+ * 投稿したノートは `NoteEvents` でもサーバー側のプラグインに届くが、そちらは
+ * 応答の後に別に動くので、画面はこの戻り値で先に反映する。
  */
-export async function openPostForm(props: { initialText?: string }): Promise<void> {
-	const os = await import('@/os.js');
-	await os.post({ initialText: props.initialText });
+export async function openPostForm(props: { initialText?: string }): Promise<PostedNote[]> {
+	const [os, { globalEvents }] = await Promise.all([import('@/os.js'), import('@/events.js')]);
+	// 投稿フォームは投稿のたびに notePosted を出す。開いているあいだだけ聞く (#93)。
+	const posted: PostedNote[] = [];
+	const onPosted = (note: entities.Note): void => {
+		posted.push({ id: note.id, text: note.text, visibility: note.visibility, localOnly: note.localOnly === true });
+	};
+	globalEvents.on('notePosted', onPosted);
+	try {
+		await os.post({ initialText: props.initialText });
+	} finally {
+		globalEvents.off('notePosted', onPosted);
+	}
+	return posted;
 }
+
+/** A note posted from {@link openPostForm}. misskey-js の Note をそのまま渡さない。 */
+export type PostedNote = {
+	id: string;
+	text: string | null;
+	visibility: 'public' | 'home' | 'followers' | 'specified';
+	localOnly: boolean;
+};
 
 /**
  * Asks before reacting when the user wants it (`confirmOnReact`), the way the
