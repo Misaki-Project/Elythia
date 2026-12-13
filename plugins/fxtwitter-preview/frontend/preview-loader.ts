@@ -6,6 +6,7 @@
 
 import { api, apiSession } from './api.js';
 import type { PreviewResponse, PublicPost, PublicQuotedPost, PublicTextEntity, UnavailableReason } from './api.js';
+import { isYouTubeVideoId } from '@/plugin-api.js';
 import type { PreviewContext, PreviewInput } from '@/plugin-api.js';
 
 const statusHosts = new Set(['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com']);
@@ -155,11 +156,12 @@ function normalizedVideo(value: unknown): PublicPost['video'] | null | undefined
 	const playbackAvailable = optionalBoolean(video.playbackAvailable);
 	const durationMs = video.durationMs == null ? undefined : typeof video.durationMs === 'number' && Number.isFinite(video.durationMs) ? video.durationMs : null;
 	if (providerVideoId === null || posterUrl === null || posterExpiresAt === null || embedToken === null || embedExpiresAt === null || mediaIdentity === null || playbackUrl === null || playbackAvailable === null || durationMs === null) return null;
-	// v0.3 ready caches can contain YouTube descriptors. Keep their safe public
-	// content, but never carry the retired provider/player capability forward.
+	// YouTube の動画は、ID の形が正しいときだけ前面で再生できる (#89)。サーバーは
+	// officialEmbed のときだけ送る。形が違えば、ほかの外部の動画と同じくサムネイルだけにする。
 	if (provider === 'youtube' && providerVideoId != null && providerVideoId.trim() !== '') {
 		return {
-			provider: 'external',
+			provider: isYouTubeVideoId(providerVideoId) && embedToken == null ? 'youtube' : 'external',
+			...(isYouTubeVideoId(providerVideoId) && embedToken == null ? { providerVideoId } : {}),
 			...(posterUrl == null ? {} : { posterUrl }),
 			...(posterExpiresAt == null ? {} : { posterExpiresAt }),
 			...(durationMs == null ? {} : { durationMs }),

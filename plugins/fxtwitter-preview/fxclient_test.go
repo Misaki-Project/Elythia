@@ -226,7 +226,9 @@ func TestFxClientRecognizesExternalVideoCardWithoutExposingItsDirectURL(t *testi
 	}
 }
 
-func TestFxClientKeepsYouTubeExternalURLsAsPosterFallbackForMainAndQuote(t *testing.T) {
+// YouTube の動画は、URL から取り出した ID だけを持つ (#89)。URL のほかの部分
+// (再生リストや時刻など) は持たない。
+func TestFxClientKeepsYouTubeVideoIDsForMainAndQuote(t *testing.T) {
 	const videoID = "dQw4w9WgXcQ"
 	for _, rawURL := range []string{
 		"https://youtube.com/watch?v=" + videoID,
@@ -243,11 +245,11 @@ func TestFxClientKeepsYouTubeExternalURLsAsPosterFallbackForMainAndQuote(t *test
 				t.Fatal(err)
 			}
 			encoded := mustJSON(t, post)
-			if post.Video == nil || post.Video.Provider != "external" || post.Video.ProviderVideoID != "" || post.Video.PosterURL != "https://pbs.twimg.com/main.jpg" ||
-				len(post.Videos) != 1 || post.Videos[0].Provider != "external" || post.Videos[0].ProviderVideoID != "" || post.Videos[0].PosterURL != post.Video.PosterURL ||
-				post.Quote == nil || post.Quote.Video == nil || post.Quote.Video.Provider != "external" || post.Quote.Video.ProviderVideoID != "" || post.Quote.Video.PosterURL != "https://pbs.twimg.com/quote.jpg" ||
-				len(post.Quote.Videos) != 1 || post.Quote.Videos[0].Provider != "external" || post.Quote.Videos[0].ProviderVideoID != "" || post.Quote.Videos[0].PosterURL != post.Quote.Video.PosterURL || strings.Contains(encoded, `"providerVideoId"`) {
-				t.Fatalf("external main/quote fallback = %s", encoded)
+			if post.Video == nil || post.Video.Provider != "youtube" || post.Video.ProviderVideoID != videoID || post.Video.PosterURL != "https://pbs.twimg.com/main.jpg" ||
+				len(post.Videos) != 1 || post.Videos[0].Provider != "youtube" || post.Videos[0].ProviderVideoID != videoID || post.Videos[0].PosterURL != post.Video.PosterURL ||
+				post.Quote == nil || post.Quote.Video == nil || post.Quote.Video.Provider != "youtube" || post.Quote.Video.ProviderVideoID != videoID || post.Quote.Video.PosterURL != "https://pbs.twimg.com/quote.jpg" ||
+				len(post.Quote.Videos) != 1 || post.Quote.Videos[0].Provider != "youtube" || post.Quote.Videos[0].ProviderVideoID != videoID || post.Quote.Videos[0].PosterURL != post.Quote.Video.PosterURL {
+				t.Fatalf("YouTube main/quote = %s", encoded)
 			}
 			for _, forbidden := range []string{"list=", "t=43", "si=", "feature=", rawURL} {
 				if strings.Contains(encoded, forbidden) {

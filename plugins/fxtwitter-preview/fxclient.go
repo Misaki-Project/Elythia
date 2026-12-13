@@ -309,6 +309,10 @@ func fillPublicMedia(createdAt *string, images *[]PublicImage, hasVideo *bool, p
 	} else if status.Media.External != nil && status.Media.External.Type == "video" {
 		*hasVideo = true
 		video := &PublicVideo{Provider: "external", PosterURL: safeHTTPSURL(status.Media.External.ThumbnailURL)}
+		// YouTube の動画は ID を持ち、officialEmbed のときに前面で再生する (#89)。
+		if id, ok := youtubeVideoIDFromURL(status.Media.External.URL); ok {
+			video.Provider, video.ProviderVideoID = "youtube", id
+		}
 		*publicVideo = video
 		*publicVideos = append(*publicVideos, PublicVideoMetadata{Provider: video.Provider, ProviderVideoID: video.ProviderVideoID, PosterURL: video.PosterURL})
 	}

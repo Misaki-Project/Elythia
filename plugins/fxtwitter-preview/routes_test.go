@@ -107,6 +107,43 @@ func TestPublicEntryExposesNativePlaybackOnlyInNativeProxyMode(t *testing.T) {
 	}
 }
 
+// YouTube の動画の ID は、officialEmbed のときだけ返す (#89)。ほかの設定では、
+// ほかの外部の動画と同じくサムネイルだけにする。形の合わない ID も返さない。
+func TestPublicEntryExposesYouTubeOnlyInOfficialEmbedMode(t *testing.T) {
+	yt := func(id string) (*PublicVideo, []PublicVideoMetadata) {
+		return &PublicVideo{Provider: "youtube", ProviderVideoID: id}, []PublicVideoMetadata{{Provider: "youtube", ProviderVideoID: id}}
+	}
+	mainVideo, mainVideos := yt("dQw4w9WgXcQ")
+	quoteVideo, quoteVideos := yt("dQw4w9WgXcQ")
+	entry := &CacheEntry{State: "ready", Post: &PublicPost{
+		ID: "1234567890", Video: mainVideo, Videos: mainVideos,
+		Quote: &PublicQuotedPost{ID: "2234567890", Video: quoteVideo, Videos: quoteVideos},
+	}}
+	got := publicEntryForMode(entry, "note1", "officialEmbed")
+	for _, v := range []struct{ provider, id string }{
+		{got.Post.Video.Provider, got.Post.Video.ProviderVideoID}, {got.Post.Videos[0].Provider, got.Post.Videos[0].ProviderVideoID},
+		{got.Post.Quote.Video.Provider, got.Post.Quote.Video.ProviderVideoID}, {got.Post.Quote.Videos[0].Provider, got.Post.Quote.Videos[0].ProviderVideoID},
+	} {
+		if v.provider != "youtube" || v.id != "dQw4w9WgXcQ" {
+			t.Fatalf("officialEmbed lost the YouTube video: %+v", v)
+		}
+	}
+	for _, mode := range []string{"nativeProxy", "linkOnly"} {
+		got := publicEntryForMode(entry, "note1", mode)
+		if encoded := mustJSON(t, got.Post); strings.Contains(encoded, "youtube") || strings.Contains(encoded, "dQw4w9WgXcQ") {
+			t.Fatalf("mode %q exposed the YouTube video: %s", mode, encoded)
+		}
+	}
+	if entry.Post.Video.Provider != "youtube" || entry.Post.Videos[0].ProviderVideoID != "dQw4w9WgXcQ" {
+		t.Fatal("the cached entry was changed")
+	}
+	bad, badVideos := yt("../../evil")
+	got = publicEntryForMode(&CacheEntry{State: "ready", Post: &PublicPost{ID: "1234567890", Video: bad, Videos: badVideos}}, "note1", "officialEmbed")
+	if got.Post.Video.Provider != "external" || got.Post.Video.ProviderVideoID != "" || got.Post.Videos[0].ProviderVideoID != "" {
+		t.Fatalf("a malformed YouTube ID was exposed: %#v", got.Post)
+	}
+}
+
 func TestCapabilitiesPubliclyAdvertisesOnlySafeClientPolicy(t *testing.T) {
 	h := plugintest.New(t).WithName("fxtwitter-preview").WithConfig(map[string]any{
 		"externalFetchEnabled": true,

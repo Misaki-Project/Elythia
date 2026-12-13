@@ -18,6 +18,8 @@ import MkCwButton from '@/components/MkCwButton.vue';
 import { _resetPreviewsForTest, launchServerPlugins } from '@/plugin-api.js';
 
 vi.mock('@/server-plugins.generated.js', () => ({ serverPlugins: [] }));
+const youTube = vi.hoisted(() => ({ open: vi.fn(async (_videoId: string) => true) }));
+vi.mock('@/plugin-api.js', async importOriginal => ({ ...await importOriginal<typeof import('@/plugin-api.js')>(), openYouTubePlayer: (videoId: string) => youTube.open(videoId) }));
 const input = { kind: 'url', href: 'https://x.com/alice/status/1234567890' } satisfies PreviewInput;
 const context: PreviewContext = { detail: true, revealed: true, active: true, inViewport: true, source: { kind: 'note', noteId: 'note-1' } };
 const globals = { components, directives };
@@ -673,6 +675,46 @@ test('a single video uses the 16:9 grid and shows the play icon with its duratio
 	const pill = must(view.container.querySelector('[data-fx-video-play] [data-fx-video-play-pill]'));
 	expect(pill.firstElementChild?.className).toBe('ti ti-player-play');
 	expect(pill.lastElementChild?.textContent).toBe('1:05');
+});
+
+// YouTube の動画は、押したときだけ本体の前面の再生画面で開く。それまで YouTube へ
+// 通信せず、本体の動画の取得も呼ばない。時間は出さない (#89)。
+test('a YouTube video opens the host player only when pressed', async () => {
+	youTube.open.mockClear();
+	const props = { video: { provider: 'youtube' as const, providerVideoId: 'dQw4w9WgXcQ' }, index: 0, cachePostId: '1234567890', contentPostId: '1234567890', target: 'main' as const, context, revealed: true };
+	const view = render(FxVideoPreview, { props, global: globals });
+	await flushPreview();
+	expect(youTube.open).not.toHaveBeenCalled();
+	expect(view.container.querySelector('iframe')).toBeNull();
+	expect(view.container.querySelector('[data-fx-video-duration]')).toBeNull();
+	const button = must(view.container.querySelector<HTMLButtonElement>('[data-fx-video-play]'));
+	expect(button.disabled).toBe(false);
+	await fireEvent.click(button);
+	expect(youTube.open).toHaveBeenCalledExactlyOnceWith('dQw4w9WgXcQ');
+	expect(prepareCalls('video')).toHaveLength(0);
+
+	// 見せていない (センシティブの確認の前など) ときは押せない。形の合わない ID も開かない。
+	youTube.open.mockClear();
+	await view.rerender({ ...props, revealed: false });
+	expect(button.disabled).toBe(true);
+	await view.rerender({ ...props, video: { provider: 'youtube' as const, providerVideoId: '../evil' } });
+	expect(must(view.container.querySelector<HTMLButtonElement>('[data-fx-video-play]')).disabled).toBe(true);
+	expect(youTube.open).not.toHaveBeenCalled();
+});
+
+// サーバーが送る YouTube の動画は ID の形を確かめて残し、形が違えばほかの外部の動画と同じにする。
+test('the loader keeps a well-formed YouTube video and demotes the rest', async () => {
+	for (const [video, want] of [
+		[{ provider: 'youtube', providerVideoId: 'dQw4w9WgXcQ' }, { provider: 'youtube', providerVideoId: 'dQw4w9WgXcQ' }],
+		[{ provider: 'youtube', providerVideoId: 'not-an-id' }, { provider: 'external' }],
+	] as const) {
+		const response = data();
+		response.post.videos = [];
+		Object.assign(response.post, { video });
+		api.mockResolvedValueOnce(response);
+		const normalized = await loadPreview(input, context, new AbortController().signal);
+		expect(normalized.post?.video).toEqual(want);
+	}
 });
 
 test('the poster starts loading as soon as the grid reveals the video', async () => {
