@@ -831,3 +831,37 @@ func TestPublicPostBuildsTextForRowsSavedBeforeEntities(t *testing.T) {
 		t.Fatalf("text built by fxtext was normalized again: %q version=%d", got.Text, got.TextVersion)
 	}
 }
+
+// 改名した人の古いポストは、作者の ID で今のハンドルに直して返す。引用と返信元も
+// 同じ。ハンドルの分からない人はそのまま。
+func TestPostsFollowTheAuthorsRenames(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{})
+	seedTimeline(t, e)
+	ctx := context.Background()
+	if err := e.store.LearnHandle(ctx, xid("alice"), "alice_new", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.LearnHandle(ctx, xid("bob"), "bob2", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var first map[string]any
+	for _, p := range e.call(t, "POST /timeline", plugintest.Request{UserID: "u1", Body: `{"scope":"all"}`})["posts"].([]any) {
+		if m := p.(map[string]any); m["id"] == "1001" {
+			first = m
+		}
+	}
+	author := first["author"].(map[string]any)
+	if author["screenName"] != "alice_new" || first["url"] != "https://x.com/alice_new/status/1001" {
+		t.Fatalf("author = %v, url = %v", author, first["url"])
+	}
+	if parent := first["replyTo"].(map[string]any); parent["author"].(map[string]any)["screenName"] != "bob2" {
+		t.Fatalf("reply parent = %v", parent["author"])
+	}
+	if quote := first["quote"].(map[string]any); quote["author"].(map[string]any)["screenName"] != "carol" {
+		t.Fatalf("an unknown author was changed: %v", quote["author"])
+	}
+	detail := e.call(t, "POST /show", plugintest.Request{UserID: "u1", Body: `{"postId":"1001"}`})
+	if detail["post"].(map[string]any)["author"].(map[string]any)["screenName"] != "alice_new" {
+		t.Fatalf("detail author = %v", detail["post"])
+	}
+}
