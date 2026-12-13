@@ -132,6 +132,22 @@ func TestTextLinksURLsWithoutFacets(t *testing.T) {
 	if len(entities) != 1 || entities[0].Href != "https://example.com/long" {
 		t.Fatalf("facet URL was linked twice: %+v", entities)
 	}
+	// 文末の句読点や、対の無い閉じ括弧はリンクの先に含めず、本文の文字として残す。
+	text, entities = Text("見て https://example.com/a。(https://example.com/b) https://en.example/wiki/A_(B). 終わり", RawText{}, "")
+	hrefs = nil
+	for _, e := range entities {
+		if sliceUTF16(text, e.Start, e.End) != e.Display {
+			t.Fatalf("range %d..%d reads %q, want %q", e.Start, e.End, sliceUTF16(text, e.Start, e.End), e.Display)
+		}
+		hrefs = append(hrefs, e.Href)
+	}
+	if want := []string{"https://example.com/a", "https://example.com/b", "https://en.example/wiki/A_(B)"}; !reflect.DeepEqual(hrefs, want) {
+		t.Fatalf("hrefs=%v want %v", hrefs, want)
+	}
+	if text != "見て https://example.com/a。(https://example.com/b) https://en.example/wiki/A_(B). 終わり" {
+		t.Fatalf("text changed: %q", text)
+	}
+
 	// raw_text があれば facet だけを使う。置き換え先の無い短縮URLは文字のまま。
 	if _, entities = Text("見て https://t.co/abc", RawText{Text: "見て https://t.co/abc"}, ""); len(entities) != 0 {
 		t.Fatalf("URL without a facet was linked although raw_text exists: %+v", entities)
