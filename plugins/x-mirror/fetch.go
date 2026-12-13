@@ -209,6 +209,8 @@ const (
 	maxPhotos = 20
 	// fxtwitter-preview の上限(maxFxTextFacets)に揃える。
 	maxFacets = 64
+	// fxtwitter-preview の上限(maxFxVideoItems)に揃える。
+	maxVideos = 4
 )
 
 func rawString(raw json.RawMessage) string {
@@ -279,15 +281,22 @@ func (st fxStatus) toPost(wantID string) (post, error) {
 			p.Photos = append(p.Photos, photo{URL: u, Width: ph.Width, Height: ph.Height, Alt: truncate(ph.AltText, 1000)})
 		}
 	}
-	if len(st.Media.Videos) > 0 {
-		v := st.Media.Videos[0]
-		p.VideoThumb = allowedImage(v.ThumbnailURL)
-		// 中継する MP4 は保存だけし、画面には出さない (publicPost が外す)。
-		p.VideoSource = fxvideo.Source(v)
-		if v.Duration > 0 && v.Duration < 24*60*60 {
-			p.VideoDurationMS = int64(math.Round(v.Duration * 1000))
+	for _, v := range st.Media.Videos {
+		if len(p.Videos) == maxVideos {
+			break
 		}
+		// 中継する MP4 は保存だけし、画面には出さない (publicPost が外す)。
+		item := video{Thumb: allowedImage(v.ThumbnailURL), Source: fxvideo.Source(v)}
+		if v.Duration > 0 && v.Duration < 24*60*60 {
+			item.DurationMS = int64(math.Round(v.Duration * 1000))
+		}
+		p.Videos = append(p.Videos, item)
 	}
+	if len(p.Videos) > 0 {
+		first := p.Videos[0]
+		p.VideoThumb, p.VideoSource, p.VideoDurationMS = first.Thumb, first.Source, first.DurationMS
+	}
+	p.MediaVersion = mediaVersionCurrent
 	p.ReplyToID, p.ReplyToHandle = st.replyTarget()
 	if st.Quote != nil && statusIDPattern.MatchString(st.Quote.ID) {
 		p.QuoteID = st.Quote.ID

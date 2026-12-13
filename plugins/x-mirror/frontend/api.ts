@@ -10,6 +10,12 @@ export type XAuthor = { id: string; name: string; screenName: string; avatarUrl?
 export type XPhoto = { url: string; thumbUrl?: string; width?: number; height?: number; alt?: string };
 export type LocalReactions = { counts: Record<string, number>; mine?: string; quotes: number };
 
+export type XVideo = {
+	thumb?: string;
+	durationMs?: number;
+	available: boolean;
+};
+
 export type XPost = {
 	id: string;
 	url: string;
@@ -20,10 +26,9 @@ export type XPost = {
 	author: XAuthor;
 	photos: XPhoto[];
 	hasVideo: boolean;
-	videoThumb?: string;
-	// 動画を中継できるか、と長さ (#95)。中継先の URL は来ない。
-	videoAvailable?: boolean;
-	videoDurationMs?: number;
+	// 動画は fxtwitter-preview と同じく複数ある。中継できるか、と長さ (#95)。
+	// 中継先の URL は来ない。
+	videos: XVideo[];
 	replyToId?: string;
 	replyToHandle?: string;
 	quoteId?: string;
@@ -98,9 +103,9 @@ export async function fetchMediaBlob(path: string, signal?: AbortSignal): Promis
 }
 
 // fetchVideoBlob reads a relayed video (#95)。失敗は投げる (画面は再試行を出す)。
-export async function fetchVideoBlob(postId: string, signal: AbortSignal): Promise<Blob> {
+export async function fetchVideoBlob(postId: string, index: number, signal: AbortSignal): Promise<Blob> {
 	if (rawFetch == null) throw new Error('x-mirror api is not initialized');
-	const res = await rawFetch(`/api/plugin/x-mirror/video/${encodeURIComponent(postId)}`, { signal });
+	const res = await rawFetch(`/api/plugin/x-mirror/video/${encodeURIComponent(postId)}?index=${index}`, { signal });
 	if (!res.ok) throw Object.assign(new Error(`video ${res.status}`), { status: res.status });
 	const blob = await res.blob();
 	if (blob.type !== 'video/mp4') throw new Error('not a video');

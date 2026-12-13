@@ -47,12 +47,18 @@ type post struct {
 	// VideoSource is the video.twimg.com MP4 to relay (保存だけで、画面には出さない)。
 	VideoSource string `json:"videoSource,omitempty"`
 	// VideoDurationMS is the length of the video (分かれば)。
-	VideoDurationMS int64  `json:"videoDurationMs,omitempty"`
-	ReplyToID       string `json:"replyToId,omitempty"`
-	ReplyToHandle   string `json:"replyToHandle,omitempty"`
-	QuoteID         string `json:"quoteId,omitempty"`
-	Counts          counts `json:"counts"`
-	Sensitive       bool   `json:"sensitive"`
+	VideoDurationMS int64 `json:"videoDurationMs,omitempty"`
+	// Videos are all the videos of the post (fxtwitter-preview と同じく複数持つ)。
+	// 上の VideoThumb などは1本目で、Videos の無い前の版の行を読むために残す。
+	Videos []video `json:"videos,omitempty"`
+	// MediaVersion is mediaVersionCurrent when the media were read by this version.
+	// 古い版で保存した行は、詳細を開いたときや再生するときに取り直す。
+	MediaVersion  int    `json:"mediaVersion,omitempty"`
+	ReplyToID     string `json:"replyToId,omitempty"`
+	ReplyToHandle string `json:"replyToHandle,omitempty"`
+	QuoteID       string `json:"quoteId,omitempty"`
+	Counts        counts `json:"counts"`
+	Sensitive     bool   `json:"sensitive"`
 	// RepostedByID is who reposted this post, when it came in a timeline as a
 	// repost (FxTwitter の reposted_by)。保存しない (リポストは xm_repost に持つ)。
 	RepostedByID string `json:"-"`
@@ -86,4 +92,24 @@ func statusURL(handle, id string) string {
 		handle = "i"
 	}
 	return "https://x.com/" + handle + "/status/" + id
+}
+
+// video is one video of a post.
+type video struct {
+	Thumb string `json:"thumb,omitempty"`
+	// Source is the video.twimg.com MP4 to relay (保存だけで、画面には出さない)。
+	Source     string `json:"source,omitempty"`
+	DurationMS int64  `json:"durationMs,omitempty"`
+}
+
+// mediaVersionCurrent marks rows whose media (複数の動画と中継先) were read by
+// this version. 上げると、古い行は開いたときに取り直す。
+const mediaVersionCurrent = 1
+
+// videos returns the videos of p, also of rows saved before Videos.
+func (p post) videos() []video {
+	if len(p.Videos) > 0 || !p.HasVideo {
+		return p.Videos
+	}
+	return []video{{Thumb: p.VideoThumb, Source: p.VideoSource, DurationMS: p.VideoDurationMS}}
 }

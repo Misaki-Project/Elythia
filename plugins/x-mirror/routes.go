@@ -59,6 +59,15 @@ func validReaction(r string) bool {
 	return true
 }
 
+// videoDTO is a video as the browser sees it. 中継先の URL は出さない。
+type videoDTO struct {
+	Thumb      string `json:"thumb,omitempty"`
+	DurationMS int64  `json:"durationMs,omitempty"`
+	// Available tells that the video can be relayed. 古い版で保存した行は、
+	// 中継先を再生するときに探すので、まだ分からなくても真にする。
+	Available bool `json:"available"`
+}
+
 type postDTO struct {
 	post
 	State string   `json:"state"`
@@ -70,9 +79,11 @@ type postDTO struct {
 	// ContentPurged tells moderators that a purging block emptied the content
 	// (表示に戻すと取り直す)。
 	ContentPurged bool `json:"contentPurged,omitempty"`
-	// VideoAvailable tells that the video can be relayed (videoPlaybackMode が
-	// nativeProxy のときに、その場で再生できる。#95)。
+	// VideoAvailable tells that the first video can be relayed (videoPlaybackMode が
+	// nativeProxy のときに、その場で再生できる。#95)。Videos の1本目と同じ。
 	VideoAvailable bool `json:"videoAvailable,omitempty"`
+	// Videos are all the videos, in the order of the post (post.Videos を隠す)。
+	Videos []videoDTO `json:"videos"`
 	// EntryID and RepostedBy are set in lists. EntryID は一覧の中で一意な値で、
 	// 続きを読むときの untilId に使う (リポストは元のポストのIDと別になる)。
 	EntryID    string    `json:"entryId,omitempty"`
@@ -116,12 +127,23 @@ func publicPost(p post, state string) *postDTO {
 		ph.Thumb = mediaPath(p.ID, "thumb", i)
 		out.Photos[i] = ph
 	}
-	if p.VideoThumb != "" {
-		out.VideoThumb = mediaPath(p.ID, "video", 0)
-	}
 	// 中継先の MP4 の URL は出さず、中継できるかだけを伝える (#95)。
-	out.VideoAvailable = p.VideoSource != ""
+	stale := p.MediaVersion < mediaVersionCurrent
+	out.Videos = []videoDTO{}
+	out.VideoThumb, out.VideoDurationMS = "", 0
+	for i, v := range p.videos() {
+		dto := videoDTO{DurationMS: v.DurationMS, Available: v.Source != "" || stale}
+		if v.Thumb != "" {
+			dto.Thumb = mediaPath(p.ID, "video", i)
+		}
+		out.Videos = append(out.Videos, dto)
+	}
+	if len(out.Videos) > 0 {
+		first := out.Videos[0]
+		out.VideoThumb, out.VideoAvailable, out.VideoDurationMS = first.Thumb, first.Available, first.DurationMS
+	}
 	out.VideoSource = ""
+	out.MediaVersion = 0
 	return out
 }
 
@@ -507,6 +529,33 @@ func (srv *server) loadOrFetch(ctx context.Context, id string, now time.Time) (*
 	return &storedPost{Post: *fetched, State: "visible"}, nil
 }
 
+// refreshStale fetches again a post saved by an older version (MediaVersion)
+// and returns it. 取りに行けないとき (止まっている・枠が無い) は手元のものを返し、
+// 次に開いたときにまた取り直す。Xに無かったものは、印だけ付けてもう取り直さない。
+// 隠した行は取り直さない (表示に戻すときに取り直す)。
+func (srv *server) refreshStale(ctx context.Context, stored *storedPost) *storedPost {
+	if stored.Post.MediaVersion >= mediaVersionCurrent || stored.State != "visible" || !srv.cfg.ExternalFetchEnabled {
+		return stored
+	}
+	got, err := srv.poller.FetchForDetail(ctx, stored.Post.ID, time.Now())
+	if err != nil {
+		if !errors.Is(err, errFetchUnavailable) {
+			srv.log.Warn("x-mirror could not refresh a post", "postId", stored.Post.ID, "class", errorClass(err))
+		}
+		return stored
+	}
+	out := *stored
+	if got == nil {
+		if err := srv.store.MarkMediaVersion(ctx, stored.Post.ID); err != nil {
+			srv.log.Warn("x-mirror could not mark a post", "postId", stored.Post.ID, "err", err)
+		}
+		out.Post.MediaVersion = mediaVersionCurrent
+		return &out
+	}
+	out.Post = *got
+	return &out
+}
+
 func (srv *server) show(req plugin.Request) (any, error) {
 	if _, err := allow(req, canPost, "X post details"); err != nil {
 		return nil, err
@@ -531,6 +580,8 @@ func (srv *server) show(req plugin.Request) (any, error) {
 	if stored.State != "visible" && !moderator {
 		return map[string]any{"post": &postDTO{post: post{ID: id}, State: stored.State}}, nil
 	}
+	// 古い版で保存したポストは、開いたときに取り直す (複数の動画などを読み直す)。
+	stored = srv.refreshStale(ctx, stored)
 	main := publicPost(stored.Post, stored.State)
 	main.ContentPurged = stored.Purged
 	if err := srv.attachQuote(ctx, main, moderator); err != nil {
@@ -916,8 +967,8 @@ func (srv *server) media(req plugin.Request) (any, error) {
 		target = stored.Post.Photos[index].URL
 	case kind == "thumb" && index < len(stored.Post.Photos):
 		target = smallImage(stored.Post.Photos[index].URL)
-	case kind == "video" && index == 0:
-		target = stored.Post.VideoThumb
+	case kind == "video" && index < len(stored.Post.videos()):
+		target = stored.Post.videos()[index].Thumb
 	}
 	return srv.proxyImage(req.Context(), target)
 }
@@ -952,23 +1003,29 @@ func (srv *server) video(req plugin.Request) (any, error) {
 		return nil, err
 	}
 	id := req.Param("postId")
+	// 何本目か (?index=、省くと1本目)。
+	index := 0
+	if raw := req.Query("index"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || n >= maxVideos {
+			return nil, badRequest("invalid video")
+		}
+		index = n
+	}
 	if !statusIDPattern.MatchString(id) {
 		return nil, badRequest("invalid video")
 	}
 	ctx := req.Context()
+	notFound := plugin.NewCodedStatusError(http.StatusNotFound, "video not found", "NO_SUCH_MEDIA")
 	if srv.currentVideoMode(ctx) != "nativeProxy" || !srv.cfg.ExternalFetchEnabled {
-		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "video not found", "NO_SUCH_MEDIA")
+		return nil, notFound
 	}
 	stored, err := srv.store.Post(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if stored == nil || (stored.State != "visible" && !req.IsModerator()) || stored.Post.VideoSource == "" {
-		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "video not found", "NO_SUCH_MEDIA")
-	}
-	target, ok := fxvideo.SafeURL(stored.Post.VideoSource)
-	if !ok {
-		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "video not found", "NO_SUCH_MEDIA")
+	if stored == nil || (stored.State != "visible" && !req.IsModerator()) || index >= len(stored.Post.videos()) {
+		return nil, notFound
 	}
 	release, ok := videoRelay.acquire(req.UserID(), time.Now())
 	if !ok {
@@ -982,6 +1039,16 @@ func (srv *server) video(req plugin.Request) (any, error) {
 			release()
 		}
 	}()
+	// 古い版で保存した行は中継先を持たないことがあるので、取り直してから選ぶ。
+	stored = srv.refreshStale(ctx, stored)
+	videos := stored.Post.videos()
+	if index >= len(videos) {
+		return nil, notFound
+	}
+	target, ok := fxvideo.SafeURL(videos[index].Source)
+	if !ok {
+		return nil, notFound
+	}
 	reqCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, srv.cfg.RequestTimeout)
 	defer cancel()

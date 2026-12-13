@@ -326,7 +326,7 @@ func TestModeratorActionsAreRecordedInTheModerationLog(t *testing.T) {
 	}
 	// 本文の冒頭とメディアの件数も渡す (縮めるのは本体)。表示に戻すときも同じ。
 	for _, i := range []int{0, 1} {
-		if p := logs[i].Preview; p == nil || *p != (plugin.ModerationLogPreview{Text: "post 1001", MediaCount: 1}) {
+		if p := logs[i].Preview; p == nil || *p != (plugin.ModerationLogPreview{Text: "post 1001", MediaCount: 2}) {
 			t.Errorf("%s preview = %+v", logs[i].Action, p)
 		}
 	}
