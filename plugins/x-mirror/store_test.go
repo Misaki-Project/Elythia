@@ -444,6 +444,17 @@ func TestSubscriptionsCarryTheStoredAvatar(t *testing.T) {
 		t.Fatalf("avatars = %v", avatars)
 	}
 
+	// 改名しても、購読は ID で持つので同じ行のまま、今のハンドルで出す。
+	if err := s.LearnHandle(ctx, xid("alice"), "alice_new", now); err != nil {
+		t.Fatal(err)
+	}
+	subs, err = s.Subscriptions(ctx, "u1")
+	if err != nil || len(subs) != 2 || subs[0].XUserID != xid("alice") || subs[0].Handle != "alice_new" || subs[0].AvatarURL == "" {
+		t.Fatalf("renamed subscription = %+v, %v", subs, err)
+	}
+	if err := s.LearnHandle(ctx, xid("alice"), "alice", now); err != nil {
+		t.Fatal(err)
+	}
 	// 取得を止めたアカウントは、IDで止めても、ハンドルだけで止めてもアイコンを出さない。
 	for _, b := range [][2]string{{xid("alice"), "alice"}, {"", "alice"}} {
 		if err := s.Block(ctx, b[0], b[1], "", "mod", false, now); err != nil {
