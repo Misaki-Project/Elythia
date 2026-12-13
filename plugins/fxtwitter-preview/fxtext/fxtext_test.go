@@ -4,7 +4,9 @@
 package fxtext
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"unicode/utf16"
 )
@@ -213,5 +215,40 @@ func TestTextOrdersFoundHashtagsWithFacets(t *testing.T) {
 	_, entities := Text("", raw, "")
 	if len(entities) != 2 || entities[0].Tag != "first" || entities[1].Tag != "second" {
 		t.Fatalf("entities=%+v", entities)
+	}
+}
+
+// 長い本文でハッシュタグとURLが交互に並んでも、位置を前に進めながら数える。
+// 絵文字 (UTF-16 で2単位) を挟んでも位置がずれず、URLの中の # は拾わない。
+func TestHashtagsAmongManyURLs(t *testing.T) {
+	var b strings.Builder
+	for i := range 500 {
+		fmt.Fprintf(&b, "🎉#tag%d https://e.example/a?b=#x%d ", i, i)
+	}
+	text, entities := Text(b.String(), RawText{}, "")
+	tags := 0
+	for _, e := range entities {
+		if sliceUTF16(text, e.Start, e.End) != e.Display {
+			t.Fatalf("range %d..%d reads %q, want %q", e.Start, e.End, sliceUTF16(text, e.Start, e.End), e.Display)
+		}
+		if e.Kind == "hashtag" {
+			if !strings.HasPrefix(e.Tag, "tag") {
+				t.Fatalf("a # inside a URL became a hashtag: %+v", e)
+			}
+			tags++
+		}
+	}
+	if tags != 500 {
+		t.Fatalf("hashtags = %d", tags)
+	}
+	// raw_text があれば本文のURLはリンクにしないが、その中の # はやはり拾わない。
+	_, entities = Text(b.String(), RawText{Text: b.String()}, "")
+	if len(entities) != 500 {
+		t.Fatalf("entities with raw_text = %d", len(entities))
+	}
+	for _, e := range entities {
+		if e.Kind != "hashtag" || !strings.HasPrefix(e.Tag, "tag") {
+			t.Fatalf("unexpected entity %+v", e)
+		}
 	}
 }

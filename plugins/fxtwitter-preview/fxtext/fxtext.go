@@ -324,37 +324,51 @@ func addHashtags(text string, entities []Entity) []Entity {
 	if len(matches) == 0 {
 		return entities
 	}
+	// どちらも本文の前から順に並ぶので、URLの範囲と UTF-16 の位置は前に進めながら
+	// 見る (ハッシュタグごとに頭から数え直すと、長い本文で二乗になる)。
 	urls := urlSpan.FindAllStringIndex(text, -1)
+	nextURL := 0
+	units, counted := 0, 0
+	utf16At := func(byteOffset int) int {
+		units += utf16Len(text[counted:byteOffset])
+		counted = byteOffset
+		return units
+	}
+	// 既にある entity も前から順に見る (互いに重ならない)。
+	sorted := append([]Entity(nil), entities...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Start < sorted[j].Start })
+	nextEntity := 0
 	out := append([]Entity(nil), entities...)
 	for _, m := range matches {
-		inURL := false
-		for _, u := range urls {
-			if m[2] >= u[0] && m[2] < u[1] {
-				inURL = true
-				break
-			}
+		for nextURL < len(urls) && urls[nextURL][1] <= m[2] {
+			nextURL++
 		}
-		if inURL {
-			continue
+		if nextURL < len(urls) && m[2] >= urls[nextURL][0] {
+			continue // URLの中の # はURLの一部
 		}
 		tag := text[m[4]:m[5]]
 		if strings.IndexFunc(tag, func(r rune) bool { return !unicode.IsDigit(r) }) < 0 || len(tag) > 256 {
 			continue // 数字だけのものはハッシュタグにならない
 		}
-		start := len(utf16.Encode([]rune(text[:m[2]])))
-		end := start + len(utf16.Encode([]rune(text[m[2]:m[5]])))
-		overlaps := false
-		for _, e := range entities {
-			if start < e.End && e.Start < end {
-				overlaps = true
-				break
-			}
+		start := utf16At(m[2])
+		end := start + utf16Len(text[m[2]:m[5]])
+		for nextEntity < len(sorted) && sorted[nextEntity].End <= start {
+			nextEntity++
 		}
-		if overlaps {
-			continue
+		if nextEntity < len(sorted) && sorted[nextEntity].Start < end {
+			continue // リンクなどと重なる
 		}
 		out = append(out, Entity{Kind: "hashtag", Start: start, End: end, Display: text[m[2]:m[5]], Tag: tag})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Start < out[j].Start })
 	return out
+}
+
+// utf16Len counts the UTF-16 code units of s.
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
 }
