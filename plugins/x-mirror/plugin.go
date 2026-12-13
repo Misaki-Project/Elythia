@@ -266,4 +266,19 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	-- 押せないチップとして描き、押した人の一覧も引けない)。
 	UPDATE xm_reaction SET reaction = substr(reaction, 1, length(reaction) - 1) || '@.:'
 	WHERE reaction ~ '^:[A-Za-z0-9_+-]{1,64}:$';
+`}, {Version: 8, SQL: `
+	-- 反応の記録を、ノートとポストの組で1行にする (#102)。1つのノートが2つ以上の
+	-- ポストにリンクしていれば、ポストごとに記録する。公開範囲も持ち、数えるのは
+	-- パブリック・ホーム・フォロワー限定、一覧は見ている人が見られるものだけにする。
+	-- これまでの記録は /renote (パブリック固定) と、パブリック・ホームだけを記録した
+	-- ノートの作成の知らせから来たので、パブリックとして引き継ぐ。
+	ALTER TABLE xm_local_quote ADD COLUMN visibility text NOT NULL DEFAULT 'public'
+		CHECK (visibility IN ('public', 'home', 'followers', 'specified'));
+	ALTER TABLE xm_local_quote ALTER COLUMN visibility DROP DEFAULT;
+	ALTER TABLE xm_local_quote DROP CONSTRAINT xm_local_quote_pkey;
+	ALTER TABLE xm_local_quote ADD PRIMARY KEY (note_id, post_id);
+	-- 一覧は新しい順にノートの ID で読む (ID は時刻順)。ノートの削除は note_id で消す。
+	DROP INDEX xm_local_quote_post_idx;
+	CREATE INDEX xm_local_quote_list_idx ON xm_local_quote (post_id, kind, note_id DESC);
+	CREATE INDEX xm_local_quote_note_idx ON xm_local_quote (note_id);
 `}}

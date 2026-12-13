@@ -34,16 +34,22 @@ SPDX-License-Identifier: AGPL-3.0-only
 					</button>
 				</div>
 
+				<!-- 反応は新しい順に、最初に5件、続きは10件ずつ読む (#102)。見られるものだけが来る。 -->
 				<div v-if="tab === 'quotes'">
-					<MkLoading v-if="quoteNotes == null"/>
-					<MkResult v-else-if="quoteNotes.length === 0" type="empty" text="まだ引用はありません"/>
-					<MkNote v-for="note in quoteNotes ?? []" :key="note.id" :note="note" :class="$style.quoteNote"/>
-					<div v-if="hiddenQuotes > 0" :class="[$style.muted, $style.pad]">表示できない引用やリノートが {{ hiddenQuotes }} 件あります(削除されたか、公開範囲の外です)。</div>
+					<MkError v-if="quotePager.error.value" @retry="quotePager.reset()"/>
+					<MkLoading v-else-if="quotePager.items.value == null"/>
+					<MkResult v-else-if="quoteNotes.length === 0 && !quotePager.more.value" type="empty" text="まだ引用はありません"/>
+					<MkNote v-for="note in quoteNotes" :key="note.id" :note="note" :class="$style.quoteNote"/>
+					<button v-if="quotePager.more.value" v-appear="prefs.infiniteScroll.value ? quotePager.loadMore : null" class="_button" :class="$style.more" :disabled="quotePager.loading.value" @click="quotePager.loadMore">
+						<div v-if="!quotePager.loading.value">もっと見る</div>
+						<MkLoading v-else :inline="true"/>
+					</button>
 				</div>
 
 				<div v-else-if="tab === 'renotes'" :class="$style.pad">
-					<MkLoading v-if="quoteNotes == null"/>
-					<MkResult v-else-if="renoters.length === 0" type="empty" text="まだリノートはありません"/>
+					<MkError v-if="renotePager.error.value" @retry="renotePager.reset()"/>
+					<MkLoading v-else-if="renotePager.items.value == null"/>
+					<MkResult v-else-if="renoters.length === 0 && !renotePager.more.value" type="empty" text="まだリノートはありません"/>
 					<ul v-else :class="$style.userList">
 						<li v-for="r in renoters" :key="r.note.userId" :class="$style.userRow">
 							<MkAvatar :user="r.note.user" :class="$style.userAvatar" link preview/>
@@ -55,6 +61,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 							<MkA :to="`/notes/${r.note.id}`" :class="$style.muted"><MkTime :time="r.note.createdAt"/></MkA>
 						</li>
 					</ul>
+					<button v-if="renotePager.more.value" v-appear="prefs.infiniteScroll.value ? renotePager.loadMore : null" class="_button" :class="$style.more" :disabled="renotePager.loading.value" @click="renotePager.loadMore">
+						<div v-if="!renotePager.loading.value">もっと見る</div>
+						<MkLoading v-else :inline="true"/>
+					</button>
 				</div>
 
 				<div v-else-if="tab === 'reactions'" :class="$style.pad">
@@ -70,7 +80,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 								{{ emoji }}<span :class="$style.reactionTabCount">{{ count }}</span>
 							</button>
 						</div>
-						<MkLoading v-if="reactors == null"/>
+						<MkError v-if="reactorsFailed" @retry="retryReactors"/>
+						<MkLoading v-else-if="reactors == null"/>
 						<ul v-else :class="$style.userList">
 							<li v-for="r in reactors" :key="r.user.id" :class="$style.userRow">
 								<MkAvatar :user="r.user" :class="$style.userAvatar" link preview/>
@@ -106,16 +117,19 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
 import XNote from './XNote.vue';
-import { api, byEngagement, callCore, deniedByRole, formatCount, noteGone, XMirrorApiError } from './api.js';
+import { api, callCore, deniedByRole, formatCount, XMirrorApiError } from './api.js';
+import { createQuotePager, groupRenoters } from './quote-pager.js';
+import type { QuotePage } from './quote-pager.js';
 import type { XPost } from './api.js';
-import { MkA, MkAvatar, MkLoading, MkNote, MkResult, MkTime, MkUserName, PageWithHeader, definePage } from '@/plugin-api.js';
+import { MkA, MkAvatar, MkError, MkLoading, MkNote, MkResult, MkTime, MkUserName, PageWithHeader, definePage, timelinePreferences } from '@/plugin-api.js';
 
 const props = defineProps<{ postId: string }>();
 
 type Detail = {
 	post: XPost;
 	ancestors: XPost[];
-	localQuotes: { noteId: string; userId: string; kind: 'renote' | 'quote'; createdAt: string }[];
+	// 種類ごとの数。パブリック・ホーム・フォロワー限定を数え、ダイレクトは数えない (#102)。
+	localCounts: { quote: number; renote: number };
 };
 
 const detail = ref<Detail | null>(null);
@@ -138,11 +152,9 @@ function selectSide(next: Side): void {
 }
 
 const reactionEntries = computed(() => Object.entries(detail.value?.post.reactions?.counts ?? {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]));
-// 数は、読み込めたノート(消えたものと見られないものを除く)で数える。読み込む前は記録の数。
-const quoteCount = computed(() => quoteNotes.value?.length ?? detail.value?.localQuotes.filter(q => q.kind === 'quote').length ?? 0);
-const renoteCount = computed(() => quoteNotes.value == null
-	? detail.value?.localQuotes.filter(q => q.kind === 'renote').length ?? 0
-	: renoters.value.reduce((sum, r) => sum + r.count, 0));
+// 数は記録の数 (本体のノートの数と同じく、見られない範囲のノートも入る)。
+const quoteCount = computed(() => detail.value?.localCounts.quote ?? 0);
+const renoteCount = computed(() => detail.value?.localCounts.renote ?? 0);
 const reactionCount = computed(() => reactionEntries.value.reduce((sum, [, n]) => sum + n, 0));
 // Elythia の側は手元の件数、X の側は X 上の件数(一覧に出るのはその一部)を添える。
 const tabs = computed<{ key: TabKey; side: Side; label: string; icon: string; count: string }[]>(() => {
@@ -194,23 +206,31 @@ watch([tab, () => detail.value?.post.id], ([t, postId]) => {
 	void loadRelated(postId, t === 'xReplies' ? 'replies' : 'quotes');
 });
 
-// 引用したノートは本体のノートとして読み、見る人に見えるものだけを並べる。
-// 公開範囲の判定は notes/show に任せる(x-mirror 側では持たない)。
+// 引用・リノートしたノートは、サーバーが見ている人として本体から読み、見られるもの
+// だけを新しい順に返す (#102)。
 type CoreNote = InstanceType<typeof MkNote>['$props']['note'];
 type CoreUser = CoreNote['user'];
-const quoteNotes = ref<CoreNote[] | null>(null);
-// 同じ人のリノートは1人にまとめ、代表には一番新しいノートを使う。
-const renoters = ref<{ note: CoreNote; count: number }[]>([]);
-const hiddenQuotes = ref(0);
+const prefs = timelinePreferences();
+const pagerFor = (kind: 'quote' | 'renote') => createQuotePager<CoreNote>(async (untilId, limit) => {
+	const postId = detail.value?.post.id;
+	if (postId == null) return { notes: [], untilId: '', more: false };
+	return api<QuotePage<CoreNote>>('local-quotes', { postId, kind, untilId, limit });
+});
+const quotePager = pagerFor('quote');
+const renotePager = pagerFor('renote');
+const quoteNotes = computed(() => (quotePager.items.value ?? []).map(n => withoutPostUrl(n, detail.value?.post.url ?? '')));
+const renoters = computed(() => groupRenoters(renotePager.items.value ?? []));
 
 // リアクションのタブは、本体と同じく絵文字ごとに付けた人を並べる。
 const reactionType = ref<string | null>(null);
 const reactors = ref<{ user: CoreUser; createdAt: string }[] | null>(null);
+const reactorsFailed = ref(false);
 let reactorsSeq = 0;
 
 async function loadReactors(postId: string, reaction: string): Promise<void> {
 	const seq = ++reactorsSeq;
 	reactors.value = null;
+	reactorsFailed.value = false;
 	try {
 		const list = await api<{ userId: string; createdAt: string }[]>('reactions', { postId, reaction });
 		const users = list.length === 0 ? [] : await callCore<CoreUser[]>('users/show', { userIds: list.map(r => r.userId) });
@@ -222,8 +242,13 @@ async function loadReactors(postId: string, reaction: string): Promise<void> {
 			return user == null ? [] : [{ user, createdAt: r.createdAt }];
 		});
 	} catch {
-		if (seq === reactorsSeq) reactors.value = [];
+		if (seq === reactorsSeq) reactorsFailed.value = true;
 	}
+}
+
+function retryReactors(): void {
+	const postId = detail.value?.post.id;
+	if (reactionType.value != null && postId != null) void loadReactors(postId, reactionType.value);
 }
 
 watch([tab, reactionEntries], () => {
@@ -248,35 +273,6 @@ function withoutPostUrl(note: CoreNote, url: string): CoreNote {
 	return { ...note, text: note.text.replace(pattern, '').trim() };
 }
 
-async function loadQuotes(postId: string, quotes: Detail['localQuotes'], url: string): Promise<void> {
-	quoteNotes.value = null;
-	const gone: string[] = [];
-	const got = await Promise.all(quotes.map(q => callCore<CoreNote>('notes/show', { noteId: q.noteId }).then(note => ({ note, kind: q.kind })).catch((err: unknown) => {
-		if (noteGone(err)) gone.push(q.noteId);
-		return null;
-	})));
-	// 消えていたノートの記録は、サーバーに確かめてもらって消す (#93)。削除の知らせが
-	// 届かなかったものが、数に残り続けないようにする。失敗しても表示は続ける。
-	if (gone.length > 0) void api('local-quotes/prune', { postId, noteIds: gone }).catch(() => undefined);
-	const visible = got.filter((x): x is { note: CoreNote; kind: Detail['localQuotes'][number]['kind'] } => x != null);
-	// URLだけのリノートは本文が空になるので、ノートとしてではなく「誰がリノートしたか」で出す。
-	// 件数はノートの数のまま。アイコンと「○人」は、同じ人の重複をまとめて数える。
-	const byUser = new Map<string, { note: CoreNote; count: number }>();
-	for (const { note } of visible.filter(x => x.kind === 'renote')) {
-		const current = byUser.get(note.userId);
-		if (current == null) {
-			byUser.set(note.userId, { note, count: 1 });
-		} else {
-			current.count++;
-			if (note.createdAt > current.note.createdAt) current.note = note;
-		}
-	}
-	renoters.value = [...byUser.values()].sort((a, b) => b.note.createdAt.localeCompare(a.note.createdAt));
-	// 反応の多い順(リアクションとリノートの数の和。返信は入れない)、同じなら新しい順 (#93)。
-	quoteNotes.value = visible.filter(x => x.kind === 'quote').map(x => withoutPostUrl(x.note, url)).sort(byEngagement);
-	hiddenQuotes.value = got.length - visible.length - gone.length;
-}
-
 watch(() => props.postId, async id => {
 	detail.value = null;
 	side.value = 'elythia';
@@ -289,20 +285,28 @@ watch(() => props.postId, async id => {
 		detail.value = {
 			post: res.post,
 			ancestors: res.ancestors ?? [],
-			localQuotes: res.localQuotes ?? [],
+			localCounts: res.localCounts ?? { quote: 0, renote: 0 },
 		};
-		void loadQuotes(res.post.id, detail.value.localQuotes, res.post.url);
+		void quotePager.reset();
+		void renotePager.reset();
 	} catch (err) {
 		error.value = detailError(err);
 	}
 }, { immediate: true });
 
-// 自分で作ったリノート・引用を、読み込み直さなくても「ポストへの反応」「リノート」に出す。
-function onRenoted(created: { noteId: string; kind: 'renote' | 'quote' }): void {
+// 自分で作ったリノート・引用を、読み込み直さなくても一覧と数に出す。サーバーの記録は
+// ノートの作成の知らせで後から付くので、ここでは自分のノートを読んで先頭に足す。
+async function onRenoted(created: { noteId: string; kind: 'renote' | 'quote'; counted: boolean }): Promise<void> {
 	const d = detail.value;
-	if (d == null || d.localQuotes.some(q => q.noteId === created.noteId)) return;
-	d.localQuotes = [{ noteId: created.noteId, userId: '', kind: created.kind, createdAt: new Date().toISOString() }, ...d.localQuotes];
-	void loadQuotes(d.post.id, d.localQuotes, d.post.url);
+	if (d == null) return;
+	if (created.counted) d.localCounts = { ...d.localCounts, [created.kind]: d.localCounts[created.kind] + 1 };
+	try {
+		const note = await callCore<CoreNote>('notes/show', { noteId: created.noteId });
+		if (detail.value !== d) return;
+		(created.kind === 'quote' ? quotePager : renotePager).prepend(note);
+	} catch {
+		// 読めなくても、数は足したままにする (次に開いたときに一覧に出る)。
+	}
 }
 
 function detailError(err: unknown): string {
@@ -421,6 +425,13 @@ definePage(() => ({
 
 .quoteNote {
 	border-bottom: solid 0.5px var(--MI_THEME-divider);
+}
+
+/* 続きを読むボタン。本体の一覧の「もっと見る」と同じく、一覧の下いっぱいに置く。 */
+.more {
+	display: block;
+	width: 100%;
+	padding: 12px;
 }
 
 .reactionTabs {

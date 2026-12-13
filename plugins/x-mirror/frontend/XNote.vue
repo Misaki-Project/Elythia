@@ -129,7 +129,8 @@ import { MkA, MkReactionsViewer, MkTime, alert, confirmReaction, getUsers, openP
 const props = defineProps<{ post: XPost; inner?: boolean; sub?: boolean; detailed?: boolean; hideReplyTo?: boolean; hideQuoteOf?: string }>();
 const compact = computed(() => props.inner === true || props.sub === true);
 // 作ったリノート・引用を知らせる。詳細の画面は、これを受けて反応の一覧にその場で足す。
-const emit = defineEmits<{ renoted: [created: { noteId: string; kind: 'renote' | 'quote' }] }>();
+// counted は、ポストの下の数に入るか (ダイレクトは数えない、#102)。
+const emit = defineEmits<{ renoted: [created: { noteId: string; kind: 'renote' | 'quote'; counted: boolean }] }>();
 
 // Xのリポストの数は、fxtwitter-preview のカードと同じくリポストと引用を足して出す
 // (同じポストで、カードとこの画面の数がずれないように)。
@@ -306,13 +307,10 @@ async function renote(): Promise<void> {
 	try {
 		const decided = await renoteVisibility('public');
 		const visibility = xRenoteVisibility(decided.visibility);
-		const created = await api<{ noteId: string; kind: 'renote' | 'quote'; recorded: boolean }>('renote', { postId: props.post.id, visibility, localOnly: decided.localOnly });
-		// フォロワー限定のリノートは反応として数えず、詳細の一覧にも出さない
-		// (サーバーが記録しない)。
-		if (created.recorded) {
-			emit('renoted', created);
-			reactions.value = { ...reactions.value, quotes: reactions.value.quotes + 1 };
-		}
+		const created = await api<{ noteId: string; kind: 'renote' | 'quote' }>('renote', { postId: props.post.id, visibility, localOnly: decided.localOnly });
+		// 公開範囲はフォロワー限定までなので、いつも数に入る (#102)。
+		emit('renoted', { ...created, counted: true });
+		reactions.value = { ...reactions.value, quotes: reactions.value.quotes + 1 };
 		void toast('リノートしました');
 	} catch {
 		void alert({ type: 'error', text: 'リノートできませんでした' });
@@ -326,11 +324,16 @@ async function renote(): Promise<void> {
 async function quote(): Promise<void> {
 	const posted = await openPostForm({ initialText: `\n\n${props.post.url}` });
 	// サーバーの記録は投稿の後に別に動くので、読み直さずに投稿したノートを先に出す。
-	// 数えるのはサーバーと同じく、このポストへのリンクを含む、誰でも見られるノートだけ。
-	// サーバーが記録するのは、本文で最初にリンクしたポストだけ。
-	const counted = posted.filter(n => (n.visibility === 'public' || n.visibility === 'home') && linkedPostIds(n.text ?? '')[0] === props.post.id);
-	for (const n of counted) emit('renoted', { noteId: n.id, kind: linkKind(n.text ?? '') });
-	if (counted.length > 0) reactions.value = { ...reactions.value, quotes: reactions.value.quotes + counted.length };
+	// このポストへのリンクを含むノートは、公開範囲によらず記録される。数に入れるのは
+	// サーバーと同じく、ダイレクト以外 (#102)。
+	const linked = posted.filter(n => linkedPostIds(n.text ?? '').includes(props.post.id));
+	let counted = 0;
+	for (const n of linked) {
+		const isCounted = n.visibility !== 'specified';
+		if (isCounted) counted++;
+		emit('renoted', { noteId: n.id, kind: linkKind(n.text ?? ''), counted: isCounted });
+	}
+	if (counted > 0) reactions.value = { ...reactions.value, quotes: reactions.value.quotes + counted };
 }
 
 // モデレーターの操作。結果はこの表示にだけ反映し、一覧は読み直さない。

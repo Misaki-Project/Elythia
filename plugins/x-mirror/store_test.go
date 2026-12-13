@@ -340,10 +340,10 @@ func TestReactionsAreLocalAndOnePerUser(t *testing.T) {
 	if err := s.React(ctx, "u1", "9999", "🎉", now); !errors.Is(err, errNotFound) {
 		t.Fatalf("reaction to a missing post = %v", err)
 	}
-	if err := s.RecordLocalQuote(ctx, "n1", "1001", "u2", "quote", now); err != nil {
+	if err := s.RecordLocalQuote(ctx, "n1", "1001", "u2", "quote", "public", now); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordLocalQuote(ctx, "n1", "1001", "u2", "quote", now); err != nil {
+	if err := s.RecordLocalQuote(ctx, "n1", "1001", "u2", "quote", "public", now); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Reactions(ctx, "u1", []string{"1001", "1002"})
@@ -367,7 +367,7 @@ func TestReactionsAreLocalAndOnePerUser(t *testing.T) {
 	if empty, err := s.Reactions(ctx, "u1", nil); err != nil || len(empty) != 0 {
 		t.Fatalf("no ids = %+v, %v", empty, err)
 	}
-	quotes, err := s.LocalQuotes(ctx, "1001", 10)
+	quotes, err := s.LocalQuotePage(ctx, "1001", "quote", "", 10)
 	if err != nil || len(quotes) != 1 || quotes[0].NoteID != "n1" {
 		t.Fatalf("local quotes = %+v, %v", quotes, err)
 	}

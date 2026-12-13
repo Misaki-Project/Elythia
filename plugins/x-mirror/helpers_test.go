@@ -25,6 +25,7 @@ type fakeAPI struct {
 	borrowed  []string
 	notes     []map[string]any
 	noteUsers []string
+	shown     []string // notes/show を呼んだ人とノート ("user:noteId"、匿名は ":noteId")
 	lendErr   error
 }
 
@@ -82,16 +83,29 @@ func (c *fakeCaller) Call(_ context.Context, endpoint string, params any) (json.
 		if text, _ := p["text"].(string); strings.HasPrefix(text, "fail") {
 			return nil, &plugin.APIError{Endpoint: endpoint, Status: 400, Body: json.RawMessage(`{}`)}
 		}
-		return json.Marshal(map[string]any{"createdNote": map[string]any{"id": fmt.Sprintf("note%d", len(a.notes))}})
+		// 本体はサイレンスされた人の公開のノートをホームにする。quiet をその人とする。
+		visibility, _ := p["visibility"].(string)
+		if c.user == "quiet" && (visibility == "public" || visibility == "") {
+			visibility = "home"
+		}
+		return json.Marshal(map[string]any{"createdNote": map[string]any{"id": fmt.Sprintf("note%d", len(a.notes)), "visibility": visibility}})
 	case "notes/show":
+		// ノートの ID の終わりの1文字で、本体の notes/show の答え方を変える。
+		// g: 消えている、b: 本体が失敗する、p: fan にだけ見える (ほかには伏せて返す)、
+		// s: 断られる (ログインが要るなど)。
 		id, _ := p["noteId"].(string)
-		if strings.HasPrefix(id, "gone") {
+		a.shown = append(a.shown, c.user+":"+id)
+		switch {
+		case strings.HasSuffix(id, "g"):
 			return nil, &plugin.APIError{Endpoint: endpoint, Status: 400, Body: json.RawMessage(`{"error":{"code":"NO_SUCH_NOTE"}}`)}
-		}
-		if strings.HasPrefix(id, "broken") {
+		case strings.HasSuffix(id, "b"):
 			return nil, &plugin.APIError{Endpoint: endpoint, Status: 500, Body: json.RawMessage(`{}`)}
+		case strings.HasSuffix(id, "p") && c.user != "fan":
+			return json.Marshal(map[string]any{"id": id, "isHidden": true})
+		case strings.HasSuffix(id, "s") && c.user == "fan":
+			return nil, &plugin.APIError{Endpoint: endpoint, Status: 400, Body: json.RawMessage(`{"error":{"code":"CONTENT_RESTRICTED_BY_USER"}}`)}
 		}
-		return json.Marshal(map[string]any{"id": id})
+		return json.Marshal(map[string]any{"id": id, "isHidden": false})
 	}
 	return nil, fmt.Errorf("unexpected endpoint %s", endpoint)
 }

@@ -60,6 +60,8 @@ export { default as MkUserName } from '@/components/global/MkUserName.vue';
 export { default as MkTime } from '@/components/global/MkTime.vue';
 // 空や見つからないときの表示 (本体の一覧と同じ絵と文言の形。#94)。
 export { default as MkResult } from '@/components/global/MkResult.vue';
+// 読み込みに失敗したときの表示と再読み込みのボタン (本体の一覧と同じもの。#102)。
+export { default as MkError } from '@/components/global/MkError.vue';
 // ルーターやダイアログをAPIモジュールの読み込みだけで初期化しない。
 export const MkA = defineAsyncComponent(() => import('@/components/global/MkA.vue'));
 export const MkUrl = defineAsyncComponent(() => import('@/components/global/MkUrl.vue'));
