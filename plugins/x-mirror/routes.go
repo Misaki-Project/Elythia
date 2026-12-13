@@ -344,6 +344,41 @@ func (srv *server) withLocal(ctx context.Context, userID string, posts []*postDT
 	for _, p := range posts {
 		p.Reactions = reactions[p.ID]
 	}
+	return srv.withCurrentHandles(ctx, posts)
+}
+
+// withCurrentHandles rewrites the authors' handles to the ones they use now.
+// ポストには取ったときのハンドルが残るので、改名した人の古いポストは、古いハンドル
+// (今は空いているか、別の人が使っているかもしれない) を指してしまう。作者の ID で
+// 今のハンドルを引き、ハンドルとポストの URL を差し替える。引用と返信元も同じ。
+func (srv *server) withCurrentHandles(ctx context.Context, posts []*postDTO) error {
+	var all []*postDTO
+	for _, p := range posts {
+		for _, q := range []*postDTO{p, p.Quote, p.ReplyTo} {
+			if q != nil && q.Author.ID != "" {
+				all = append(all, q)
+			}
+		}
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(all))
+	for _, p := range all {
+		ids = append(ids, p.Author.ID)
+	}
+	handles, err := srv.store.CurrentHandles(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, p := range all {
+		now, ok := handles[p.Author.ID]
+		if !ok || now == normalizedScreenName(p.Author.ScreenName) {
+			continue
+		}
+		p.Author.ScreenName = now
+		p.URL = statusURL(now, p.ID)
+	}
 	return nil
 }
 
