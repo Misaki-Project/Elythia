@@ -55,8 +55,8 @@ func noteEventsFor(t *testing.T, e routeEnv) plugin.NoteEventsRegistration {
 // 普通に書いたノートも、Xのポストへのリンクを含めばポストへの反応として記録する
 // (#93)。リンクだけならリノート、ほかに本文があれば引用。公開範囲によらず記録し、
 // 数えるのはパブリック・ホーム・フォロワー限定 (ダイレクトは数えない) (#102)。
-// 2つのポストへのリンクは両方に記録し、消したら両方から外す。保存していない
-// ポストへのリンクは記録しない。
+// 2つのポストへのリンクは両方に記録し、消したら両方から外す。まだ保存していない
+// ポストへのリンクも記録し、保存したときに数と一覧に出る。
 func TestNoteEventsRecordLinkedNotes(t *testing.T) {
 	e := newRouteEnv(t, map[string]any{})
 	seedTimeline(t, e)
@@ -99,8 +99,15 @@ func TestNoteEventsRecordLinkedNotes(t *testing.T) {
 	if got := recorded("900"); !reflect.DeepEqual(got, map[string]string{"n5": "quote/public"}) {
 		t.Fatalf("recorded for 900 = %v", got)
 	}
-	if got := recorded("4242"); len(got) != 0 {
-		t.Fatalf("a link to an unsaved post was recorded: %v", got)
+	// まだ保存していないポストへのリンクも記録する。保存したときに反応が揃っている。
+	if got := recorded("4242"); !reflect.DeepEqual(got, map[string]string{"n6": "renote/public"}) {
+		t.Fatalf("a link to an unsaved post = %v", got)
+	}
+	if err := e.store.SavePost(ctx, xid("alice"), testPost("alice", "4242", time.Now()), false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if counts, err := e.store.LocalQuoteCounts(ctx, "4242"); err != nil || counts["renote"] != 1 {
+		t.Fatalf("counts after saving = %v, %v", counts, err)
 	}
 	rs, err := e.store.Reactions(ctx, "u1", []string{"1001", "900"})
 	if err != nil || rs["1001"].Quotes != 4 || rs["900"].Quotes != 1 {

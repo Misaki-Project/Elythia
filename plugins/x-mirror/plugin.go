@@ -281,4 +281,10 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	DROP INDEX xm_local_quote_post_idx;
 	CREATE INDEX xm_local_quote_list_idx ON xm_local_quote (post_id, kind, note_id DESC);
 	CREATE INDEX xm_local_quote_note_idx ON xm_local_quote (note_id);
+`}, {Version: 9, SQL: `
+	-- まだ保存していないポストへのリンクも、反応として記録する。Elythia でリンクを
+	-- 共有したポストは、x-mirror で誰も開いていなければ保存されていない。保存した
+	-- (詳細を開いた) ときには、それまでの反応が揃っている。
+	ALTER TABLE xm_local_quote DROP CONSTRAINT xm_local_quote_post_id_fkey;
+	ALTER TABLE xm_local_quote ADD CONSTRAINT xm_local_quote_post_id_check CHECK (post_id ~ '^[0-9]{1,20}$');
 `}}
