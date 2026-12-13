@@ -34,7 +34,7 @@ test('the pager reads 5 first, then 10 at a time from where it stopped', async (
 });
 
 // 読み直しの途中に届いた古い続きで、新しい一覧を上書きしない。読めなければ空で止める。
-test('the pager drops a stale page and stops on failure', async () => {
+test('the pager drops a stale page and offers a retry on failure', async () => {
 	let release: (p: QuotePage<N>) => void = () => {};
 	const load = vi.fn((untilId: string): Promise<QuotePage<N>> => {
 		if (untilId === 'a') return new Promise(resolve => { release = resolve; });
@@ -50,11 +50,30 @@ test('the pager drops a stale page and stops on failure', async () => {
 	expect(pager.items.value?.map(n => n.id)).toEqual(['b']);
 	expect(pager.more.value).toBe(false);
 
-	const failing = createQuotePager<N>(async () => { throw new Error('x'); });
+	// 最初の読み込みが落ちたら、本体の一覧と同じく再読み込みを出す (error)。
+	let down = true;
+	const failing = createQuotePager<N>(async (untilId) => {
+		if (down) throw new Error('x');
+		return untilId === '' ? page(['n2'], 'n2', true) : page(['n1'], 'n1', false);
+	});
 	failing.prepend({ id: 'ignored' });
 	await failing.reset();
-	expect(failing.items.value).toEqual([]);
+	expect(failing.items.value).toBeNull();
+	expect(failing.error.value).toBe(true);
 	expect(failing.more.value).toBe(false);
+	down = false;
+	await failing.reset();
+	expect(failing.error.value).toBe(false);
+	expect(failing.items.value?.map(n => n.id)).toEqual(['n2']);
+	// 続きが落ちたら、「もっと見る」を残して押し直せるようにする。
+	down = true;
+	await failing.loadMore();
+	expect(failing.error.value).toBe(false);
+	expect(failing.more.value).toBe(true);
+	expect(failing.items.value?.map(n => n.id)).toEqual(['n2']);
+	down = false;
+	await failing.loadMore();
+	expect(failing.items.value?.map(n => n.id)).toEqual(['n2', 'n1']);
 });
 
 // 同じ人のリノートは1人にまとめ、回数を数え、代表は一番新しいノートにする。
