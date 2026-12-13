@@ -36,7 +36,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 				<!-- 反応は新しい順に、最初に5件、続きは10件ずつ読む (#102)。見られるものだけが来る。 -->
 				<div v-if="tab === 'quotes'">
-					<MkLoading v-if="quotePager.items.value == null"/>
+					<MkError v-if="quotePager.error.value" @retry="quotePager.reset()"/>
+					<MkLoading v-else-if="quotePager.items.value == null"/>
 					<MkResult v-else-if="quoteNotes.length === 0 && !quotePager.more.value" type="empty" text="まだ引用はありません"/>
 					<MkNote v-for="note in quoteNotes" :key="note.id" :note="note" :class="$style.quoteNote"/>
 					<button v-if="quotePager.more.value" v-appear="prefs.infiniteScroll.value ? quotePager.loadMore : null" class="_button" :class="$style.more" :disabled="quotePager.loading.value" @click="quotePager.loadMore">
@@ -46,7 +47,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 				</div>
 
 				<div v-else-if="tab === 'renotes'" :class="$style.pad">
-					<MkLoading v-if="renotePager.items.value == null"/>
+					<MkError v-if="renotePager.error.value" @retry="renotePager.reset()"/>
+					<MkLoading v-else-if="renotePager.items.value == null"/>
 					<MkResult v-else-if="renoters.length === 0 && !renotePager.more.value" type="empty" text="まだリノートはありません"/>
 					<ul v-else :class="$style.userList">
 						<li v-for="r in renoters" :key="r.note.userId" :class="$style.userRow">
@@ -78,7 +80,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 								{{ emoji }}<span :class="$style.reactionTabCount">{{ count }}</span>
 							</button>
 						</div>
-						<MkLoading v-if="reactors == null"/>
+						<MkError v-if="reactorsFailed" @retry="retryReactors"/>
+						<MkLoading v-else-if="reactors == null"/>
 						<ul v-else :class="$style.userList">
 							<li v-for="r in reactors" :key="r.user.id" :class="$style.userRow">
 								<MkAvatar :user="r.user" :class="$style.userAvatar" link preview/>
@@ -118,7 +121,7 @@ import { api, callCore, deniedByRole, formatCount, XMirrorApiError } from './api
 import { createQuotePager, groupRenoters } from './quote-pager.js';
 import type { QuotePage } from './quote-pager.js';
 import type { XPost } from './api.js';
-import { MkA, MkAvatar, MkLoading, MkNote, MkResult, MkTime, MkUserName, PageWithHeader, definePage, timelinePreferences } from '@/plugin-api.js';
+import { MkA, MkAvatar, MkError, MkLoading, MkNote, MkResult, MkTime, MkUserName, PageWithHeader, definePage, timelinePreferences } from '@/plugin-api.js';
 
 const props = defineProps<{ postId: string }>();
 
@@ -221,11 +224,13 @@ const renoters = computed(() => groupRenoters(renotePager.items.value ?? []));
 // リアクションのタブは、本体と同じく絵文字ごとに付けた人を並べる。
 const reactionType = ref<string | null>(null);
 const reactors = ref<{ user: CoreUser; createdAt: string }[] | null>(null);
+const reactorsFailed = ref(false);
 let reactorsSeq = 0;
 
 async function loadReactors(postId: string, reaction: string): Promise<void> {
 	const seq = ++reactorsSeq;
 	reactors.value = null;
+	reactorsFailed.value = false;
 	try {
 		const list = await api<{ userId: string; createdAt: string }[]>('reactions', { postId, reaction });
 		const users = list.length === 0 ? [] : await callCore<CoreUser[]>('users/show', { userIds: list.map(r => r.userId) });
@@ -237,8 +242,13 @@ async function loadReactors(postId: string, reaction: string): Promise<void> {
 			return user == null ? [] : [{ user, createdAt: r.createdAt }];
 		});
 	} catch {
-		if (seq === reactorsSeq) reactors.value = [];
+		if (seq === reactorsSeq) reactorsFailed.value = true;
 	}
+}
+
+function retryReactors(): void {
+	const postId = detail.value?.post.id;
+	if (reactionType.value != null && postId != null) void loadReactors(postId, reactionType.value);
 }
 
 watch([tab, reactionEntries], () => {

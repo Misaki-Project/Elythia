@@ -15,11 +15,14 @@ export const nextPageSize = 10;
 /**
  * Pages the Elythia notes reacting to an X post, newest first (#102)。
  * 同じノートは二度並べない (自分で作ったものを先に足したあとに、続きで来ても)。
+ * 失敗の扱いは本体の一覧と同じ: 最初の読み込みが落ちたら error を立てて再読み込みを
+ * 出し、続きが落ちたら「もっと見る」を残して押し直せるようにする。
  */
 export function createQuotePager<N extends { id: string }>(load: (untilId: string, limit: number) => Promise<QuotePage<N>>): {
 	items: Ref<N[] | null>;
 	more: Ref<boolean>;
 	loading: Ref<boolean>;
+	error: Ref<boolean>;
 	reset: () => Promise<void>;
 	loadMore: () => Promise<void>;
 	prepend: (note: N) => void;
@@ -27,6 +30,7 @@ export function createQuotePager<N extends { id: string }>(load: (untilId: strin
 	const items = ref<N[] | null>(null) as Ref<N[] | null>;
 	const more = ref(false);
 	const loading = ref(false);
+	const error = ref(false);
 	let untilId = '';
 	let generation = 0;
 
@@ -43,8 +47,7 @@ export function createQuotePager<N extends { id: string }>(load: (untilId: strin
 			more.value = page.more;
 		} catch {
 			if (mine !== generation) return;
-			items.value ??= [];
-			more.value = false;
+			if (first) error.value = true;
 		} finally {
 			if (mine === generation) loading.value = false;
 		}
@@ -54,9 +57,11 @@ export function createQuotePager<N extends { id: string }>(load: (untilId: strin
 		items,
 		more,
 		loading,
+		error,
 		reset: () => {
 			items.value = null;
 			more.value = false;
+			error.value = false;
 			untilId = '';
 			return fetchPage(true);
 		},
