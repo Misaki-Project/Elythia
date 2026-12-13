@@ -118,7 +118,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import FxMediaGrid from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import FxRichText from '../../fxtwitter-preview/frontend/FxRichText.vue';
 import XMedia from './XMedia.vue';
-import { XMirrorApiError, api, fetchMediaBlob, formatCount, linkedPostIds, openMedia, postPath, profilePath, viewer, xRenoteVisibility } from './api.js';
+import { XMirrorApiError, api, fetchMediaBlob, formatCount, linkKind, linkedPostIds, openMedia, postPath, profilePath, viewer, xRenoteVisibility } from './api.js';
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import type { LocalReactions, XPost } from './api.js';
 import type { MenuItem } from '@/plugin-api.js';
@@ -331,7 +331,7 @@ async function quote(): Promise<void> {
 	for (const n of linked) {
 		const isCounted = n.visibility !== 'specified';
 		if (isCounted) counted++;
-		emit('renoted', { noteId: n.id, kind: (n.text ?? '').trim() === props.post.url ? 'renote' : 'quote', counted: isCounted });
+		emit('renoted', { noteId: n.id, kind: linkKind(n.text ?? ''), counted: isCounted });
 	}
 	if (counted > 0) reactions.value = { ...reactions.value, quotes: reactions.value.quotes + counted };
 }
