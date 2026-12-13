@@ -24,7 +24,7 @@
  * 組み込むこと。
  */
 
-import { defineAsyncComponent, shallowRef } from 'vue';
+import { defineAsyncComponent, provide, shallowRef } from 'vue';
 import type { Component } from 'vue';
 import type { entities } from 'misskey-js';
 import { FILE_TYPE_BROWSERSAFE } from '@@/js/const.js';
@@ -32,6 +32,9 @@ import type { Content } from '@/components/MkLightbox.item.vue';
 import { misskeyApi } from '@/utility/misskey-api.js';
 import { $i } from '@/i.js';
 import { instance } from '@/instance.js';
+import { DI } from '@/di.js';
+import type { MenuItem } from '@/types/menu.js';
+import type { ReactionTarget } from '@/utility/reaction-target.js';
 
 /*
  * Misskey のコンポーネントを再公開する。
@@ -90,6 +93,57 @@ export const MkPluginSecrets = defineAsyncComponent(() => import('@/components/M
  */
 export const MkSensitiveMedia = defineAsyncComponent(() => import('@/components/MkSensitiveMedia.vue'));
 export { useMkSelect } from '@/composables/use-mkselect.js';
+
+/**
+ * The reactions row of a note (#92).
+ *
+ * ノートではないもの (x-mirror の X のポストなど) に使うときは、同じ部品の中で
+ * `provideReactionTarget` を呼び、送り先を差し替える。`noteId` には対象の ID を渡す。
+ */
+export const MkReactionsViewer = defineAsyncComponent(() => import('@/components/MkReactionsViewer.vue'));
+
+export type { MenuItem, ReactionTarget };
+
+/**
+ * Sends the reactions of `MkReactionsViewer` inside this component to `target` (#92).
+ *
+ * `<script setup>` の中で呼ぶ (`provide` なので)。
+ */
+export function provideReactionTarget(target: ReactionTarget): void {
+	provide(DI.reactionTarget, target);
+}
+
+/**
+ * Opens the host's popup menu (`os.popupMenu`) (#92).
+ *
+ * 本体のメニューと同じく、開いている間は他のメニューを開けない。
+ */
+export async function popupMenu(items: (MenuItem | null)[], anchorElement?: HTMLElement | EventTarget | null): Promise<void> {
+	const os = await import('@/os.js');
+	await os.popupMenu(items, anchorElement);
+}
+
+/**
+ * Asks before reacting when the user wants it (`confirmOnReact`), the way the
+ * host's notes do (#92). 確かめない設定なら、すぐ true を返す。
+ */
+export async function confirmReaction(reaction: string): Promise<boolean> {
+	const [{ prefer }, os, { i18n }] = await Promise.all([import('@/preferences.js'), import('@/os.js'), import('@/i18n.js')]);
+	if (!prefer.s.confirmOnReact) return true;
+	const result = await os.confirm({ type: 'question', text: i18n.tsx.reactAreYouSure({ emoji: reaction.replace('@.', '') }) });
+	return !result.canceled;
+}
+
+/**
+ * Opens the host's reaction picker (#92).
+ *
+ * 本体のノートと同じピッカーで、利用者の絵文字パレットとカスタム絵文字が使える。
+ * 選ばれた文字列 (Unicode 絵文字か `:name:`) を onChosen に渡す。
+ */
+export async function showReactionPicker(anchorElement: HTMLElement | null, onChosen: (reaction: string) => void, onClosed?: () => void): Promise<void> {
+	const { reactionPicker } = await import('@/utility/reaction-picker.js');
+	reactionPicker.show(anchorElement, null, onChosen, onClosed);
+}
 export { definePage } from '@/page.js';
 
 /**
