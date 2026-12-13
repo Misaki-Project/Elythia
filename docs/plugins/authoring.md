@@ -1097,6 +1097,11 @@ provideReactionTarget({ create: async reaction => {}, delete: async () => {}, us
 `myReaction`を渡す。ローカルのカスタム絵文字は、本体のリアクションと同じく`:name@.:`の形で
 渡すと絵文字の画像で出る。
 
+本体の投稿フォームは`openPostForm({ initialText })`で開く (#93)。フォームを閉じると、
+開いているあいだに投稿したノート (`PostedNote`: `id` / `text` / `visibility` / `localOnly`)
+を返す。投稿しなければ空の配列。`NoteEvents`の知らせは応答の後に別に動くので、
+投稿したノートを画面へすぐ出したいときは、読み直さずにこの戻り値を使う。
+
 ### プレビュー provider
 
 ノート内のURLカードをプラグイン独自の表示へ差し替える場合は、`setup`で
