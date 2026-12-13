@@ -45,7 +45,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 							<i v-if="p?.verification" :class="['ti ti-circle-check', $style.verified, $style[`verified_${p.verification.type ?? 'individual'}`]]" :title="verifiedLabel"></i>
 							<i v-if="p?.protected" class="ti ti-lock" :class="$style.muted" title="鍵アカウント"></i>
 						</div>
-						<div :class="$style.muted">@{{ p?.screenName ?? data.handle }}</div>
+						<div :class="$style.muted">@{{ p?.screenName ?? data.handle }} <i class="ti ti-brand-x" title="Xのアカウント"></i></div>
 						<div v-if="subscribeError" :class="$style.notice" role="alert">{{ subscribeError }}</div>
 
 						<div v-if="data.state === 'blocked'" :class="$style.notice" data-testid="x-profile-blocked">

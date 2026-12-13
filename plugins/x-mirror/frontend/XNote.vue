@@ -41,9 +41,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<header :class="$style.header">
 				<MkA :to="profilePath(post.author.screenName)" :class="$style.authorName">
 					<span :class="$style.name">{{ post.author.name }}</span>
-					<span :class="$style.username">@{{ post.author.screenName }}</span>
+					<!-- Xのアカウントだと分かるよう、IDのとなりにXのロゴを出す (共通の決まり)。 -->
+					<span :class="$style.username"><span :class="$style.usernameText">@{{ post.author.screenName }}</span><i class="ti ti-brand-x" :class="$style.xBadge" title="Xのアカウント"></i></span>
 				</MkA>
-				<span :class="$style.xBadge" title="Xのポスト"><i class="ti ti-brand-x"></i></span>
 				<MkA v-if="!detailed" :to="postPath(post.id)" :class="$style.time"><MkTime :time="post.createdAt"/></MkA>
 			</header>
 
@@ -487,7 +487,7 @@ async function copyLink(): Promise<void> {
 .sub {
 	padding: 0 0 12px;
 	opacity: 0.7;
-	font-size: 0.95em;
+	font-size: 0.9em;
 }
 
 .replyParent {
@@ -509,32 +509,35 @@ async function copyLink(): Promise<void> {
 }
 
 // 詳細 (MkNoteDetailed と同じ配置): アイコンの横に名前とIDを2段で出し、本文から下は幅いっぱいに出す。
+// 引用は同じ部品を中に置くので、子の結合子 (>) で詳細の本体にだけ当てる (子孫で当てると
+// 引用の中まで2段の配置になって崩れる)。
 .articleDetailed {
 	display: grid;
 	grid-template-columns: auto 1fr;
 	align-items: center;
 
-	.main {
+	> .main {
 		display: contents;
 	}
 
-	.main > * {
+	> .main > * {
 		grid-column: 1 / -1;
 	}
 
-	.main > .header {
+	> .main > .header {
 		grid-column: 2;
 		flex-direction: column;
 		align-items: flex-start;
 		gap: 0;
 	}
 
-	.authorName {
-		display: flex;
+	> .main > .header > .authorName {
 		flex-direction: column;
+		align-items: flex-start;
+		max-width: 100%;
 	}
 
-	.body {
+	> .main > .body {
 		margin-top: 12px;
 	}
 }
@@ -626,17 +629,24 @@ async function copyLink(): Promise<void> {
 }
 
 .username {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3em;
 	flex-shrink: 9999999;
+	min-width: 0;
+	max-width: 100%;
+	opacity: 0.7;
+}
+
+.usernameText {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	opacity: 0.7;
 }
 
 .xBadge {
 	flex-shrink: 0;
 	font-size: 0.85em;
-	opacity: 0.6;
 }
 
 .time {

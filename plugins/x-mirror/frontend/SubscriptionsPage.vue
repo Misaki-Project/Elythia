@@ -36,7 +36,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 						</MkA>
 						<div :class="$style.who">
 							<MkA :to="profilePath(s.handle)" :class="$style.name" data-testid="x-subscription-profile">{{ s.displayName || s.handle }}</MkA>
-							<span :class="[$style.muted, $style.handle]">@{{ s.handle }}</span>
+							<span :class="[$style.muted, $style.handle]">@{{ s.handle }} <i class="ti ti-brand-x" title="Xのアカウント"></i></span>
 							<!-- 購読中でも、直近の巡回が失敗していれば新しいポストは入らない。黙って空のままにしない。 -->
 							<span v-if="s.status === 'approved' && s.fetchFailing" :class="$style.failing" data-testid="x-subscription-failing">
 								<i class="ti ti-alert-triangle"></i> いまは新しいポストを取得できていません。自動で取り直します。

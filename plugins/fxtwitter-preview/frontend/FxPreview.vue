@@ -17,13 +17,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<div :class="$style.identity">
 			<MkA v-if="authorTo" :class="$style.identityLink" :to="authorTo" @click.stop>
 				<strong>{{ data.post.author.name }}</strong>
-				<span>@{{ data.post.author.screenName }}</span>
+				<span>@{{ data.post.author.screenName }} <i class="ti ti-brand-x" title="Xのアカウント"></i></span>
 			</MkA>
 			<a v-else-if="authorProfileUrl" :class="$style.identityLink" :href="authorProfileUrl" target="_blank" rel="nofollow noopener noreferrer" @click.stop>
 				<strong>{{ data.post.author.name }}</strong>
-				<span>@{{ data.post.author.screenName }}</span>
+				<span>@{{ data.post.author.screenName }} <i class="ti ti-brand-x" title="Xのアカウント"></i></span>
 			</a>
-			<template v-else><strong>{{ data.post.author.name }}</strong><span>@{{ data.post.author.screenName }}</span></template>
+			<template v-else><strong>{{ data.post.author.name }}</strong><span>@{{ data.post.author.screenName }} <i class="ti ti-brand-x" title="Xのアカウント"></i></span></template>
 		</div>
 	</header>
 	<!-- ノートの詳細では全文を出す。タイムラインでは省略し、「もっと見る」でノートの詳細へ移る。 -->
@@ -58,9 +58,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<a v-else-if="quoteAvatarSrc && quoteAuthorProfileUrl" :href="quoteAuthorProfileUrl" target="_blank" rel="nofollow noopener noreferrer" :aria-label="`${data.post.quote.author.name}のXプロフィール`" @click.stop><img :class="$style.quoteAvatar" :src="quoteAvatarSrc" alt="" loading="lazy"></a>
 			<img v-else-if="quoteAvatarSrc" :class="$style.quoteAvatar" :src="quoteAvatarSrc" alt="" loading="lazy">
 			<div :class="$style.identity">
-				<MkA v-if="quoteAuthorTo" :class="$style.identityLink" :to="quoteAuthorTo" @click.stop><strong>{{ data.post.quote.author.name }}</strong><span>@{{ data.post.quote.author.screenName }}</span></MkA>
-				<a v-else-if="quoteAuthorProfileUrl" :class="$style.identityLink" :href="quoteAuthorProfileUrl" target="_blank" rel="nofollow noopener noreferrer" @click.stop><strong>{{ data.post.quote.author.name }}</strong><span>@{{ data.post.quote.author.screenName }}</span></a>
-				<template v-else><strong>{{ data.post.quote.author.name }}</strong><span>@{{ data.post.quote.author.screenName }}</span></template>
+				<MkA v-if="quoteAuthorTo" :class="$style.identityLink" :to="quoteAuthorTo" @click.stop><strong>{{ data.post.quote.author.name }}</strong><span>@{{ data.post.quote.author.screenName }} <i class="ti ti-brand-x" title="Xのアカウント"></i></span></MkA>
+				<a v-else-if="quoteAuthorProfileUrl" :class="$style.identityLink" :href="quoteAuthorProfileUrl" target="_blank" rel="nofollow noopener noreferrer" @click.stop><strong>{{ data.post.quote.author.name }}</strong><span>@{{ data.post.quote.author.screenName }} <i class="ti ti-brand-x" title="Xのアカウント"></i></span></a>
+				<template v-else><strong>{{ data.post.quote.author.name }}</strong><span>@{{ data.post.quote.author.screenName }} <i class="ti ti-brand-x" title="Xのアカウント"></i></span></template>
 			</div>
 		</header>
 		<FxRichText :text="data.post.quote.text" :entities="data.post.quote.textEntities" :mentionTo="mentionTo" :textClass="$style.quoteText"/>
