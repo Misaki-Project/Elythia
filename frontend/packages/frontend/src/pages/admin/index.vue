@@ -242,6 +242,12 @@ const menuDef = computed<SuperMenuDef[]>(() => [{
 		to: '/admin/federation',
 		active: currentPage.value?.route.name === 'federation',
 	}, {
+		// Elythia: 連合の失敗の記録 (#4420)。API がモデレーター以上なので、連合と並べて出す。
+		icon: 'ti ti-alert-triangle',
+		text: i18n.ts._federationErrors.title,
+		to: '/admin/federation-errors',
+		active: currentPage.value?.route.name === 'federation-errors',
+	}, {
 		icon: 'ti ti-clock-play',
 		text: i18n.ts.federationJobs,
 		to: '/admin/federation-job-queue',
@@ -354,6 +360,20 @@ const menuDef = computed<SuperMenuDef[]>(() => [{
 		text: i18n.ts._backups.title,
 		to: '/admin/backups',
 		active: currentPage.value?.route.name === 'backups',
+	}, {
+		// Elythia: 外向きの通信の経路の状態と件数 (#4358)。プロキシのホストを出すので、
+		// 管理者だけに出す (API も管理者だけ)。
+		icon: 'ti ti-world-upload',
+		text: i18n.ts._outbound.title,
+		to: '/admin/outbound',
+		active: currentPage.value?.route.name === 'outbound',
+	}, {
+		// Elythia: アクセストークンの棚卸し (#3065)。誰が管理の権限を持つトークンを
+		// 持っているかを出すので、管理者だけに出す (API も管理者だけ)。
+		icon: 'ti ti-key',
+		text: i18n.ts._accessTokens.title,
+		to: '/admin/access-tokens',
+		active: currentPage.value?.route.name === 'access-tokens',
 	}] : [])],
 }, {
 	// サーバープラグインの節 (mk-go #2477 / #2497)。

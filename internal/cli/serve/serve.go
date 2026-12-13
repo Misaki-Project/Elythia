@@ -24,6 +24,8 @@ import (
 	"github.com/elythia-network/elythia/internal/core/cache"
 	mkdb "github.com/elythia-network/elythia/internal/db"
 	"github.com/elythia-network/elythia/internal/db/pgstat"
+	"github.com/elythia-network/elythia/internal/logsetup"
+	"github.com/elythia-network/elythia/internal/maintenance"
 	"github.com/elythia-network/elythia/internal/maintmode"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/redislog"
@@ -61,10 +63,13 @@ type env struct {
 	// setupLogging installs the process-wide slog logger writing to w, routes
 	// go-redis's internal log into it, and returns it.
 	setupLogging func(w io.Writer) *slog.Logger
-	loadConfig   func(path string) (*config.Config, error)
-	writePidFile func(path string) (func(), error)
-	initSentry   func(cfg *config.Config) (func(), error)
-	openDB       func(cfg *config.Config) (*gorm.DB, error)
+	// configureLogging rebuilds the process-wide logger from the loaded
+	// `logging` settings and returns it (#3089).
+	configureLogging func(w io.Writer, opts *config.LoggingOptions) *slog.Logger
+	loadConfig       func(path string) (*config.Config, error)
+	writePidFile     func(path string) (func(), error)
+	initSentry       func(cfg *config.Config) (func(), error)
+	openDB           func(cfg *config.Config) (*gorm.DB, error)
 	// openRedis returns the clients and the function that closes them.
 	openRedis func(cfg *config.Config) (*cache.RedisClients, func(), error)
 	newServer func(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients) (httpServer, error)
@@ -80,13 +85,14 @@ type env struct {
 
 func defaultEnv() env {
 	return env{
-		stdout:       os.Stdout,
-		stderr:       os.Stderr,
-		setupLogging: setupLogging,
-		loadConfig:   config.Load,
-		writePidFile: server.WritePidFile,
-		initSentry:   mksentry.Init,
-		openDB:       model.NewDatabase,
+		stdout:           os.Stdout,
+		stderr:           os.Stderr,
+		setupLogging:     setupLogging,
+		configureLogging: configureLogging,
+		loadConfig:       config.Load,
+		writePidFile:     server.WritePidFile,
+		initSentry:       mksentry.Init,
+		openDB:           model.NewDatabase,
 		openRedis: func(cfg *config.Config) (*cache.RedisClients, func(), error) {
 			c, err := cache.NewRedisClients(cfg)
 			if err != nil {
@@ -107,12 +113,54 @@ func defaultEnv() env {
 	}
 }
 
+// cherryPickCheckTimeout bounds checkCherryPick. 読むのは
+// migrations の記録だけなので短くてよい。
+const cherryPickCheckTimeout = 30 * time.Second
+
+// errCherryPickNotConverted refuses a database that came from CherryPick
+// before "elythia cherrypick convert" has finished on it.
+//
+// 印が無いのは convert が要る DB だけではない。要対応が無い DB でも、初めての
+// migrate up が印を付けられずに終わる (警告だけ出して 0 で終わる) ことがあり、
+// そのときは migrate をもう一度流すだけで付く。どちらの直し方も分かる文面にする。
+var errCherryPickNotConverted = errors.New("this database came from CherryPick and is not marked as converted; refusing to start. " +
+	"If `elythia cherrypick check` reports nothing that needs action, run `elythia migrate` again to mark it. " +
+	"Otherwise run `elythia migrate -allow-cherrypick` and `elythia cherrypick convert` first " +
+	"(docs/migration-from-cherrypick.md)")
+
+// cherryPickNeedsConvert is what checkCherryPick asks. Tests replace it.
+var cherryPickNeedsConvert = maintenance.CherryPickNeedsConvert
+
+// checkCherryPick is the Supervisor's CheckDB: it refuses a CherryPick
+// database that convert has not finished on.
+//
+// **CherryPick の DB は、convert が済むまで世代を作らない。** 止めているのは
+// migrate up だけで、migrate を挟まずに起動すると、承認待ちの利用者や隔離した
+// インスタンスの制限が黙って外れる。読むのは migrations の記録だけ (大きな表は
+// 読まない)。確かめられないときも作らない。Supervisor が DB を開いた直後に
+// 呼ぶので、メンテナンス中に起動したプロセスは、抜けるまでここへ来ない
+// (DB を開かない、#3463)。メンテナンスの後に作り直すときも確かめる (戻した DB が
+// 別物でありうる)。
+func checkCherryPick(db *gorm.DB) error {
+	ctx, cancel := context.WithTimeout(context.Background(), cherryPickCheckTimeout)
+	defer cancel()
+	needs, err := cherryPickNeedsConvert(ctx, db)
+	if err != nil {
+		return fmt.Errorf("check whether the database came from CherryPick: %w", err)
+	}
+	if needs {
+		return errCherryPickNotConverted
+	}
+	return nil
+}
+
 // supervisorDeps is what the Supervisor of `elythia serve` is built with.
 func supervisorDeps(cfg *config.Config, redis *cache.RedisClients) server.SupervisorDeps {
 	return server.SupervisorDeps{
 		OpenDB:    model.NewDatabase,
 		NewServer: server.New,
 		CloseDB:   mkdb.Close,
+		CheckDB:   checkCherryPick,
 		// shared_preload_libraries に pg_stat_statements があれば、拡張を
 		// 作る (#3909)。世代を作るたびに確かめる。
 		PrepareDB:   func(db *gorm.DB) { prepareDatabase(db, slog.Default(), ensurePgStatStatements) },
@@ -166,6 +214,27 @@ func setupLogging(w io.Writer) *slog.Logger {
 	return logger
 }
 
+// configureLogging installs the logger the `logging` settings ask for (#3089)
+// and warns about the upstream keys that have no effect.
+//
+// 設定を読む前のログ (起動の 1 行目と、設定を読めなかったとき) は setupLogging の
+// 既定のロガーで書くしかない。読めたらすぐに作り直す。go-redis の橋渡しは
+// slog.Default へ書くので、作り直した後もそのまま効く。
+func configureLogging(w io.Writer, opts *config.LoggingOptions) *slog.Logger {
+	logger := logsetup.New(w, opts)
+	slog.SetDefault(logger)
+	slog.SetLogLoggerLevel(logsetup.StdlibLevel(opts))
+	logsetup.WarnUnsupported(logger, opts)
+	return logger
+}
+
+// warnConfig logs the settings that have no effect (#3056). 起動は止めない。
+func warnConfig(log *slog.Logger, cfg *config.Config) {
+	for _, w := range cfg.Warnings() {
+		log.Warn(w.Message, "key", w.Key)
+	}
+}
+
 // Serve implements "elythia serve": it starts the server and blocks until
 // SIGINT / SIGTERM, then shuts down gracefully. It returns the process exit
 // code: 0 after a signal, non-zero when the server failed to start or stopped
@@ -194,6 +263,8 @@ func serve(e env, args []string) int {
 		log.Error("failed to load config", "error", err)
 		return 1
 	}
+	log = e.configureLogging(e.stdout, cfg.Logging)
+	warnConfig(log, cfg)
 
 	// pidFile が設定されていれば PID を書き込み、終了時に削除する。
 	// 既存ファイルが生存中の他プロセスを指す場合は ErrAlreadyRunning で
@@ -351,6 +422,7 @@ func dumpRoutes(e env, args []string) int {
 		log.Error("failed to load config", "error", err)
 		return 1
 	}
+	log = e.configureLogging(e.stderr, cfg.Logging)
 
 	// pid file と Sentry は初期化しない。同じ config を共有する稼働中の
 	// インスタンスと pid file が衝突するうえ、dump したらすぐ終わるので

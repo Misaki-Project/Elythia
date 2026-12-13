@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -70,6 +71,13 @@ func (r *Resolver) shouldRefreshActor(u *model.User) bool {
 // 戻り値は actor document の取得・検証の error だけ。DB への書き込みの失敗は
 // 従来どおり握る (次の refresh で再試行される)。
 func (r *Resolver) refreshActor(existing *model.User, uri string, skipFeatured bool, chain *resolveChain) error {
+	return r.refreshActorInMove(existing, uri, skipFeatured, chain, nil)
+}
+
+// refreshActorInMove is refreshActor carrying the move chain visited so far.
+// processRemoteMove uses it to refetch a known destination (upstream passes
+// movePreventUris to updatePerson for the same reason).
+func (r *Resolver) refreshActorInMove(existing *model.User, uri string, skipFeatured bool, chain *resolveChain, visited map[string]bool) error {
 	// **削除済みの行は取り直さない** (#4106)。本家の updatePerson と同じく何もせずに
 	// 戻る (`isDeleted: false` を条件に更新し、0 件なら skip)。取り直すと、削除した
 	// 利用者のプロフィールとピン留めを、相手が好きな内容に書き換えられる。削除済みの
@@ -129,6 +137,17 @@ func (r *Resolver) refreshActor(existing *model.User, uri string, skipFeatured b
 	explorable := remoteExplorable(actor, existing.IsExplorable)
 	fields["isExplorable"] = explorable
 	existing.IsExplorable = explorable
+	// 本家 2026.12.0 の updatePerson と同じく、無いときは false / NULL で上書きする
+	// (#18242)。相手が設定を外したときに、こちらに古い値を残さない
+	requireSignin := actor.MisskeyRequireSigninToViewContents.Bool()
+	fields["requireSigninToViewContents"] = requireSignin
+	existing.RequireSigninToViewContents = requireSignin
+	followersOnlyBefore := remoteNoteCutoff(actor.MisskeyMakeNotesFollowersOnlyBefore)
+	fields["makeNotesFollowersOnlyBefore"] = followersOnlyBefore
+	existing.MakeNotesFollowersOnlyBefore = followersOnlyBefore
+	hiddenBefore := remoteNoteCutoff(actor.MisskeyMakeNotesHiddenBefore)
+	fields["makeNotesHiddenBefore"] = hiddenBefore
+	existing.MakeNotesHiddenBefore = hiddenBefore
 	// **由来 (#2973) を見て決める。** `local` = モデレーターの判断には触らず、
 	// `remote` = こちらが actor を見て凍結した行だけが発信元の解除に追従する。
 	// 記録が無い行は解除方向では `local` 扱い (安全側)。
@@ -206,9 +225,17 @@ func (r *Resolver) refreshActor(existing *model.User, uri string, skipFeatured b
 	// 欠いた actor JSON を返しただけでクリアすると、次の取得が「無→有」の
 	// 遷移に見えて movedAt が打ち直され、上の修正が骨抜きになるため。
 	// 移行の取り消しに追従できない代わりに、時間窓の基準を安定させる。
+	// alsoKnownAs は、上の規約の例外として、無ければ消す (本家 updatePerson の
+	// `person.alsoKnownAs ? toArray(...) : null` と同じ)。Mastodon は別名を全部
+	// 外すと欄ごと出さなくなるので、残すと取り下げた別名で移行の照合
+	// (moveDestinationAccepts) を通してしまう。
 	if akaStr := remoteURIList(actor.ID, "user.alsoKnownAs", actor.AlsoKnownAs); akaStr != "" {
 		fields["alsoKnownAs"] = &akaStr
 		existing.AlsoKnownAs = &akaStr
+	} else if existing.AlsoKnownAs != nil {
+		var none *string
+		fields["alsoKnownAs"] = none
+		existing.AlsoKnownAs = nil
 	}
 	// アカウントの作成日時 (#3465)。送られてくるたびに最新の値で上書きする。
 	// 無い・読めないときは保存済みの値を残す (他のフィールドと同じ規約。
@@ -294,7 +321,7 @@ func (r *Resolver) refreshActor(existing *model.User, uri string, skipFeatured b
 	// 一時的な失敗 (ネットワーク / 5xx / 429 / 文書の不備) では保存済みの値を
 	// 変えず、4xx なら非公開にする。
 	followingVis, followingOK, followersVis, followersOK := r.followVisibilitiesOnUpdate(actor.ID, actor.FollowingRaw, actor.FollowersRaw)
-	if _, err := r.userRepo.FindProfileByUserID(existing.ID); err != nil {
+	if profile, err := r.userRepo.FindProfileByUserID(existing.ID); err != nil {
 		// back-fill では「保存済みの値」が無い。一時的な失敗で列の既定値
 		// (public) に任せると、非公開の一覧を公開扱いにしうるので、作成時と
 		// 同じく非公開に倒す。
@@ -331,7 +358,16 @@ func (r *Resolver) refreshActor(existing *model.User, uri string, skipFeatured b
 		if followersOK {
 			profileFields["followersVisibility"] = string(followersVis)
 		}
-		_ = r.userRepo.UpdateProfile(existing.ID, profileFields)
+		// 値の変わらない列は書かない。取り直しのたびに同じ値で UPDATE すると、行の版と
+		// WAL が増えるため (#4334)。全部同じなら呼ばない (呼ぶとキャッシュを捨てる通知が
+		// 出る)。比べる元は、主に複製 (dbresolver が素の SELECT をレプリカへ振る) の遅れの
+		// 分だけ古いことがある (このプロセスのキャッシュは直前の UpdateUser で捨てている)。
+		// 相手の値が A→B→A と戻ったときだけ書き漏らしうるが、次の取り直し (actor の TTL か
+		// Update の受信) で直る。
+		dropUnchangedProfileFields(profile, profileFields)
+		if len(profileFields) > 0 {
+			_ = r.userRepo.UpdateProfile(existing.ID, profileFields)
+		}
 	}
 	r.cachePublicKey(existing.ID, actor.PublicKey.ID, actor.PublicKey.PublicKeyPEM.String())
 	r.cacheAssertionMethods(existing.ID, actor.ID, actor.AssertionMethod)
@@ -341,7 +377,7 @@ func (r *Resolver) refreshActor(existing *model.User, uri string, skipFeatured b
 	// 移行を検知したらフォロワー等の引き継ぎを起動する。DB 更新の後に置くのは、
 	// 引き継ぎ処理が movedToUri の永続化済みを前提にするため。
 	if movedThisRefresh {
-		r.processRemoteMove(existing, prevMovedAt, nil, chain)
+		r.processRemoteMove(existing, prevMovedAt, visited, chain)
 	}
 	// 既に観測済みのユーザーはここでピン留めが埋まる (#2552)。actor の TTL が
 	// 切れるたびに引き直すので、featured を後から公開した相手にも追従する。
@@ -412,6 +448,22 @@ func (r *Resolver) processRemoteMove(src *model.User, prevMovedAt *time.Time, vi
 	visited[srcURI] = true
 
 	dst, err := r.userRepo.FindByURI(dstURI)
+	if err == nil && dst != nil && !dst.IsLocal() {
+		// **既知のリモートの移行先は取り直してから照合する。** DB の行は actor の
+		// TTL でしか更新されないので、移行先が別名 (alsoKnownAs) を取り下げた後でも
+		// 古い値のままなら移行を受けてしまい、逆に別名を足す前に取り込まれた移行先は
+		// 正当な移行を拒み続ける。本家 processRemoteMove も updatePerson で取り直して
+		// から照合する。
+		//
+		// 取り直しに失敗したら移行を処理しない (古い値で通さない)。featured は取らず
+		// (#2684 の形の待ちを増やさないため)、chain と辿った URI を引き継ぐ。移行先も
+		// 移行していれば、その先の処理が visited で循環を止める。
+		if rerr := r.refreshActorInMove(dst, dstURI, true, chain, visited); rerr != nil {
+			slog.Warn("federation: refresh remote move destination failed",
+				"srcURI", srcURI, "dstURI", dstURI, "err", rerr)
+			return
+		}
+	}
 	if err != nil || dst == nil {
 		// ローカルユーザーは user.uri を持たない (NULL) ので URI では引けない。
 		// upstream fetchPerson と同じく、自インスタンスを指す URI は id に
@@ -450,6 +502,14 @@ func (r *Resolver) processRemoteMove(src *model.User, prevMovedAt *time.Time, vi
 		}
 	}
 
+	// 削除・凍結済みの移行先へは引き継がない。本家の fetchPerson は削除済みの行を
+	// 引かない (`isDeleted: false`)。凍結は本家は見ないが、凍結した相手へフォロワーや
+	// ブロック・ミュートを移しても使えないので、ここで打ち切る。
+	if dst.IsDeleted || dst.IsSuspended {
+		slog.Warn("federation: remote move destination is deleted or suspended",
+			"srcURI", srcURI, "dstURI", dstURI, "deleted", dst.IsDeleted, "suspended", dst.IsSuspended)
+		return
+	}
 	if !r.moveDestinationAccepts(src, dst, srcURI, dstURI) {
 		return
 	}
@@ -636,4 +696,54 @@ func (r *Resolver) fetchActor(uri string, allowCrossHost bool) (*activitypub.Per
 		return nil, ErrObjectHostMismatch
 	}
 	return &actor, nil
+}
+
+// dropUnchangedProfileFields removes from fields the user_profile columns
+// whose new value equals the one stored in p. It handles the columns the
+// actor refresh writes; fields is the map passed to UpdateProfile.
+func dropUnchangedProfileFields(p *model.UserProfile, fields map[string]any) {
+	for col, v := range fields {
+		var same bool
+		switch col {
+		case "description":
+			same = sameStringPtr(p.Description, v)
+		case "location":
+			same = sameStringPtr(p.Location, v)
+		case "birthday":
+			same = sameStringPtr(p.Birthday, v)
+		case "fields":
+			s, ok := v.(string)
+			same = ok && sameJSON(p.Fields, []byte(s))
+		case "followingVisibility":
+			same = v == string(p.FollowingVisibility)
+		case "followersVisibility":
+			same = v == string(p.FollowersVisibility)
+		}
+		if same {
+			delete(fields, col)
+		}
+	}
+}
+
+// sameStringPtr reports whether stored and the new value v (a *string) are
+// both nil or hold the same string.
+func sameStringPtr(stored *string, v any) bool {
+	next, ok := v.(*string)
+	if !ok {
+		return false
+	}
+	if stored == nil || next == nil {
+		return stored == nil && next == nil
+	}
+	return *stored == *next
+}
+
+// sameJSON reports whether a and b decode to the same JSON value. jsonb は
+// 保存の際にキーの順と空白を正規化するので、バイト列では比べない。
+func sameJSON(a, b []byte) bool {
+	var av, bv any
+	if json.Unmarshal(a, &av) != nil || json.Unmarshal(b, &bv) != nil {
+		return false
+	}
+	return reflect.DeepEqual(av, bv)
 }

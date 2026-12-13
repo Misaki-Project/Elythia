@@ -80,24 +80,24 @@ SPDX-License-Identifier: AGPL-3.0-only
 				</div>
 			</header>
 			<div :class="$style.noteContent">
-				<p v-if="appearNote.cw != null" :class="$style.cw">
+				<p v-if="$appearNote.cw != null" :class="$style.cw">
 					<Mfm
-						v-if="appearNote.cw != ''"
-						:text="appearNote.cw"
+						v-if="$appearNote.cw != ''"
+						:text="$appearNote.cw"
 						:author="appearNote.user"
 						:nyaize="'respect'"
 						:enableEmojiMenu="true"
 						:enableEmojiMenuReaction="true"
 					/>
-					<MkCwButton v-model="showContent" :text="appearNote.text" :renote="appearNote.renote" :files="appearNote.files" :poll="appearNote.poll" data-testid="note-cw-toggle"/>
+					<MkCwButton v-model="showContent" :text="$appearNote.text" :renote="appearNote.renote" :files="$appearNote.files" :poll="appearNote.poll" data-testid="note-cw-toggle"/>
 				</p>
-				<div v-show="appearNote.cw == null || showContent">
+				<div v-show="$appearNote.cw == null || showContent">
 					<span v-if="appearNote.isHidden" style="opacity: 0.5">({{ i18n.ts.private }})</span>
 					<MkA v-if="appearNote.replyId" :class="$style.noteReplyTarget" :to="`/notes/${appearNote.replyId}`"><i class="ti ti-arrow-back-up"></i></MkA>
 					<Mfm
-						v-if="appearNote.text"
+						v-if="$appearNote.text"
 						:parsedNodes="parsed"
-						:text="appearNote.text"
+						:text="$appearNote.text"
 						:author="appearNote.user"
 						:nyaize="'respect'"
 						:emojiUrls="appearNote.emojis"
@@ -113,8 +113,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 							<Mfm :text="translation.text" :author="appearNote.user" :nyaize="'respect'" :emojiUrls="appearNote.emojis" class="_selectable"/>
 						</div>
 					</div>
-					<div v-if="appearNote.files && appearNote.files.length > 0">
-						<MkMediaList ref="galleryEl" :mediaList="appearNote.files" :user="appearNote.user"/>
+					<div v-if="$appearNote.files && $appearNote.files.length > 0">
+						<MkMediaList ref="galleryEl" :mediaList="$appearNote.files" :user="appearNote.user"/>
 					</div>
 					<MkPoll
 						v-if="appearNote.poll"
@@ -133,7 +133,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 							:url="url"
 							:compact="true"
 							:detail="true"
-							:revealed="appearNote.cw == null || showContent"
+							:revealed="$appearNote.cw == null || showContent"
 							:source="{ kind: 'note', noteId: appearNote.id }"
 							style="margin-top: 6px;"
 						/>
@@ -155,6 +155,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 						<i v-else-if="appearNote.visibility === 'specified'" ref="specified" class="ti ti-mail"></i>
 						<span style="margin-left: 0.3em;">{{ i18n.ts._visibility[appearNote.visibility] }}</span>
 					</span>
+					<MkNoteEditedAt :updatedAt="$appearNote.updatedAt" detail style="margin-left: 0.5em;"/>
 				</div>
 				<MkReactionsViewer
 					v-if="appearNote.reactionAcceptance !== 'likeOnly'"
@@ -211,7 +212,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<MkNoteSub v-for="note in replies" :key="note.id" :note="note" :class="$style.reply" :detail="true"/>
 			</div>
 			<div v-else-if="tab === 'renotes'" :class="$style.tab_renotes">
-				<MkPagination :paginator="renotesPaginator" :forceDisableInfiniteScroll="true">
+				<MkPagination :paginator="renotesPaginator" :pullToRefresh="false" :forceDisableInfiniteScroll="true">
 					<template #default="{ items }">
 						<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); grid-gap: 12px;">
 							<MkA v-for="item in items" :key="item.id" :to="userPage(item.user)">
@@ -228,7 +229,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 						<span style="margin-left: 4px;">{{ $appearNote.reactions[reaction] }}</span>
 					</button>
 				</div>
-				<MkPagination v-if="reactionTabType" :key="reactionTabType" :paginator="reactionsPaginator" :forceDisableInfiniteScroll="true">
+				<MkPagination v-if="reactionTabType" :key="reactionTabType" :paginator="reactionsPaginator" :pullToRefresh="false" :forceDisableInfiniteScroll="true">
 					<template #default="{ items }">
 						<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); grid-gap: 12px;">
 							<MkA v-for="item in items" :key="item.id" :to="userPage(item.user)">
@@ -271,6 +272,7 @@ import type { Keymap } from '@/utility/hotkey.js';
 import MkNoteSub from '@/components/MkNoteSub.vue';
 import MkNoteSimple from '@/components/MkNoteSimple.vue';
 import MkReactionsViewer from '@/components/MkReactionsViewer.vue';
+import MkNoteEditedAt from '@/components/MkNoteEditedAt.vue';
 import MkMediaList from '@/components/MkMediaList.vue';
 import MkCwButton from '@/components/MkCwButton.vue';
 import MkPoll from '@/components/MkPoll.vue';
@@ -410,7 +412,7 @@ const keymap = {
 		galleryEl.value?.openGallery();
 	},
 	'v|enter': () => {
-		if (appearNote.cw != null) {
+		if ($appearNote.cw != null) {
 			showContent.value = !showContent.value;
 		}
 	},

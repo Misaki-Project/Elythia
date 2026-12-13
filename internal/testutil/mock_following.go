@@ -488,10 +488,16 @@ func (m *MockFollowingRepository) ListFollowingByBirthday(followerID string, beg
 		}
 		out = append(out, model.FollowingBirthday{FolloweeID: f.FolloweeID, Birthday: bd})
 	}
+	// 年をまたぐ範囲では、年内 (begin 以降) を先に並べる (repository と同じ並び)。
+	key := func(bd string) int {
+		mmdd := (int(bd[5]-'0')*10+int(bd[6]-'0'))*100 + int(bd[8]-'0')*10 + int(bd[9]-'0')
+		if wrap && mmdd < beginMMDD {
+			mmdd += 10000
+		}
+		return mmdd
+	}
 	sort.Slice(out, func(i, j int) bool {
-		a := out[i].Birthday[5:7] + out[i].Birthday[8:10]
-		b := out[j].Birthday[5:7] + out[j].Birthday[8:10]
-		return a < b
+		return key(out[i].Birthday) < key(out[j].Birthday)
 	})
 	if offset >= len(out) {
 		return nil, nil
@@ -520,6 +526,10 @@ func applyFollowingFields(f *model.Following, fields map[string]any) {
 		case "withReplies":
 			if b, ok := v.(bool); ok {
 				f.WithReplies = b
+			}
+		case "requestId":
+			if s, ok := v.(string); ok {
+				f.RequestID = &s
 			}
 		}
 	}
@@ -560,6 +570,18 @@ func (m *MockFollowRequestRepository) FindByPair(followerID, followeeID string) 
 		}
 	}
 	return nil, ErrNotFound
+}
+
+func (m *MockFollowRequestRepository) UpdateRequestID(followerID, followeeID string, requestID *string) error {
+	if r, err := m.FindByPair(followerID, followeeID); err == nil {
+		if requestID == nil {
+			r.RequestID = nil
+		} else {
+			v := *requestID
+			r.RequestID = &v
+		}
+	}
+	return nil
 }
 
 func (m *MockFollowRequestRepository) Exists(followerID, followeeID string) (bool, error) {

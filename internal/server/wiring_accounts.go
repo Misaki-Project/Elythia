@@ -28,6 +28,7 @@ import (
 	"github.com/elythia-network/elythia/internal/misc/id"
 	miscsmtp "github.com/elythia-network/elythia/internal/misc/smtp"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/safehttp"
 	"github.com/elythia-network/elythia/internal/stream"
 )
 
@@ -65,7 +66,6 @@ type accountsDeps struct {
 	chatRepo                   repository.ChatRepository
 	clipFavoriteRepo           repository.ClipFavoriteRepository
 	userListFavoriteRepo       repository.UserListFavoriteRepository
-	channelNoteUnreadRepo      repository.ChannelNoteUnreadRepository
 	antennaNoteUnreadRepo      repository.AntennaNoteUnreadRepository
 	signinRepo                 repository.SigninRepository
 	avatarDecorationRepo       repository.AvatarDecorationRepository
@@ -140,7 +140,6 @@ func (s *Server) wireAccounts(d accountsDeps) (*corefederation.RemoteStatsFetche
 	chatRepo := d.chatRepo
 	clipFavoriteRepo := d.clipFavoriteRepo
 	userListFavoriteRepo := d.userListFavoriteRepo
-	channelNoteUnreadRepo := d.channelNoteUnreadRepo
 	antennaNoteUnreadRepo := d.antennaNoteUnreadRepo
 	signinRepo := d.signinRepo
 	avatarDecorationRepo := d.avatarDecorationRepo
@@ -210,6 +209,8 @@ func (s *Server) wireAccounts(d accountsDeps) (*corefederation.RemoteStatsFetche
 	// `/api/users/show` から呼ばれるので、放っておくと defederate した相手に
 	// 「誰をいつ見たか」が漏れる。判定は構築子の必須の引数で渡す (#3823)。
 	remoteStatsFetcher := corefederation.NewRemoteStatsFetcher(s.config.AllowedPrivateNetworks, s.config.UserAgent, instanceService.CanFetchOptionalRemoteData, s.outboundOpts()...)
+	// 共有の Transport で送り、要求を数える (#3591、#4303)。
+	remoteStatsFetcher.SetTransport(s.outboundRoundTripperFor(safehttp.PurposeFetch))
 	// フォローしてきたリモートの人のアカウントの作成日時を、Misskey 系の相手
 	// なら `/api/users/show` から埋める (#3465)。統計と同じ fetcher を使うので、
 	// 待ち時間の上限・キャッシュ・SSRF 対策・連合を切った相手の扱いが揃う。
@@ -242,8 +243,8 @@ func (s *Server) wireAccounts(d accountsDeps) (*corefederation.RemoteStatsFetche
 	iHandler.SetServerURL(s.config.URL)
 	// i/update-email の verifymail / truemail SaaS 呼び出しも SSRF-safe
 	// transport + forward proxy 経由にする (#638)。
-	iHandler.SetEmailValidationClient(s.outboundClient(10 * time.Second))
-	iHandler.SetVerifyLinkClient(s.outboundClient(10 * time.Second)) // #1786: rel=me link 検証
+	iHandler.SetEmailValidationClient(s.outboundClient(safehttp.PurposeOther, 10*time.Second))
+	iHandler.SetVerifyLinkClient(s.outboundClient(safehttp.PurposeOther, 10*time.Second)) // #1786: rel=me link 検証
 	// SMTP メール送信を i/update-email 用に注入する。meta の SMTP 設定に従い、
 	// SenderFromMeta が closure 内で per-call 再 Fetch するため admin UI の
 	// 設定変更は即座に反映される (#1112)。smtpSecure 反映は #1111。
@@ -274,7 +275,7 @@ func (s *Server) wireAccounts(d accountsDeps) (*corefederation.RemoteStatsFetche
 	// relationship queue (#2403) に載るので AP 配送を詰まらせない。
 	accountMover.SetFollowQueue(s.queueClient)
 	// proxy account はリスト購読のため機械的に follow しているだけなので
-	// 引き継ぎ対象から外す。newProxyAccountResolver は username を返す別用途の
+	// 引き継ぎ対象から外す。newProxyAccountNames は username を返す別用途の
 	// resolver なので、ここでは user id を引く専用のもの (moveSystemAccountRepo) を渡す。
 	accountMover.SetProxyAccountResolver(func() (string, bool) {
 		sa, err := moveSystemAccountRepo.FindByType("proxy")
@@ -303,7 +304,6 @@ func (s *Server) wireAccounts(d accountsDeps) (*corefederation.RemoteStatsFetche
 	iHandler.SetChatRepo(chatRepo)
 	// Phase 7-2 follow-up (#271)
 	iHandler.SetAntennaUnreadRepo(antennaNoteUnreadRepo)
-	iHandler.SetChannelUnreadRepo(channelNoteUnreadRepo)
 	iHandler.SetMeUnreadFlagsReader(repository.NewMeUnreadFlagsRepository(s.db)) // #3608: 未読の真偽値 (note_unread を含む) を 1 文で引く
 	// Phase 7-3 (#245): pinnedNoteIds / pinnedNotes / pinnedPageId / pinnedPage
 	iHandler.SetPiningRepo(piningRepo)

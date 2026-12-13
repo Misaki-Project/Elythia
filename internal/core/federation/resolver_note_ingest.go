@@ -139,6 +139,10 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 	if u := remoteNoteURL(noteURI, apNote.URL.String()); u != "" {
 		note.URL = &u
 	}
+	// 取り込む前に編集されていたノートは、編集日時も持つ (#4318)。
+	if t, ok := r.noteEditedAt(apNote.Updated.String(), note.ID); ok {
+		note.UpdatedAt = &t
+	}
 	// #2106 N14: silenced instance (meta.silencedHosts) の remote public note は home に
 	// 降格する (upstream NoteCreateService.ts:491-495 の inSilencedInstance 降格)。public
 	// timeline / 連合 broadcast から外す admin moderation 機能。silencedChecker 未配線時は
@@ -282,6 +286,30 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 			replyTarget = nil
 		}
 		if replyTarget != nil {
+			// **送り手から見えないローカルの返信先は、無いものとして扱い、ノートごと
+			// 取り込まない** (本家 ApNoteService の inReplyTo と同じ)。返信を受けると、
+			// 見られないはずのノートの返信の数・スレッド・返信の通知に載ってしまう。
+			// replyTarget を nil にして返信でないノートとして保存すると、URI が DB に
+			// 入って以後の取り直しでも返信として繋がらないので、恒久の拒否で捨てる。
+			// localOnly も、本家と同じく見えないものとして扱う (inbox 以外の取得の
+			// 経路でも同じ結果にする)。投票 (inReplyTo + name) もこの判定を先に通る
+			// (本家と同じ順)。リモートの返信先の公開範囲は配送元が決めるので、ここでは
+			// 見ない (本家と同じ)。参照の記録 (RequireInboundLocalNote) より前に見て、
+			// 拒否するノートのために記録を書かない。
+			if replyTarget.UserHost == nil {
+				visible, err := r.replyTargetVisible(actor, replyTarget)
+				if err != nil {
+					// **フォロー関係を引けない障害を「見えない」に倒さない** (#3121 と
+					// 同じ考え)。倒すと正当な返信を恒久の拒否で失う。再試行させる。
+					if chain != nil && chain.inboundLocalReferences {
+						return nil, false, fmt.Errorf("%w: ingest note: check reply target visibility: %w", ErrInboundLocalReferenceFailure, err)
+					}
+					return nil, false, fmt.Errorf("ingest note: check reply target visibility: %w", err)
+				}
+				if !visible {
+					return nil, false, fmt.Errorf("ingest note: %w", ErrReplyTargetNotVisible)
+				}
+			}
 			if chain != nil && chain.inboundLocalReferences {
 				if err := r.RequireInboundLocalNote(replyTarget, chain.inboundSourceHost); err != nil {
 					return nil, false, fmt.Errorf("ingest note: validate reply target: %w", err)
@@ -429,9 +457,13 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 	if quoteErr != nil {
 		return nil, false, fmt.Errorf("ingest note: validate quote target: %w", quoteErr)
 	}
+	// ローカルの localOnly のノートも引用先にしない (本家 ApNoteService と同じ)。
+	// inbox の連鎖では resolveQuoteURI が先に拒否するが、ap/show などの取得の
+	// 経路では引用が繋がってしまうため。
 	if quoted != nil &&
 		(quoted.Visibility == model.NoteVisibilityFollowers ||
-			quoted.Visibility == model.NoteVisibilitySpecified) {
+			quoted.Visibility == model.NoteVisibilitySpecified ||
+			(quoted.UserHost == nil && quoted.LocalOnly)) {
 		quoted = nil
 	}
 	if quoted != nil && quoted.ID != note.ID {

@@ -198,6 +198,11 @@ const (
 	// {plugin, action, target, reason, details}。plugin は本体が入れるので、
 	// 別のプラグインの名前を騙れない。
 	LogPluginAction LogType = "pluginAction"
+	// モデレーターが admin/show-user-notes で利用者の投稿を調べた (#3424)。
+	// info は UserInfo(対象) の {userId, userUsername, userHost}。対象からのブロックを
+	// 越えて読む経路なので、誰がいつ誰の投稿を見たかを残す。同じ調べる人と対象の組は
+	// 10 分に 1 回 (Service.LogUnlessRecent)。
+	LogViewUserNotes LogType = "viewUserNotes"
 )
 
 // UserInfo builds the standard {userId, userUsername, userHost} info

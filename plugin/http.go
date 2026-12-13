@@ -19,7 +19,8 @@ import (
 //   - 権限。Router は認証の有無しか見ない。管理用のルートを張っただけでは
 //     誰でも叩けるので、ハンドラの先頭で IsModerator などを確認すること。
 //   - レート制限。本体の per-endpoint テーブルはプラグインのパスを持たない
-//     ので、**登録したルートには上限が掛からない**。重い処理や外部への
+//     ので、**登録したルートには一律の既定の上限 (PluginRouteDefaultLimit)
+//     しか掛からず、ルートごとに変えられない**。重い処理や外部への
 //     問い合わせを含むなら、自前で間隔を空けるか結果を持つこと。
 type Router interface {
 	// GET registers a handler. path is relative to the plugin's namespace and
@@ -88,7 +89,9 @@ type Request interface {
 	// Bind decodes the JSON request body into v.
 	Bind(v any) error
 
-	// BindStrict decodes one JSON value, rejecting unknown fields and trailing values.
+	// BindStrict decodes one JSON value, rejecting unknown fields and trailing
+	// values. An empty body is an error. The top-level access token "i" that
+	// the frontend puts in every request body is ignored.
 	BindStrict(v any) error
 
 	// Param returns a path parameter (e.g. ":id").
@@ -117,7 +120,8 @@ type Request interface {
 }
 
 // BindStrict decodes exactly one JSON value from req's body, rejecting unknown
-// fields and trailing values. It is the function form of [Request.BindStrict].
+// fields and trailing values. The top-level access token "i" is ignored. It is
+// the function form of [Request.BindStrict].
 func BindStrict(req Request, v any) error {
 	return req.BindStrict(v)
 }
@@ -130,26 +134,36 @@ type CheckedRolePolicyRequest interface {
 	CheckedRolePolicies(keys ...string) (map[string]any, error)
 }
 
-// InternalCallerRequest is an optional request extension reporting which
-// plugin dispatched the request in-process through [Context.API].
+// InternalCallerRequest is an optional request extension that reports which
+// plugin called the route in-process through [API]. Use [InternalCaller]
+// rather than asserting it directly.
 type InternalCallerRequest interface {
 	Request
 	InternalCaller() (name string, ok bool)
 }
 
-// InternalCaller reports the name of the plugin that dispatched req in-process
-// through [Context.API]. ok is false for requests that arrived over the network
-// and for hosts that do not implement [InternalCallerRequest].
+// InternalCaller returns the name of the plugin that called req's route
+// in-process through [API]. ok is false for requests from the network, for
+// in-process calls made by the host itself, and when the host does not support
+// the extension.
 //
-// プラグイン間でだけ使わせたい内部ルートは、これで呼び出し元を確かめる。
-// 名前はプロセス内の呼び出しにだけ本体が載せるもので、ヘッダーなど外から
-// 届く値では偽装できない。
+// The name cannot be forged by an external request. It tells cooperating
+// plugins apart; it does not isolate plugins running in the same process. It
+// identifies the calling plugin only; a call made with [API.AsUser] still carries that user's
+// identity, which must be authorized separately.
+//
+// 外部から来たリクエストでは必ず ok=false になる。名前は「どのプラグインが
+// 呼んだか」だけを表し、利用者の認可の代わりにはならない。
 func InternalCaller(req Request) (name string, ok bool) {
-	r, isCaller := req.(InternalCallerRequest)
-	if !isCaller {
+	r, ok := req.(InternalCallerRequest)
+	if !ok {
 		return "", false
 	}
-	return r.InternalCaller()
+	name, ok = r.InternalCaller()
+	if !ok || name == "" {
+		return "", false
+	}
+	return name, true
 }
 
 // StatusError lets a handler choose the HTTP status of an error response.

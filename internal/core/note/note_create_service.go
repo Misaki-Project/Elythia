@@ -158,8 +158,8 @@ type ChannelHook interface {
 	// error aborts the note creation.
 	EnsureChannelExists(channelID string) error
 	// OnNotePosted is called after the note row has been persisted. noteID
-	// / authorID are passed so the hook can fan out per-follower unread
-	// tracking (hasUnreadChannel) while skipping self-posts.
+	// / authorID are passed so the hook can count the author into the
+	// channel's usersCount on their first post.
 	OnNotePosted(channelID, noteID, authorID string)
 }
 
@@ -196,7 +196,7 @@ type ChartHook interface {
 }
 
 // HashtagHook is invoked after a note has been persisted so the hashtag
-// subsystem can record mentionedUsersCount / mentionedUserIds (#680)。
+// subsystem can record mentionedUsersCount and its users (hashtag_user) (#680, #4333)。
 // 各 tag に対して per-user dedup された upsert を実行する。失敗は best-effort
 // で握り潰す (note 作成自体は成功扱い)。
 //
@@ -271,6 +271,8 @@ type CreateService struct {
 	indexHook           IndexHook
 	chartHook           ChartHook
 	hashtagHook         HashtagHook
+	noteEventPub        NoteEventPublisher
+	editFederationHook  EditFederationHook
 	webhookHook         WebhookHook
 	noteEventsHook      NoteEventsHook
 	mainStreamPublisher MainStreamPublisher
@@ -684,6 +686,13 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 			return nil, ErrRenoteTargetNotFound
 		}
 		t := renoteTarget
+		// 退会したローカルの利用者のノートは、無いノートと同じに扱う (#4385)。
+		// 行が残るので、ここで止めないと引用した投稿の応答 (createdNote.renote) に
+		// 本文が入り、連合にも配られる。本家ではノートが消えているので同じ
+		// エラーになる。
+		if authorDeletedLocally(t) {
+			return nil, ErrRenoteTargetNotFound
+		}
 		// 可視性チェックを先に行う (Devin review #270 — 情報漏洩防止)。
 		if !CanSeeNote(in.User, t, s.followingRepo) {
 			return nil, ErrCannotRenoteInvisibleNote
@@ -758,6 +767,10 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 			return nil, ErrReplyTargetNotFound
 		}
 		t := replyTarget
+		// 退会したローカルの利用者のノートへの返信も、無いノートと同じに扱う (#4385)。
+		if authorDeletedLocally(t) {
+			return nil, ErrReplyTargetNotFound
+		}
 		// 可視性チェックを先に行う。FindByIDWithUserは無条件に行を返すため、
 		// 不可視noteに対して別error (pure renote 等) を返すと「対象noteが
 		// 何であるか」を攻撃者が推測できる情報漏洩になる。Devin review #270。
@@ -2165,4 +2178,11 @@ func (s *CreateService) materializeIfMissing(noteID string, lookupErr error) boo
 	}
 	_, err := s.materializer.EnsureNote(context.Background(), noteID)
 	return err == nil
+}
+
+// authorDeletedLocally reports whether n was written by a local user who
+// deleted their account and whose row was kept (canPurgeAccount=false).
+// relation が未取得 (nil) の author は退会していないものとして扱う。
+func authorDeletedLocally(n *model.Note) bool {
+	return n != nil && n.User != nil && n.User.IsDeleted && n.User.IsLocal()
 }

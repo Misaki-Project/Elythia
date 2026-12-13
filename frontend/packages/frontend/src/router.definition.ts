@@ -455,6 +455,21 @@ export const ROUTE_DEF = [{
 		name: 'federation',
 		component: page(() => import('@/pages/admin/federation.vue')),
 	}, {
+		// Elythia: 連合の失敗の記録 (#4420)。モデレーター以上。利用者の画面・サーバーの画面から
+		// 絞り込んで開けるよう、条件を query で受ける (#4421)。nirax は query の値を
+		// URLSearchParams の後にもう一度 decodeURIComponent するので、`%` を含む actor の URI は
+		// 元の値に戻らない。actor は `@user@host` で渡す。
+		path: '/federation-errors',
+		name: 'federation-errors',
+		component: page(() => import('@/pages/admin/federation-errors.vue')),
+		query: {
+			host: 'host',
+			actor: 'actor',
+			userId: 'userId',
+			direction: 'direction',
+			reason: 'reason',
+		},
+	}, {
 		path: '/announcements',
 		name: 'announcements',
 		component: page(() => import('@/pages/admin/announcements.vue')),
@@ -487,6 +502,16 @@ export const ROUTE_DEF = [{
 		path: '/backups',
 		name: 'backups',
 		component: page(() => import('@/pages/admin/backups.vue')),
+	}, {
+		// Elythia: 外向きの通信の経路の状態と件数 (#4358)。管理者だけ
+		path: '/outbound',
+		name: 'outbound',
+		component: page(() => import('@/pages/admin/outbound.vue')),
+	}, {
+		// Elythia: アクセストークンの棚卸し (#3065)。管理者だけ
+		path: '/access-tokens',
+		name: 'access-tokens',
+		component: page(() => import('@/pages/admin/access-tokens.vue')),
 	}, {
 		// mk-go: 承認制の登録の審査 (#2555)
 		path: '/signup-applications',

@@ -814,13 +814,18 @@ func TestFollowingRepository_ListFollowingByBirthday(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, fe1.ID, rows[0].FolloweeID)
 
-	// 範囲 (年跨ぎ): 12/25..1/5 → fe2, fe3 (mmdd 昇順なので 103, 1230)。
+	// 範囲 (年跨ぎ): 12/25..1/5 → 年内の fe2 (1230) が先、翌年の fe3 (0103) が後
+	// (本家 2026.12.0 #18240)。mmdd の昇順だけだと 0103 が先に来る。
 	rows2, err := repo.ListFollowingByBirthday(me.ID, 1225, 105, 10, 0)
 	require.NoError(t, err)
 	require.Len(t, rows2, 2)
-	// mmdd ASC なので fe3 (0103) が先、fe2 (1230) が後。
-	assert.Equal(t, fe3.ID, rows2[0].FolloweeID)
-	assert.Equal(t, fe2.ID, rows2[1].FolloweeID)
+	assert.Equal(t, fe2.ID, rows2[0].FolloweeID)
+	assert.Equal(t, fe3.ID, rows2[1].FolloweeID)
+	// offset も同じ並びで進む。
+	rows2b, err := repo.ListFollowingByBirthday(me.ID, 1225, 105, 1, 1)
+	require.NoError(t, err)
+	require.Len(t, rows2b, 1)
+	assert.Equal(t, fe3.ID, rows2b[0].FolloweeID)
 
 	// 範囲 (正常): 1/1..6/30 → fe1 (05-10), fe3 (01-03)。
 	rows3, err := repo.ListFollowingByBirthday(me.ID, 101, 630, 10, 0)
@@ -990,6 +995,33 @@ func TestFollowingRepository_UpdateRelation(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, found.FollowerHost)
 	assert.Equal(t, newHost, *found.FollowerHost)
+}
+
+// following."requestId" (migration 000148、本家 2026.11.1 の #18163) を作るときに書き、
+// 差し替えられる。
+func TestFollowingRepository_RequestID(t *testing.T) {
+	repo := NewFollowingRepository(testDB)
+	u1 := insertTestUser(t, "frq_u1", "frq_u1")
+	u2 := insertTestUser(t, "frq_u2", "frq_u2")
+	defer cleanupUser(t, u1.ID)
+	defer cleanupUser(t, u2.ID)
+
+	first := "https://remote.example/follows/1"
+	f := &model.Following{ID: "frq_1", FollowerID: u1.ID, FolloweeID: u2.ID, RequestID: &first}
+	require.NoError(t, repo.Create(f))
+	defer testDB.Exec(`DELETE FROM "following" WHERE id = ?`, f.ID)
+
+	found, err := repo.FindByPair(u1.ID, u2.ID)
+	require.NoError(t, err)
+	require.NotNil(t, found.RequestID)
+	assert.Equal(t, first, *found.RequestID)
+
+	second := "https://remote.example/follows/2"
+	require.NoError(t, repo.UpdateRelation(u1.ID, u2.ID, map[string]any{"requestId": second}))
+	found, err = repo.FindByPair(u1.ID, u2.ID)
+	require.NoError(t, err)
+	require.NotNil(t, found.RequestID)
+	assert.Equal(t, second, *found.RequestID)
 }
 
 func TestFollowingRepository_UpdateAllByFollower(t *testing.T) {

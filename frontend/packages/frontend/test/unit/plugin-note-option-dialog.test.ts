@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-// プラグインの指定のダイアログが、編集中の値の説明をクリアの横に出すこと (#67)。
+// プラグインの指定のダイアログが、編集中の値の説明をクリアの横に出すこと (#4405)。
 
 import { afterEach, describe, expect, test } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/vue';

@@ -640,6 +640,8 @@ func TestShow_FiltersInvalidNotifiers(t *testing.T) {
 	userRepo.Users["good"] = &model.User{ID: "good", Username: "good"}
 	userRepo.Users["mutedU"] = &model.User{ID: "mutedU", Username: "mutedu"}
 	userRepo.Users["suspendedU"] = &model.User{ID: "suspendedU", Username: "susp", IsSuspended: true}
+	// 退会したローカルの利用者は、凍結の印が無くても落とす (#4385)。
+	userRepo.Users["deletedU"] = &model.User{ID: "deletedU", Username: "gone", IsDeleted: true}
 	userRepo.Users["instU"] = &model.User{ID: "instU", Username: "inst", Host: &mutedHost}
 	// alice が mutedU を mute / muted.example を instance-mute している。
 	require.NoError(t, mutingRepo.Create(&model.Muting{ID: "mu1", MuterID: "alice", MuteeID: "mutedU"}))
@@ -649,7 +651,7 @@ func TestShow_FiltersInvalidNotifiers(t *testing.T) {
 	h.SetMutingRepo(mutingRepo)
 
 	ctx := context.Background()
-	for _, nid := range []string{"good", "mutedU", "suspendedU", "instU"} {
+	for _, nid := range []string{"good", "mutedU", "suspendedU", "deletedU", "instU"} {
 		_, err := svc.Create(ctx, notification.CreateInput{NotifieeID: "alice", NotifierID: nid, Type: notification.TypeReaction, Reaction: "👍"})
 		require.NoError(t, err)
 	}
@@ -677,6 +679,7 @@ func TestShow_FiltersInvalidNotifiers(t *testing.T) {
 	assert.True(t, systemSeen, "notifier 無しの system 通知は残る")
 	assert.False(t, notifiers["mutedU"], "mute 済 notifier は落とす")
 	assert.False(t, notifiers["suspendedU"], "suspended notifier は落とす")
+	assert.False(t, notifiers["deletedU"], "退会したローカルの notifier は落とす")
 	assert.False(t, notifiers["instU"], "muted-instance notifier は落とす")
 }
 
@@ -821,6 +824,11 @@ func (c *countingNotifNoteRepo) FindManyByIDsWithUser(ids []string) ([]*model.No
 	return c.MockNoteRepository.FindManyByIDsWithUser(ids)
 }
 
+func (c *countingNotifNoteRepo) FindManyByIDsWithKnownUsers(ids []string, known map[string]*model.User) ([]*model.Note, error) {
+	c.findManyByIDsWithUserCalls++
+	return c.MockNoteRepository.FindManyByIDsWithKnownUsers(ids, known)
+}
+
 // 通知 5 件 (異なる notifier / note) を返すケースで、user と note が batch
 // 1 回ずつだけ DB に問い合わされ、per-row FindByID 経路が使われていないこと
 // を担保する (#515 N+1 解消)。
@@ -862,12 +870,12 @@ func TestShow_BatchFetchesNotifierAndNote(t *testing.T) {
 		"per-row userRepo.FindByID must not be called (N+1 must be eliminated)")
 	assert.Equal(t, 1, userRepo.findManyByIDsCalls,
 		"userRepo.FindManyByIDs should be called exactly once per request")
-	assert.Equal(t, 5, userRepo.findManyByIDsCallSize,
-		"all 5 notifier IDs should be coalesced into a single batch")
+	assert.Equal(t, 6, userRepo.findManyByIDsCallSize,
+		"all 5 notifier IDs and the viewer should be coalesced into a single batch")
 	assert.Equal(t, 0, noteRepo.findByIDWithRelationsCalls,
 		"per-row noteRepo.FindByIDWithRelations must not be called")
 	assert.Equal(t, 1, noteRepo.findManyByIDsWithUserCalls,
-		"noteRepo.FindManyByIDsWithUser should be called exactly once per request")
+		"the note batch (FindManyByIDsWithUser / FindManyByIDsWithKnownUsers) should be called exactly once per request")
 
 	// Devin #516 INFO-3: batch fetch しても resolved user / note が response
 	// に正しく入ることを self-contained で担保する。
@@ -1536,4 +1544,68 @@ func TestCollectNotificationsWithDropped_ExplicitEmptyIncludeTypesReturnsNothing
 		ListRequest{Limit: &limit, IncludeTypes: nil}, false)
 	require.NoError(t, err)
 	assert.Len(t, all, 1, "nil includeTypes must not filter")
+}
+
+// A notification whose note quotes or replies to a note kept after its local
+// author deleted their account is dropped, though the sender is active
+// (#4385). With a physical delete the quote and the reply were removed too.
+func TestShow_DropsNoteEmbeddingDeletedLocalAuthor(t *testing.T) {
+	h, svc := newTestHandler(t)
+	userRepo := testutil.NewMockUserRepository()
+	noteRepo := testutil.NewMockNoteRepository()
+	bob := &model.User{ID: "bob", Username: "bobuser"}
+	gone := &model.User{ID: "gone", Username: "gone", IsDeleted: true}
+	userRepo.Users["bob"] = bob
+	kept := &model.Note{ID: "kept", UserID: "gone", Visibility: "public", User: gone}
+	noteRepo.Notes["kept"] = kept
+	noteRepo.Notes["quote"] = &model.Note{ID: "quote", UserID: "bob", Visibility: "public", User: bob, RenoteID: &kept.ID, Renote: kept}
+	noteRepo.Notes["reply"] = &model.Note{ID: "reply", UserID: "bob", Visibility: "public", User: bob, ReplyID: &kept.ID, Reply: kept}
+	noteRepo.Notes["plain"] = &model.Note{ID: "plain", UserID: "bob", Visibility: "public", User: bob}
+	h.SetRepos(userRepo, noteRepo)
+	h.SetQueryService(corenote.NewQueryService(noteRepo, testutil.NewMockFollowingRepository()))
+
+	ctx := context.Background()
+	for _, in := range []notification.CreateInput{
+		{NotifieeID: "alice", NotifierID: "bob", Type: notification.TypeQuote, NoteID: "quote"},
+		{NotifieeID: "alice", NotifierID: "bob", Type: notification.TypeReply, NoteID: "reply"},
+		{NotifieeID: "alice", NotifierID: "bob", Type: notification.TypeMention, NoteID: "plain"},
+	} {
+		_, err := svc.Create(ctx, in)
+		require.NoError(t, err)
+	}
+
+	c, rec := newJSONRequest(t, "/api/i/notifications", `{}`)
+	setAuth(c, &model.User{ID: "alice"})
+	require.NoError(t, h.Show(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var resp []map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp, 1)
+	assert.Equal(t, "mention", resp[0]["type"])
+	assert.NotContains(t, rec.Body.String(), `"kept"`)
+}
+
+// With no mutes, the shortcut that skips the notifier filter must still see a
+// local sender who deleted their account (#4385).
+func TestShow_DropsDeletedLocalNotifierWithoutMutes(t *testing.T) {
+	h, svc := newTestHandler(t)
+	userRepo := testutil.NewMockUserRepository()
+	userRepo.Users["gone"] = &model.User{ID: "gone", Username: "gone", IsDeleted: true}
+	userRepo.Users["bob"] = &model.User{ID: "bob", Username: "bobuser"}
+	h.SetRepos(userRepo, testutil.NewMockNoteRepository())
+
+	ctx := context.Background()
+	for _, notifier := range []string{"gone", "bob"} {
+		_, err := svc.Create(ctx, notification.CreateInput{NotifieeID: "alice", NotifierID: notifier, Type: notification.TypeFollow})
+		require.NoError(t, err)
+	}
+
+	c, rec := newJSONRequest(t, "/api/i/notifications", `{}`)
+	setAuth(c, &model.User{ID: "alice"})
+	require.NoError(t, h.Show(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var resp []map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp, 1)
+	assert.Equal(t, "bob", resp[0]["userId"])
 }

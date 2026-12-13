@@ -387,6 +387,55 @@ func TestIsRelayActor(t *testing.T) {
 		assert.True(t, svc.IsRelayActor(&model.User{ID: "u4", Inbox: &other, SharedInbox: &shared}),
 			"actor.SharedInbox が登録済み relay の Inbox と一致 → true")
 	})
+
+	// 本家 2026.12.0 の isRelayActor と同じく、ホスト名の大文字小文字と既定の
+	// ポートの違いは同じ inbox として扱う (#18241)。パスの違いは別の inbox。
+	t.Run("actor_inbox_spelled_differently", func(t *testing.T) {
+		inbox := "https://Relay.Example:443/inbox"
+		assert.True(t, svc.IsRelayActor(&model.User{ID: "u5", Inbox: &inbox}))
+		shared := "https://RELAY.example/inbox"
+		other := "https://relay.example/users/relay/inbox"
+		assert.True(t, svc.IsRelayActor(&model.User{ID: "u6", Inbox: &other, SharedInbox: &shared}))
+		path := "https://relay.example/Inbox"
+		assert.False(t, svc.IsRelayActor(&model.User{ID: "u7", Inbox: &path}))
+	})
+}
+
+// RelayIDOf はどのリレーかを返す (#3059)。inbox と sharedInbox のどちらで一致しても、
+// 一致したリレーの ID を返す。accepted でないリレーは数えない。
+func TestRelayIDOf(t *testing.T) {
+	svc, repo, _, _ := newService(t)
+	require.NoError(t, repo.Create(&model.Relay{ID: "r1", Inbox: "https://relay1.example/inbox", Status: relay.StatusAccepted}))
+	require.NoError(t, repo.Create(&model.Relay{ID: "r2", Inbox: "https://relay2.example/inbox", Status: relay.StatusAccepted}))
+	require.NoError(t, repo.Create(&model.Relay{ID: "r3", Inbox: "https://relay3.example/inbox", Status: relay.StatusRequesting}))
+	str := func(s string) *string { return &s }
+
+	id, ok := svc.RelayIDOf(&model.User{ID: "u1", Inbox: str("https://relay2.example/inbox")})
+	assert.True(t, ok)
+	assert.Equal(t, "r2", id)
+	id, ok = svc.RelayIDOf(&model.User{ID: "u2", Inbox: str("https://relay1.example/actor/inbox"), SharedInbox: str("https://relay1.example/inbox")})
+	assert.True(t, ok)
+	assert.Equal(t, "r1", id)
+	_, ok = svc.RelayIDOf(&model.User{ID: "u3", Inbox: str("https://relay3.example/inbox")})
+	assert.False(t, ok, "accepted でないリレーは数えない")
+	_, ok = svc.RelayIDOf(nil)
+	assert.False(t, ok)
+}
+
+// 購読が承認されたときだけ、承認の hook を呼ぶ (#3059)。拒否されたときと、
+// requesting でない行への遅れた Accept では呼ばない。
+func TestSetAcceptedHook(t *testing.T) {
+	svc, repo, _, _ := newService(t)
+	var got []string
+	svc.SetAcceptedHook(func(id string) { got = append(got, id) })
+	require.NoError(t, repo.Create(&model.Relay{ID: "r1", Inbox: "https://relay1.example/inbox", Status: relay.StatusRequesting}))
+	require.NoError(t, repo.Create(&model.Relay{ID: "r2", Inbox: "https://relay2.example/inbox", Status: relay.StatusRequesting}))
+	ctx := context.Background()
+
+	require.NoError(t, svc.MarkAccepted(ctx, "r1"))
+	require.NoError(t, svc.MarkAccepted(ctx, "r1"))
+	require.NoError(t, svc.MarkRejected(ctx, "r2"))
+	assert.Equal(t, []string{"r1"}, got)
 }
 
 // stubLdSigner records its inputs and attaches a marker signature.

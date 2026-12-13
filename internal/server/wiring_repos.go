@@ -70,7 +70,6 @@ type repos struct {
 	retention            repository.RetentionAggregationRepository
 	promoRead            repository.PromoReadRepository
 	hashtag              repository.HashtagRepository
-	channelNoteUnread    repository.ChannelNoteUnreadRepository
 	antennaNoteUnread    repository.AntennaNoteUnreadRepository
 	chunkedUploadSession repository.ChunkedUploadSessionRepository
 	publickey            repository.UserPublickeyRepository
@@ -103,7 +102,8 @@ type repos struct {
 	gallery              repository.GalleryRepository
 	accessToken          repository.AccessTokenRepository
 	publickeyExtra       repository.UserPublickeyExtraRepository
-	ad                   repository.AdRepository
+	// ad は有効な広告をプロセスに持つ (#4276)。無効化の hook と購読はこの値に繋ぐ。
+	ad *repository.CachedAdRepository
 }
 
 // buildRepos constructs the repositories of one server generation.
@@ -125,6 +125,8 @@ func (s *Server) buildRepos() repos {
 	// cross-worker cache invalidation (#1740) のため concrete *CachedMetaRepository
 	// を保持する。internal event bus との配線は setupRoutes の stream の節 (metaUpdated の購読) で行う。
 	cachedMeta := repository.NewCachedMetaRepositoryWithTTL(repository.NewMetaRepository(s.db), repository.MetaCacheTTL)
+	// 中継 Worker を管理者が止めたか (#4358) は、外向きの経路がこの meta から読む。
+	s.outboundMeta = cachedMeta
 	pollRepo := repository.NewPollRepository(s.db)
 	// 関係の repository は書き込みのたびに relationCache を捨てる (#3607)。
 	// **ここ以外で関係の repository を作らない。** キャッシュを渡さずに作った
@@ -190,7 +192,6 @@ func (s *Server) buildRepos() repos {
 	hashtagRepo := repository.NewHashtagRepository(s.db)
 	// 以下は受け手 (service / handler) より後で作り、後から setter で入れていたもの
 	// (#3676)。repository は作っても DB に触らないので、ここで先に作る。
-	channelNoteUnreadRepo := repository.NewChannelNoteUnreadRepository(s.db)
 	antennaNoteUnreadRepo := repository.NewAntennaNoteUnreadRepository(s.db)
 	chunkedUploadSessionRepo := repository.NewChunkedUploadSessionRepository(s.db)
 	publickeyRepo := repository.NewUserPublickeyRepository(s.db)
@@ -206,7 +207,7 @@ func (s *Server) buildRepos() repos {
 	recipientRepo := repository.NewAbuseReportNotificationRecipientRepository(s.db)
 	ipLookupLogRepo := repository.NewIPLookupLogRepository(s.db)
 	// system account の行。accountMover (proxy account の user id)、
-	// newProxyAccountResolver (username)、coresystemaccount の service が共有する。
+	// newProxyAccountNames (username)、coresystemaccount の service が共有する。
 	systemAccountRepo := repository.NewSystemAccountRepository(s.db)
 	// 以下は setupRoutes の中で、使う場所の近くで作っていたもの (#3684 でここへ移した)。
 	noteUnreadRepo := repository.NewNoteUnreadRepository(s.db)
@@ -226,7 +227,7 @@ func (s *Server) buildRepos() repos {
 	galleryRepo := repository.NewGalleryRepository(s.db)
 	accessTokenRepo := repository.NewAccessTokenRepository(s.db)
 	publickeyExtraRepo := repository.NewUserPublickeyExtraRepository(s.db)
-	adRepo := repository.NewAdRepository(s.db)
+	adRepo := repository.NewCachedAdRepositoryFromDB(s.db)
 
 	return repos{
 		user:                 userRepo,
@@ -278,7 +279,6 @@ func (s *Server) buildRepos() repos {
 		retention:            retentionRepo,
 		promoRead:            promoReadRepo,
 		hashtag:              hashtagRepo,
-		channelNoteUnread:    channelNoteUnreadRepo,
 		antennaNoteUnread:    antennaNoteUnreadRepo,
 		chunkedUploadSession: chunkedUploadSessionRepo,
 		publickey:            publickeyRepo,

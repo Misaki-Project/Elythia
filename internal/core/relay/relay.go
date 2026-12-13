@@ -17,6 +17,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/misc/idnhost"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 )
@@ -78,6 +79,9 @@ type Service struct {
 	// invalidated は自プロセスの一覧を捨てた後に呼ぶ (#3664)。他のプロセスへ
 	// 伝える配線 (core/cachebus) が入る。構築時に 1 回だけ設定する。
 	invalidated func()
+	// accepted は購読が承認されたときに呼ぶ (#3059)。リレーの受信の記録が、
+	// 承認されてからの日数で「止まった」を判定するために使う。
+	accepted func(id string)
 }
 
 // NewService constructs a Service.
@@ -216,7 +220,16 @@ func (s *Service) markFromRequesting(id, to string) error {
 		return nil
 	}
 	s.invalidateCache()
+	if to == StatusAccepted && s.accepted != nil {
+		s.accepted(id)
+	}
 	return nil
+}
+
+// SetAcceptedHook registers fn, called with the relay ID after a relay's
+// subscription is accepted (#3059). Call it once while wiring.
+func (s *Service) SetAcceptedHook(fn func(id string)) {
+	s.accepted = fn
 }
 
 // DeliverToAccepted enqueues activity to every accepted relay's inbox.
@@ -400,27 +413,38 @@ func (s *Service) SetInvalidationHook(fn func()) {
 // 取得失敗の場合は false を返す (= relay 由来ではない扱い、従来の renote path
 // に流す)。
 func (s *Service) IsRelayActor(actor *model.User) bool {
+	_, ok := s.RelayIDOf(actor)
+	return ok
+}
+
+// RelayIDOf returns the ID of the accepted relay the given remote user is,
+// matched as IsRelayActor does. It reports false when the user is not one.
+//
+// リレーごとの受信を数えるために、どのリレーかを返す (#3059)。
+func (s *Service) RelayIDOf(actor *model.User) (string, bool) {
 	if actor == nil {
-		return false
+		return "", false
 	}
 	if actor.Inbox == nil && actor.SharedInbox == nil {
-		return false
+		return "", false
 	}
 	relays, err := s.acceptedCached()
 	if err != nil {
 		slog.Warn("relay: failed to fetch accepted relays for IsRelayActor", "err", err)
-		return false
+		return "", false
 	}
 	for _, r := range relays {
 		if r.Inbox == "" {
 			continue
 		}
-		if actor.Inbox != nil && r.Inbox == *actor.Inbox {
-			return true
+		// 本家 2026.12.0 の isRelayActor と同じく、ホスト名の大文字小文字などの
+		// 表記の揺れは同じ inbox として扱う (#18241)。
+		if actor.Inbox != nil && idnhost.SameURL(*actor.Inbox, r.Inbox) {
+			return r.ID, true
 		}
-		if actor.SharedInbox != nil && r.Inbox == *actor.SharedInbox {
-			return true
+		if actor.SharedInbox != nil && idnhost.SameURL(*actor.SharedInbox, r.Inbox) {
+			return r.ID, true
 		}
 	}
-	return false
+	return "", false
 }

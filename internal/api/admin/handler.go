@@ -98,6 +98,9 @@ type Handler struct {
 	roleService   *role.Service
 	metaRepo      repository.MetaRepository
 	userRepo      repository.UserRepository
+	// outboundMonitor は外向きの通信の経路の状態と件数の読み出し元 (#4358)。
+	// **未配線なら admin/outbound/status は 500 を返す**。
+	outboundMonitor OutboundMonitor
 	// suspensionOriginRepo は凍結の由来の記録先 (#2973)。モデレーターの判断を
 	// local として刻み、リモートの `toot:suspended` に上書きされないようにする。
 	suspensionOriginRepo repository.UserSuspensionOriginRepository
@@ -140,6 +143,9 @@ type Handler struct {
 	// abuseReportResolved system webhook を発火するための dispatcher
 	// (*core/webhook.Service)。nil なら発火しない (#1723)。
 	systemWebhookDispatcher SystemWebhookDispatcher
+	// abuseResolvedPlugins は通報の解決を、通報のイベントを受け取るプラグインへ
+	// 積む口 (#3182)。受け取るプラグインが居なければ nil。
+	abuseResolvedPlugins    AbuseReportResolvedObserver
 	adRepo                  repository.AdRepository
 	metaResponseInvalidator MetaResponseCacheInvalidator
 	avatarDecoRepo          repository.AvatarDecorationRepository
@@ -188,6 +194,12 @@ type Handler struct {
 	// deliveryHealth は admin/federation/delivery-health の集計元 (#2461)。
 	// 未配線なら空の結果を返す (機能が無効なだけで、エラーではない)。
 	deliveryHealth DeliveryHealthProvider
+	// cronJobs は admin/queue/cron-jobs の読み出し元 (#3050)。
+	cronJobs CronJobLister
+	// deliveryKinds は admin/federation/delivery-activities の集計元 (#3060)。
+	deliveryKinds DeliveryKindProvider
+	// relayHealth は admin/relays/health の受信の記録の読み出し元 (#3059)。
+	relayHealth RelayHealthReader
 	// inboxHealth は admin/federation/inbox-health の集計元 (#2471)。
 	inboxHealth DeliveryHealthProvider
 	// deliveryBreaker は落ちた配送先へのブレーカー (#3048)。nil なら一覧は空で、
@@ -220,6 +232,12 @@ type Handler struct {
 	remoteCheckSelfHost string
 	// goneCleaner は消えたインスタンスとのフォロー関係の片付け (#3067)。
 	goneCleaner GoneInstanceCleaner
+	// inboundIPReader は連合の配送元の IP の読み出し元 (#4339)。**未配線なら 500 を返す**。
+	inboundIPReader FederationInboundIPReader
+	// federationErrorReader は連合の失敗の記録の読み出し元 (#4419)。**未配線なら 500 を返す**。
+	federationErrorReader FederationErrorReader
+	// accessTokenReader はアクセストークンの棚卸しの読み出し元 (#3065)。**未配線なら 500 を返す**。
+	accessTokenReader AccessTokenReader
 	// fedRules は連合のルール (#3090)。
 	fedRules FederationRuleManager
 	// dbHealth は DB の健全性 (#3095)。
@@ -260,7 +278,32 @@ type Handler struct {
 	// entityPacker は利用者や投稿を包むときの依存 (role 由来の値、メディアのプロキシ等) を
 	// 持つ (#3792)。組み立てで渡す。
 	entityPacker *entity.Packer
+	// meUpdatedPublisher と profileUpdateHook は、管理者がローカルの人のアイコン・
+	// バナーを外したとき、本人の画面 (meUpdated) とリモートのフォロワー
+	// (Update(Person)) に伝える (本家 2026.11.1、#18175)。未配線なら伝えない。
+	meUpdatedPublisher MeUpdatedPublisher
+	profileUpdateHook  ProfileUpdateHook
 }
+
+// MeUpdatedPublisher emits `meUpdated` with the user's MeDetailed on their
+// main stream. Implemented by i.Handler.
+type MeUpdatedPublisher interface {
+	PublishMeUpdated(userID string)
+}
+
+// ProfileUpdateHook delivers Update(Person) for a local user to their remote
+// followers. Implemented by core/federation.ProfileUpdateDeliveryHook.
+type ProfileUpdateHook interface {
+	OnLocalProfileUpdated(userID string)
+}
+
+// SetMeUpdatedPublisher wires the publisher of `meUpdated` used when an admin
+// unsets a local user's avatar or banner. nil disables it.
+func (h *Handler) SetMeUpdatedPublisher(p MeUpdatedPublisher) { h.meUpdatedPublisher = p }
+
+// SetProfileUpdateHook wires the Update(Person) delivery used when an admin
+// unsets a local user's avatar or banner. nil disables it.
+func (h *Handler) SetProfileUpdateHook(hook ProfileUpdateHook) { h.profileUpdateHook = hook }
 
 // SetSelfPacker wires the Packer that promotes the viewer's own entry into
 // MeDetailed. Unset promotes without the handler-only fields.
@@ -447,6 +490,19 @@ type SystemWebhookDispatcher interface {
 // abuseReportResolved. nil disables firing (DB update still happens).
 func (h *Handler) SetSystemWebhookDispatcher(d SystemWebhookDispatcher) {
 	h.systemWebhookDispatcher = d
+}
+
+// AbuseReportResolvedObserver hands a resolved report to the plugins that
+// take abuse report events (#3182). Implemented by
+// *core/pluginabuse.Dispatcher. 積む処理の失敗と panic は実装の側で握る。
+type AbuseReportResolvedObserver interface {
+	ReportResolved(ctx context.Context, report *model.AbuseUserReport, resolvedAs *string, moderatorID string)
+}
+
+// SetAbuseReportResolvedObserver wires the plugins that take abuse report
+// events (#3182). nil disables it (the report is still resolved).
+func (h *Handler) SetAbuseReportResolvedObserver(o AbuseReportResolvedObserver) {
+	h.abuseResolvedPlugins = o
 }
 
 // SetAdRepo attaches an AdRepository for admin/ad/*.

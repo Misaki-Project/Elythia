@@ -28,6 +28,10 @@ type MockNoteRepository struct {
 	// with a non-not-found error, for exercising the paths that must retry
 	// instead of acking (#3121).
 	FindErr error
+	// FindManyErr, when set, is returned by FindManyByIDsWithUser and
+	// FindManyByIDsWithKnownUsers, for exercising the paths that must survive
+	// a failed batch read (#4273).
+	FindManyErr error
 	// Following は ListByUserIDFiltered の visibility push-down (followers note
 	// の follow 判定) に使う followerID -> followeeIDs map。未設定なら follow
 	// なし扱い (= 非 follower viewer)。testutil は core/note を import すると
@@ -162,6 +166,37 @@ func (m *MockNoteRepository) Delete(note *model.Note) error {
 
 func (m *MockNoteRepository) Update(note *model.Note, column string, value any) error {
 	return nil
+}
+
+// UpdateFieldsIfExists applies fields like UpdateFields and reports whether the
+// note exists.
+func (m *MockNoteRepository) UpdateFieldsIfExists(noteID string, fields map[string]any) (bool, error) {
+	if _, ok := m.Notes[noteID]; !ok {
+		return false, nil
+	}
+	if err := m.UpdateFields(noteID, fields); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// UpdateFieldsUnlessEditedAfter applies fields like UpdateFields only while the
+// stored note's UpdatedAt is nil or not after editedAt.
+func (m *MockNoteRepository) UpdateFieldsUnlessEditedAfter(noteID string, fields map[string]any, editedAt time.Time) (bool, error) {
+	n, ok := m.Notes[noteID]
+	if !ok {
+		return false, nil
+	}
+	if n.UpdatedAt != nil && n.UpdatedAt.After(editedAt) {
+		return false, nil
+	}
+	if err := m.UpdateFields(noteID, fields); err != nil {
+		return false, err
+	}
+	if t, ok := fields["updatedAt"].(time.Time); ok {
+		n.UpdatedAt = &t
+	}
+	return true, nil
 }
 
 // UpdateFields applies field updates to the in-memory note. テストで参照される
@@ -479,6 +514,14 @@ func (m *MockNoteRepository) ListByUserIDFiltered(userID, viewerID, untilID, sin
 	}, untilID, sinceID, limit), nil
 }
 
+// ListByUserIDForInvestigation implements repository.NoteRepository (#3424).
+// The mock does not model the suspended-author and sensitive-channel
+// exclusions of ListByUserIDFiltered, so it is ListByUserIDFiltered with an
+// anonymous viewer.
+func (m *MockNoteRepository) ListByUserIDForInvestigation(userID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes bool) ([]*model.Note, error) {
+	return m.ListByUserIDFiltered(userID, "", untilID, sinceID, limit, withFiles, withReplies, withRenotes, withChannelNotes)
+}
+
 // canViewerSeeNote replicates the real repo's visibility push-down inline via
 // the shared noteVisibleToViewer helper.
 func (m *MockNoteRepository) canViewerSeeNote(viewerID string, n *model.Note) bool {
@@ -503,6 +546,9 @@ func (m *MockNoteRepository) ExistingNoteIDsOnPrimary(ids []string) ([]string, e
 }
 
 func (m *MockNoteRepository) FindManyByIDsWithUser(ids []string) ([]*model.Note, error) {
+	if m.FindManyErr != nil {
+		return nil, m.FindManyErr
+	}
 	out := make([]*model.Note, 0, len(ids))
 	for _, id := range ids {
 		if n, ok := m.Notes[id]; ok {
@@ -510,6 +556,31 @@ func (m *MockNoteRepository) FindManyByIDsWithUser(ids []string) ([]*model.Note,
 		}
 	}
 	return out, nil
+}
+
+// FindManyByIDsWithKnownUsers is a simplified stand-in for the repository:
+// for the top-level notes only, an author found in known is attached as is,
+// and the others keep the User the stored note carries (the mock's "read").
+// Unlike the repository, the authors of the reply and renote targets are not
+// replaced from known. The stored notes are not modified; a note whose author
+// comes from known is returned as a shallow copy.
+//
+// A wrapper that overrides FindManyByIDsWithUser to inject a failure must
+// override this method too: embedding does not dispatch virtually, so the
+// call below does not go through the wrapper. FindManyErr fails both.
+func (m *MockNoteRepository) FindManyByIDsWithKnownUsers(ids []string, known map[string]*model.User) ([]*model.Note, error) {
+	notes, err := m.FindManyByIDsWithUser(ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, n := range notes {
+		if u := known[n.UserID]; u != nil {
+			cp := *n
+			cp.User = u
+			notes[i] = &cp
+		}
+	}
+	return notes, nil
 }
 
 func (m *MockNoteRepository) FindManyLocalReferenceMetadataByIDs(ids []string) ([]*model.Note, error) {
@@ -854,9 +925,8 @@ func (m *MockNoteRepository) DeleteByUserBatch(userID string, batchSize int) (in
 // 適用順:
 //  1. listID member でない author の note は除外
 //  2. channel note は除外
-//  3. visibility push-down: public/home は常時、followers は author 本人か
-//     viewer が follow 済みのときのみ、specified は list timeline に出さない
-//     (DM 非表示, ListByUserList の real SQL も同じ)
+//  3. visibility push-down: noteVisibleToViewer (real SQL の
+//     repository.noteVisibleToSQL と同じ判定)
 //  4. reply gate (#1496): replyId IS NULL || replyUserId==note.userId
 //     (self-thread) || replyUserId==viewerID || membership.WithReplies
 //  5. sinceID / untilID cursor
@@ -908,49 +978,8 @@ func (m *MockNoteRepository) ListByUserList(listID string, limit int, sinceID, u
 		if n.ChannelID != nil {
 			continue
 		}
-		// visibility: list timeline は specified を出さない (real SQL も同じ)。
-		switch n.Visibility {
-		case model.NoteVisibilityPublic, model.NoteVisibilityHome:
-			// always visible
-		case model.NoteVisibilityFollowers:
-			if viewerID == "" {
-				continue
-			}
-			if viewerID != n.UserID {
-				// #2106 N27: visibleUserIds / mentions に含まれる、または reply 先が
-				// viewer の followers note は閲覧可 (CanSeeNote / real SQL と整合)。
-				visible := false
-				for _, id := range n.VisibleUserIDs {
-					if id == viewerID {
-						visible = true
-						break
-					}
-				}
-				if !visible {
-					for _, id := range n.Mentions {
-						if id == viewerID {
-							visible = true
-							break
-						}
-					}
-				}
-				if !visible && n.ReplyUserID != nil && *n.ReplyUserID == viewerID {
-					visible = true
-				}
-				if !visible {
-					for _, fid := range m.Following[viewerID] {
-						if fid == n.UserID {
-							visible = true
-							break
-						}
-					}
-				}
-				if !visible {
-					continue
-				}
-			}
-		default:
-			// specified / その他 (= 未知) は drop。
+		// visibility: 本物の SQL (repository.noteVisibleToSQL) と同じ判定。
+		if !noteVisibleToViewer(viewerID, n, m.Following) {
 			continue
 		}
 		// reply gate (#1496)
@@ -1324,23 +1353,16 @@ func noteVisibleToViewer(viewerID string, n *model.Note, following map[string][]
 	if viewerID == n.UserID {
 		return true
 	}
-	// #2106 N27: visibility 横断で mentions / visibleUserIds に含まれる viewer は閲覧可
-	// (CanSeeNote の N27 緩和と整合させる drift detector #1507)。
-	for _, id := range n.Mentions {
-		if id == viewerID {
-			return true
-		}
-	}
-	for _, id := range n.VisibleUserIDs {
-		if id == viewerID {
-			return true
-		}
-	}
 	switch n.Visibility {
 	case model.NoteVisibilityFollowers:
-		// #2106 N27: reply 先が viewer の followers note は閲覧可。
+		// フォローしている、自分への返信、自分へのメンションなら閲覧可 (#2106 N27)。
 		if n.ReplyUserID != nil && *n.ReplyUserID == viewerID {
 			return true
+		}
+		for _, id := range n.Mentions {
+			if id == viewerID {
+				return true
+			}
 		}
 		for _, followee := range following[viewerID] {
 			if followee == n.UserID {
@@ -1349,7 +1371,12 @@ func noteVisibleToViewer(viewerID string, n *model.Note, following map[string][]
 		}
 		return false
 	case model.NoteVisibilitySpecified:
-		// visibleUserIds は上で判定済。
+		// 宛先 (visibleUserIds) だけを見る。本文でメンションされただけでは見えない。
+		for _, id := range n.VisibleUserIDs {
+			if id == viewerID {
+				return true
+			}
+		}
 		return false
 	}
 	return false

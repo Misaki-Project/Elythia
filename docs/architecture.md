@@ -281,7 +281,7 @@ driver は `mkq`（BullMQ wire 互換）のみ。legacy の `asynq` は #2985 �
 
 組み込みの job 種別と、それを受ける processor のメソッドの対応は、
 `internal/server/wiring_queue.go` の `builtinQueueHandlers()` の一覧にだけある (#3690、4.2)。
-プラグインの job 種別は、プラグインの配線 (`plugin_wiring.go`・`plugin_notifications.go`) が登録する。
+プラグインの job 種別は、プラグインの配線 (`plugin_wiring.go`・`plugin_notifications.go`・`plugin_abuse_reports.go`) が登録する。
 
 ### 3.8 `internal/stream/` — WebSocket
 
@@ -376,7 +376,7 @@ handler ができる前に届いた event が、まだ配線していない serv
 **構築の途中で動く処理から見える配線も変えない。** #3705の後、`setupRoutes()`が終わる前から
 動いて配線を辿るのは、pubsubの購読のhandlerだけになった(ほかに`urlPreviewFetcher`のLRUの
 期限切れのgoroutineが立つが、配線は辿らない)。そこから辿れるsetterを、その起動より前へ移すと、
-構築中の動きが変わる。一覧の部品(workerの4つ、`fedRuleHits`、バッファ3つ、`deliveryHealth`/
+構築中の動きが変わる。一覧の部品(workerの5つ、`fedRuleHits`、バッファ3つ、`deliveryHealth`/
 `inboxHealth`、`emojiInvalidationQueue`、statsのpublisher)は、構築では起動せず、
 `StartBackground`(構築の後)で起動する(4.3。`emojiInvalidationQueue`は#3705、ほかは#3703)。
 
@@ -746,7 +746,7 @@ setupRoutes()
 | setter の引数や、別の部品の構築の引数の中で作る (20 回) | `corechannel.NewNoteCreateHook(channelService)`、`coretwofactor.NewRedisPendingGuard(...)` など。setter の行そのものなので動かさない |
 | `if` の中で作る (3 回) | `pollExpiryWorker` (queue role だけで登録する worker。#3703の前は構築の途中で動いていた)、sensitive media の detector (meta を読んだ分岐の中) |
 | 作るときに副作用がある | `urlPreviewFetcher` (中の LRU cache が goroutine を起動する)、`proxyService` (transport を作るときに、設定によってはログを出す)、`exporter` (引数の `s.outboundClient()` が共有の transport を初めて作りうる)、`searchService` (4.1)、`reactionCountWriter` と `captchaSvc` (meta を読んだ値で作る)、`webauthnSvc` (作れなかったときの分岐がある) |
-| `Start` と shutdown hook を対で持つ | `instanceTouchBuffer`・`sigCapBuffer`・`instanceCounterBuffer`、`metadataRefresher` |
+| `Start` と shutdown hook を対で持つ | `instanceTouchBuffer`・`tokenLastUsed`・`sigCapBuffer`・`instanceCounterBuffer`、`metadataRefresher` |
 | stream・連合・`setupRoutes()` で作る部品に依存する | `abuseCreatedNotifier`・`reversiService`・`bubbleVersusService`・`modActivitySvc` (stream)、`relaySvc`・`accountMover`・`ephemeralMaterializer`・`metadataFetcher` (連合)、`emojiImporter` (`emojiDecorationResolver`) |
 | setter の依存が後の領域で、先に作ると後から入れる辺が増える | `chatService` (stream・連合・`sharedUserPacker`)、`pluginAccountSvc` (`adminHandler`)。2 つとも移すと、後から入れる辺が 104 から 107 に増えた |
 | ゲートが同じファイルを要求する | `webPushCache` (`TestPushSubscriptionCacheIsShared` が、生成と配送・無効化への受け渡しを同じファイルに置くことを要求する) |
@@ -818,7 +818,7 @@ tracked な `_test.go` すべてと `tools/apicompat/main.go` の文字列リテ
 
 | 理由 | 例 |
 |---|---|
-| outbound の HTTP client に依存する | `apClient` (`apHTTPClient := s.outboundClient(...)` が共有の transport を初めて作りうる)、`webfingerClient`。それに依存する `apFetcher`・`federationResolver`・`federationProcessor`・`remoteUserResolver`、`federationResolver.FetchNoteForVerification` を受け取る `quoteRequestHandler` と、それに依存する `quoteOutbox` |
+| outbound の HTTP client に依存する | `apClient` (`s.apClients()` の中の `s.outboundClient(...)` が共有の transport を初めて作りうる。配送の `deliverAPClient` も同じところで作る、#4303)、`webfingerClient`。それに依存する `apFetcher`・`federationResolver`・`federationProcessor`・`remoteUserResolver`、`federationResolver.FetchNoteForVerification` を受け取る `quoteRequestHandler` と、それに依存する `quoteOutbox` |
 | 作るときに副作用がある | `remoteStatsFetcher` (作るときに transport を作る)、`fedRuleService` (作るときに DB からルールを読む、4.1) |
 | `Start` と shutdown hook を対で持つ | `fedRuleHits`、`deliveryHealth`・`inboxHealth` (queue role の分岐で `Start`。`NewStore` / `NewStoreForDirection` を含む) |
 | setter の引数や、別の部品の構築の引数の中で作る | `NewUserMentionResolver`・`NewPollDeliveryHook`・`NewQuoteRevoker`・`NewReactionDeliveryHook`・`NewBlockingDeliveryHook`・`NewSuspendedChecker`・`NewLDSignatureVerifier`・`NewAccountCreatedAtFiller`・`fedrule.NewManager`、`s.peerDeps` の中の `activitypub.NewPublicKeyCache` |
@@ -901,7 +901,7 @@ setupRoutes()
 - **登録の位置は、最後の登録 (moderator の活動) があった位置。** processor への setter は
   すべてこれより前にある。`setupRoutes()` はプラグインの準備に失敗すると途中で return
   するが、前の 30 か所はすべてその return より前にあり、今の 1 か所も前にある。
-  プラグインの登録 (`plugin_wiring.go`・`plugin_notifications.go`。job 種別の接頭辞が別) は
+  プラグインの登録 (`plugin_wiring.go`・`plugin_notifications.go`・`plugin_abuse_reports.go`。job 種別の接頭辞が別) は
   これより後のままで、変えていない
 - **登録する processor は、setter を呼ぶのと同じ `setupRoutes()` の名前から渡す
   (`queueHandlerProcs`)。** 一覧の欄名は job 種別に合わせ (`clean: cleanGenericProcessor`
@@ -928,8 +928,8 @@ setupRoutes()
 関数リテラルの中を含めて `s.queueServer.Handle` を直接呼ばないこと、`queueHandlerProcs` の
 欄の値がどれも `setupRoutes()` の本文で `:=` で 1 回だけ定義し、`=` で書き換えていない変数で、
 欄の書き忘れが無いこと、パッケージの中で queue の server の `Handle` を呼ぶ関数が
-`registerQueueHandlers()` とプラグインの登録の 3 つ (`setupPlugins()`・
-`registerPluginNotifications()`・`(*pluginJobs).Handle`) に限られること。許す関数の一覧には、
+`registerQueueHandlers()` とプラグインの登録の 4 つ (`setupPlugins()`・
+`registerPluginNotifications()`・`registerPluginAbuseReports()`・`(*pluginJobs).Handle`) に限られること。許す関数の一覧には、
 使われていない項目を落とす検査も付けた)。`setupRoutes()` は `router.go` を名指しせず、
 `git ls-files` で列挙したファイルから探す。
 
@@ -1628,7 +1628,7 @@ setter の呼び出しは行頭が `<名前>Handler.Set` の 385 行。受け手
   `softwareBlocker`・`metadataRefresher`・`replayGuard`を受ける
   (`inboxProcessor := processors.NewInboxProcessor(federationProcessor, federationResolver,
   instanceService, inboxSoftwareChecker, metadataRefresher,
-  processors.NewRedisInboxReplayGuard(s.redis.Default))`)。replay guardは元のsetterと同じ式で、
+  processors.NewRedisInboxReplayGuard(s.redis.Default, inboxMaxRetryDelay(s.config)))`)。replay guardは元のsetterと同じ式で、
   構築子の引数の中で作る。guardの構築子はRedisに触らない。`s.redis.Default`(`*redis.Client`)がnilのときも、
   `redis.UniversalClient`で受けた値はnilでないので、中のclientがnilのguardを返す。interfaceの
   引数としてはnilでない。これは元の`SetInboxReplayGuard`と同じで、以前の
@@ -2185,10 +2185,10 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 
 | 節 | ファイル | 移した範囲 | 受け取る名前 | 返す名前 |
 |---|---|---|---|---|
-| `wireCacheInvalidation` | `wiring_cache_invalidation.go` | cross-worker のキャッシュの無効化と、キャッシュの一覧への登録 (`urlPreview` より前の分) | 31 | 0 |
+| `wireCacheInvalidation` | `wiring_cache_invalidation.go` | cross-worker のキャッシュの無効化と、キャッシュの一覧への登録 (`urlPreview` より前の分) | 36 | 0 |
 | `wireFrontendRoutes` | `wiring_frontend_routes.go` | /api の外のフロントエンドの配信 (アセット・twemoji・identicon・manifest・Service Worker・埋め込みページ) と SPA の catchall。プラグインの準備の `return` より後 | 13 | 0 |
 | `wireAdmin` | `wiring_admin.go` | 管理画面の API の handler と配線 (通報の webhook・メール、ロール、絵文字の申請、連合など) と、DB のバックアップの管理画面の handler・再認証・`/backup-download` | 69 | 4 (`adminHandler`・`emojiApplicationService`・`emojiApplicationHandler`・`backupHandler`) |
-| `wireStreaming` | `wiring_streaming.go` | ストリーミングの接続の管理 (lookup と、server role で始める購読)、server と queue の統計の publisher、既存の service への publisher の注入、reversi・バブルゲームの対戦・chat の service とチャンネルの登録、`/streaming` の登録 | 64 | 7 (`abuseCreatedNotifier`・`serverStatsPub`・`reversiService`・`bubbleVersusPublisher`・`bubbleVersusService`・`chatService`・`chatRoomFactory`) |
+| `wireStreaming` | `wiring_streaming.go` | ストリーミングの接続の管理 (lookup と、server role で始める購読)、queue の統計の publisher と、server の統計の publisher の起動の登録 (server の統計の publisher は #4276 から `setupRoutes()` が作る)、既存の service への publisher の注入、reversi・バブルゲームの対戦・chat の service とチャンネルの登録、`/streaming` の登録 | 65 | 6 (`abuseCreatedNotifier`・`reversiService`・`bubbleVersusPublisher`・`bubbleVersusService`・`chatService`・`chatRoomFactory`) |
 | `wireFederationRoutes` | `wiring_federation_routes.go` | /api の外の、ActivityPub のリソースと同じ path の SSR・フィード (`/notes/:id`・`/@:acct`)、discovery (well-known・nodeinfo)、OAuth2 / IndieAuth、inbox の登録と、連合の API の handler の配線 | 43 | 5 (`ssrMeta`・`feedH`・`twemojiBadge`・`oauthHandler`・`inboxHandler`) |
 | `wireAccounts` | `wiring_accounts.go` | users の API の handler の配線 (検索・関係・リモートの統計・リスト) と、i (自分のアカウント) の API の handler の配線 (プロフィール・2FA・アカウントの移行・エクスポートとインポート・アカウントの削除・webhook) | 65 | 2 (`remoteStatsFetcher`・`accountMover`) |
 | `wireBackgroundJobs` | `wiring_background_jobs.go` | 定期と後続のジョブの processor (リモートのノートの掃除・期限切れのミュート・毎日の掃除・リアクションの flush・アカウントの削除)、chart の管理と cron の processor、配送と受信の健全性、インスタンスのメタデータの取り直し、起動時の retention の集計。部品を停止の一覧 (4.3) へ登録する順は元のまま | 25 | 6 (`flushProcessor`・`deleteAccountProcessor`・`deliveryHealth`・`inboxHealth`・`chartProcessor`・`instanceRefreshProc`) |
@@ -2219,7 +2219,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 「世代の停止」の手順2)。#3715で、登録の関数の名前を`add…`に揃えた(下の「登録の形」)。#3717で、値を持つ
 残りの3つの部品(`fedRuleHits`・`hashtagService`・`paramShadowRecorder`)に停止の口を足して値から作る登録へ
 移し、closureで停止を渡す登録(`addPart`・`addPartWithStart`)を本番のコードから消した(下の「登録の形」と
-「closureのまま残した4つ」)。#4172で、`paramShadowRecorder`を部品ごと消した。
+「closureのまま残した5つ」)。#4172で、`paramShadowRecorder`を部品ごと消した。
 
 - 項目は名前・止める値 (`part`)・起動 (`func()`。起動するものが無い部品はnil)・停止
   (`func(context.Context)`) を持つ。`part` は停止が働きかける値 (バッファ・publisher・service・
@@ -2248,12 +2248,12 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 
 | 登録 | 受ける形 | 起動 | 停止 | 部品 |
 |---|---|---|---|---|
-| `s.addStartCloser(ctx, name, part)` | `Start(ctx)` + `Close()` | `StartBackground`で`Start(ctx)`(ctxは登録で渡したもの) | `Close()`。停止の ctx は捨てる | `instanceTouchBuffer`・`sigCapBuffer`・`instanceCounterBuffer` |
-| `s.addStartStopper(ctx, name, part)` | `Start(ctx)` + `Stop(ctx)` | `StartBackground`で`Start(ctx)`(ctxは登録で渡したもの) | 停止の ctx を渡して `Stop(ctx)` | `fedRuleHits`・`deliveryHealth`・`inboxHealth`・`emojiInvalidationQueue` |
+| `s.addStartCloser(ctx, name, part)` | `Start(ctx)` + `Close()` | `StartBackground`で`Start(ctx)`(ctxは登録で渡したもの) | `Close()`。停止の ctx は捨てる | `instanceTouchBuffer`・`tokenLastUsed`・`sigCapBuffer`・`instanceCounterBuffer` |
+| `s.addStartStopper(ctx, name, part)` | `Start(ctx)` + `Stop(ctx)` | `StartBackground`で`Start(ctx)`(ctxは登録で渡したもの) | 停止の ctx を渡して `Stop(ctx)` | `fedRuleHits`・`deliveryHealth`・`inboxHealth`・`relayHealth`・`emojiInvalidationQueue` |
 | `s.addPlainStartStopper(name, part)` | `Start()` + `Stop()` | `StartBackground`で`Start()` | `Stop()`。停止の ctx は捨てる | `serverStatsPub`・`queueStatsPub` |
 | `s.addCloser(name, part)` | `Close(ctx)` | しない | 停止の ctx を渡して `Close(ctx)` | `metadataRefresher`・`hashtagService` |
 | `s.addErrCloser(name, part)` | `Close() error` | しない | `Close()`。エラーと停止の ctx は捨てる (エラーを捨てるのは前の hook と同じ) | `pluginStorage:<名前>` (`setupRoutes()` の外の `dbBackedStorage` で登録する) |
-| `s.addWorker(name, run)` | 値を持たない (関数を渡す) | `StartBackground`で`run`をgoroutineで回す | ctx を切り、`run` が返るのを待つ。起動していなければ待たずに返す | 下の worker の 4 つ |
+| `s.addWorker(name, run)` | 値を持たない (関数を渡す) | `StartBackground`で`run`をgoroutineで回す | ctx を切り、`run` が返るのを待つ。起動していなければ待たずに返す | 下の worker の 5 つ |
 
 起動と停止をclosureで渡す登録(`s.addPart(name, part, stop)`・`s.addPartWithStart(name, part, start, stop)`)は、
 #3717で本番のコードから消した。テストが偽の部品を足す口として、同じ形のまま`lifecycle_parts_test.go`へ
@@ -2266,12 +2266,13 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 部品の名前、登録の順、起動と停止の順は変えていない。各段の記録(この節と4.1・4.2)は、当時の名前のまま
 残している。
 
-**closureのまま残した4つ**は、値を持たないworker(#3705で`emojiInvalidationQueue`が値から作る登録へ
-移り8つから7つに、#3717で値を持つ3つが移り4つになった)。
+**closureのまま残した7つ**は、値を持たないworker(#3705で`emojiInvalidationQueue`が値から作る登録へ
+移り8つから7つに、#3717で値を持つ3つが移り4つになり、#4303で`outboundRequestLog`を足して5つに、#4358で
+`outboundRouteCounts`・`outboundRouteStatus`を足して7つになった)。
 
 | 名前 | closure が要る理由 | `part` |
 |---|---|---|
-| `pollExpiryWorker`・`reactionFlushWorker`・`retentionAggregateAtStartup`・`userCacheLink` | `addWorker(name, run)` が関数を goroutine で回し、ctx を切って返るのを待つ。止める値が無い | nil |
+| `pollExpiryWorker`・`reactionFlushWorker`・`outboundRequestLog`・`outboundRouteCounts`・`outboundRouteStatus`・`retentionAggregateAtStartup`・`userCacheLink` | `addWorker(name, run)` が関数を goroutine で回し、ctx を切って返るのを待つ。止める値が無い | nil |
 
 #3717で移した3つは、前のclosureの中身を部品のメソッドへ移した。止め方は変えていない。`paramShadowRecorder`は#4172で部品ごと消した。
 
@@ -2296,14 +2297,14 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 形の判定(テストの`valueShape`)で、その値を受ける登録の名前を添える。形を満たさない値も落とす
 (停止の口を足して、値から作る登録へ移す)。
 違反が0件なのが正常な検査なので、下限を置く。検査が値を持つ部品を見たことを、名前の一覧
-(`valuePartsInspected`。両方のroleの組の11個と、プラグインの組の2つのstoreで13個)で、どれかの組で
+(`valuePartsInspected`。両方のroleの組の13個と、プラグインの組の2つのstoreで15個)で、どれかの組で
 見たことを確かめる。一覧に無い名前で値を持つ部品が出ても落とす(下限が古くならないように)。
 組をまたぐこの検査は、6つの組が全部走ったときだけ行う
 (`-run`で組を絞ったときは、関係の無い失敗を出さないように省く)。
 #3717の前は、`addPart`で登録した部品のうち形を満たすものだけを落とす検査で、理由付きの許可リスト
 (`addPartShapeAllowlist`。#3717の時点で空)を持っていた。形を満たさない値をclosureで登録しても落ちなかった。
 形の判定は、`TestValueShape_ClassifiesThePartTypes`が型の名前を並べて固定する。
-値から作る12個の部品の型は11(`deliveryHealth`と`inboxHealth`は同じ型)で、どれも形を満たす。
+値から作る14個の部品の型は13(`deliveryHealth`と`inboxHealth`は同じ型)で、どれも形を満たす。
 値の無いworkerは満たさない。部品の型にメソッドを足して形が変わると、ここが落ちる。
 判定が知る形の一覧 (`valueShapes`) は、`TestValueShapes_CoverEveryRegistrationFromValue` が
 `internal/server` の非テストの全ファイル (`git ls-files` で列挙) を構文木で読み、`addFromValue` を呼ぶ
@@ -2322,7 +2323,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 ような、値と停止で別の部品を指す誤りを書けた。同じ型どうし (`deliveryHealth` と `inboxHealth`) では、
 型の表のテストでも落とせなかった。#3701 の後は次のとおり。
 
-- **値から作る12個(#4172の後。#3717の後は13個、#3705の後は10個)は、値と停止が別の部品を指す誤りを書けない。** 停止は渡した値そのものから作る。
+- **値から作る13個(#3059の後。#4172の後は12個、#3717の後は13個、#3705の後は10個)は、値と停止が別の部品を指す誤りを書けない。** 停止は渡した値そのものから作る。
   起動も同じ値に対して呼ぶので、値と起動が別の部品を指す誤りも書けない
 - **同じ値を 2 回渡す誤りは、テストが落とす。** 例えば `s.addStartStopper(ctx, "inboxHealth", deliveryHealth)`
   と書くと、値が起動と停止を決めるので、`inboxHealth` は起動も停止もされない。同じ型なので型の表では
@@ -2334,13 +2335,13 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
   作れないため。ただし両方とも起動され、両方とも止まるので、起動されない・止まらない部品は出ない
   (変わるのは、一覧の名前と値の対応と、その 2 つの間の起動と停止の順だけ)。別の型の値を渡す誤り
   (`sigCapBuffer` の名前に `instanceTouchBuffer` を渡すなど) は、型の表のテストが落とす
-- **closureで停止を渡すのは、値を持たないworkerの4つだけになった(#3717)。** 値が無いので、値と停止の
+- **closureで停止を渡すのは、値を持たないworkerの7つだけになった(#3717。5つ目の`outboundRequestLog`は#4303で、6つ目と7つ目の`outboundRouteCounts`・`outboundRouteStatus`は#4358で足した)。** 値が無いので、値と停止の
   取り違えは起きない。名前と`run`の対応は、#3699と同じく型でも値でも保証しない。#3717の前は、値を持つ
   `fedRuleHits`・`hashtagService`・`paramShadowRecorder`もclosureで、停止のclosureが別の部品を止める誤りは、
   観測している`hashtagService`のほかは落とせなかった
 
 起動と停止の順と、登録の条件は次のとおり(上から順に起動し、上から順に止める。どちらも登録した順と同じ)。
-「起動」が○の13個は`StartBackground`が起動し、構築だけでは動かない(#3703。`emojiInvalidationQueue`は#3705)。
+「起動」が○の18個は`StartBackground`が起動し、構築だけでは動かない(#3703。`emojiInvalidationQueue`は#3705。`relayHealth`は#3059。`tokenLastUsed`は#3065)。
 
 | 順 | 名前 | 登録 | 起動 | 止め方 | 登録の条件 |
 |---|---|---|---|---|---|
@@ -2348,21 +2349,26 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 | 2 | `fedRuleHits` | `addStartStopper` | ○ | `Stop(ctx)`。`Start`の中で作ったctxを切る(待たない) | 常に |
 | 3 | `metadataRefresher` | `addCloser` | | `Close(ctx)`。新しい取り直しを止め、走っているものを短く待つ | 常に |
 | 4 | `instanceTouchBuffer` | `addStartCloser` | ○ | `Close()`。残りを flush する | 常に |
-| 5 | `sigCapBuffer` | `addStartCloser` | ○ | `Close()`。残りを flush する | 常に |
-| 6 | `reactionFlushWorker` | `addWorker` | ○ | 1 と同じ | 常に |
-| 7 | `instanceCounterBuffer` | `addStartCloser` | ○ | `Close()`。残りを flush する | 常に |
-| 8 | `deliveryHealth` | `addStartStopper` | ○ | `Stop(ctx)` | queue role |
-| 9 | `inboxHealth` | `addStartStopper` | ○ | `Stop(ctx)` | queue role |
-| 10 | `hashtagService` | `addCloser` | | `Close(ctx)`。`Shutdown(ctx)`で in-flight の集計を待ち (#727)、時間切れなら警告を出す | 常に |
-| 11 | `retentionAggregateAtStartup` | `addWorker` | ○ | 1 と同じ | queue role |
-| 12 | `emojiInvalidationQueue` | `addStartStopper` | ○ | `Stop(ctx)`。ctxを切り、`Run`が溜まった分を送って返るのを待つ | 常に |
-| 13 | `userCacheLink` | `addWorker` | ○ | 1 と同じ | 常に |
-| 14 | `serverStatsPub` | `addPlainStartStopper` | ○ | `Stop()` | server role |
-| 15 | `queueStatsPub` | `addPlainStartStopper` | ○ | `Stop()` | server role で、queueInspector があるとき |
-| 16〜 | `pluginStorage:<名前>` | `addErrCloser` | | `Close()` (DB のプールを閉じる) | 有効なプラグインごと (`newServer` が DB の store を開くとき。本番の経路)。プラグインの順 |
+| 5 | `tokenLastUsed` | `addStartCloser` | ○ | `Close()`。残りを flush する (#3065) | 常に |
+| 6 | `sigCapBuffer` | `addStartCloser` | ○ | `Close()`。残りを flush する | 常に |
+| 7 | `reactionFlushWorker` | `addWorker` | ○ | 1 と同じ | 常に |
+| 8 | `outboundRequestLog` | `addWorker` | ○ | 1 と同じ。止めるときに、最後の行の後の件数をログへ出す | 常に |
+| 9 | `outboundRouteCounts` | `addWorker` | ○ | 1 と同じ。止めるときに、Redis へ足していない経路ごとの件数を足す (#4358) | 常に (Redis が無ければ何もしない) |
+| 10 | `outboundRouteStatus` | `addWorker` | ○ | 1 と同じ。止めるときに、このプロセスの経路の状態を Redis から消す (#4358) | 常に (Redis が無ければ何もしない) |
+| 11 | `instanceCounterBuffer` | `addStartCloser` | ○ | `Close()`。残りを flush する | 常に |
+| 12 | `deliveryHealth` | `addStartStopper` | ○ | `Stop(ctx)` | queue role |
+| 13 | `inboxHealth` | `addStartStopper` | ○ | `Stop(ctx)` | queue role |
+| 14 | `relayHealth` | `addStartStopper` | ○ | `Stop(ctx)`。残りの受信の数を Redis へ足す (#3059) | queue role |
+| 15 | `hashtagService` | `addCloser` | | `Close(ctx)`。`Shutdown(ctx)`で in-flight の集計を待ち (#727)、時間切れなら警告を出す | 常に |
+| 16 | `retentionAggregateAtStartup` | `addWorker` | ○ | 1 と同じ | queue role |
+| 17 | `emojiInvalidationQueue` | `addStartStopper` | ○ | `Stop(ctx)`。ctxを切り、`Run`が溜まった分を送って返るのを待つ | 常に |
+| 18 | `userCacheLink` | `addWorker` | ○ | 1 と同じ | 常に |
+| 19 | `serverStatsPub` | `addPlainStartStopper` | ○ | `Stop()` | server role |
+| 20 | `queueStatsPub` | `addPlainStartStopper` | ○ | `Stop()` | server role で、queueInspector があるとき |
+| 21〜 | `pluginStorage:<名前>` | `addErrCloser` | | `Close()` (DB のプールを閉じる) | 有効なプラグインごと (`newServer` が DB の store を開くとき。本番の経路)。プラグインの順 |
 
-「常に」は role と設定に関係なく登録するもの。両方の role (既定) では 1〜15 がすべて、server role
-では 2〜7・10・12〜15、queue role では 1〜13 が並ぶ。`deliveryBreaker` は停止を持たないので、
+「常に」は role と設定に関係なく登録するもの。両方の role (既定) では 1〜20 がすべて、server role
+では 2〜11・15・17〜20、queue role では 1〜18 が並ぶ。`deliveryBreaker` は停止を持たないので、
 有無で並びは変わらない。
 
 **起動(#3703)。** `StartBackground`は次の順に起動する。本番の経路(Supervisor)は「構築 →
@@ -2374,7 +2380,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 3. chartの保存のloopを起動する(両方のrole。前と同じ)
 
 - **一覧をqueueより先に起動する理由。** queueのworkerのジョブが、バッファ(`instanceTouchBuffer`・
-  `sigCapBuffer`・`instanceCounterBuffer`)、配送の健全性(`deliveryHealth`・`inboxHealth`)、連合の
+  `sigCapBuffer`・`instanceCounterBuffer`)、配送の健全性(`deliveryHealth`・`inboxHealth`)、リレーからの受信の数(`relayHealth`、#3059)、連合の
   ルールの記録(`fedRuleHits`)へ書く。書き手より先に、溜めたものを流す側を動かす。schedulerの
   cronのジョブも同じworkerが処理する。#3703の前は構築の途中で起動していたので、queue・
   autoscale・scheduler・chartより先という相対的な順は変わらない。停止はqueueを先に止めてから一覧を
@@ -2426,12 +2432,12 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 
 | 部品 | 起動していないときの停止 |
 |---|---|
-| `instanceTouchBuffer`・`sigCapBuffer`・`instanceCounterBuffer` | `Close()`は`started`の印が無ければ、loopを待たずに残りを同期でflushして返る(`doneCh`を待たない) |
-| `deliveryHealth`・`inboxHealth` | `Stop(ctx)`は`cancel`がnilなら何もせずに返る |
+| `instanceTouchBuffer`・`tokenLastUsed`・`sigCapBuffer`・`instanceCounterBuffer` | `Close()`は`started`の印が無ければ、loopを待たずに残りを同期でflushして返る(`doneCh`を待たない) |
+| `deliveryHealth`・`inboxHealth`・`relayHealth` | `Stop(ctx)`は`cancel`がnilなら何もせずに返る |
 | `serverStatsPub`・`queueStatsPub` | `Stop()`は`started`がfalseなら何もせずに返る |
 | `emojiInvalidationQueue` | `Stop(ctx)`は起動していなければ`Run`を待たずに、溜まった分を同期で送って返る(#3705。バッファの`Close()`と同じ扱い)。送るのは締め切り(`drainTimeout`、2秒)と停止のctxの期限の早いほうまでで、1件ごとに送る前に見る。送信中の1件はpublishの側のtimeout(2秒)まで待つので、最悪で約4秒かかる(`router.go`のコメントの「最悪約4秒」と同じ) |
 | `fedRuleHits` | `Stop(ctx)`は`Start`の中で作ったctxをcancelするだけ。起動していなければcancelするものも待つgoroutineも無く、停止の印を立てるだけ(#3717。後の`Start`はloopを立てない) |
-| worker の 4 つ(`addWorker`) | 停止はctxをcancelし、起動していなければ`done`を待たずに返る。`done`は起動しないと閉じないので、待つと停止のctxの期限まで固まる(後始末は`context.Background()`で止めるので、永久に返らない) |
+| worker の 5 つ(`addWorker`) | 停止はctxをcancelし、起動していなければ`done`を待たずに返る。`done`は起動しないと閉じないので、待つと停止のctxの期限まで固まる(後始末は`context.Background()`で止めるので、永久に返らない) |
 | 起動を持たない部品(`metadataRefresher`・`hashtagService`・`pluginStorage:<名前>`) | 起動するものが無い。停止は#3703の前と同じ |
 
 **意図して変えた動き(#3703)。**
@@ -2640,7 +2646,7 @@ Supervisorの側は変えていない。停止のエラーの使われ方は次�
   有無) の 6 つの組で、一覧の名前の並びを固定する。`StopBackground` が一覧の停止の関数を、その順に、
   停止の ctx を渡して全部呼ぶことも見る
 - **起動の順と回数(#3703)。** 同じテストが6つの組で、構築の後に一覧の起動の印(`lifecycle.started`)が
-  立っていないことと、`StartBackground`を2回呼んでも、起動を持つ部品(表`partsStartedByStartBackground`の13個のうち、その組で
+  立っていないことと、`StartBackground`を2回呼んでも、起動を持つ部品(表`partsStartedByStartBackground`の17個のうち、その組で
   登録されるもの)が一覧の順に1回ずつ起動されることを見る。起動を持つ部品の集合が表とずれても落ちる
 - **構築だけでは部品が動かないこと(#3703)。** 一覧の起動を差し替えて見る上の検査は、一覧を通らずに構築の
   途中で起動する書き方を落とせない。`TestNewServer_ConstructionStartsNoPart`が両方のroleで、部品が回す
@@ -2660,8 +2666,8 @@ Supervisorの側は変えていない。停止のエラーの使われ方は次�
 - **値の型。** 同じテストが、各部品の `part` の動的な型を表 (`lifecyclePartTypes`) と照合する。
   名前が別の種類の値を持つ取り違え (`serverStatsPub` に `hashtagService` を渡すなど) は落ちるが、
   **同じ型の部品どうしの名前の取り違えは落とせない**。`deliveryHealth` と `inboxHealth` はどちらも
-  `*deliveryhealth.Service` で、`addWorker` の 4 つはどれも nil。値と停止の取り違えは、
-  値から作る12個では書けない(上の「同じ型どうしの取り違えを書く余地が無くなった範囲」)
+  `*deliveryhealth.Service` で、`addWorker` の 5 つはどれも nil。値と停止の取り違えは、
+  値から作る13個では書けない(上の「同じ型どうしの取り違えを書く余地が無くなった範囲」)
 - **値の同一性と、登録の経路。** 同じテストが、nil でない `part` どうしが互いに異なる値であることと、
   nilでない`part`を持つ部品がすべて値から作る登録を経ていること(上の`partsNotFromValue`の検査。#3717)を
   見る。値は同一性で比べるのでポインタに限り、**ポインタでない値を持つ部品は、それだけで落ちる** (値の型の部品を足すときは、
@@ -2674,13 +2680,13 @@ Supervisorの側は変えていない。停止のエラーの使われ方は次�
   ほかでは捨てること。`Close() error` のエラーを一覧のエラーにしないこと。同じ型の部品を 2 つ登録し、
   それぞれが自分の値を止めることも見る
 - **名前どおりの値を止めたこと。** `TestNewServer_ShutdownStopsTheNamedParts` が、`StartBackground`で起動してから
-  (#3703)、`StopBackground` の後に、次の部品が実際に止まったことを観測する。`instanceTouchBuffer`・`sigCapBuffer`・
+  (#3703)、`StopBackground` の後に、次の部品が実際に止まったことを観測する。`instanceTouchBuffer`・`tokenLastUsed`・`sigCapBuffer`・
   `instanceCounterBuffer` (閉じた後の書き込みは、溜めずにその場で DB へ書く)、`hashtagService`
   (書き込み中の worker を表の lock で止めておくと、`Shutdown(ctx)` が期限まで待って警告を出す)、
   `pluginStorage:<名前>` (閉じた後は DB のプールに Ping できない)。停止が ctx を無視する退行が
   入ると hashtag の worker を待ち続けるので、`StopBackground` を 10 秒で打ち切って落とす
-- **それ以外の部品** (`pollExpiryWorker`・`fedRuleHits`・`metadataRefresher`・`reactionFlushWorker`・
-  `deliveryHealth`・`inboxHealth`・`retentionAggregateAtStartup`・
+- **それ以外の部品** (`pollExpiryWorker`・`fedRuleHits`・`metadataRefresher`・`reactionFlushWorker`・`outboundRequestLog`・`outboundRouteCounts`・`outboundRouteStatus`・
+  `deliveryHealth`・`inboxHealth`・`relayHealth`・`retentionAggregateAtStartup`・
   `emojiInvalidationQueue`・`userCacheLink`・`serverStatsPub`・`queueStatsPub`) は、その名前の停止の
   関数が呼ばれることまでしか見ていない。停止の関数が名前どおりの値を止めているかは、外から観測する
   口が無く、テストしていない。`emojiInvalidationQueue`の`Start`/`Stop`
@@ -2909,10 +2915,13 @@ Supervisorの側は変えていない。停止のエラーの使われ方は次�
 setupRoutes()
   s.wireCacheInvalidation(…)   // #3901 から、urlPreview より前の登録はこの節 (wiring_cache_invalidation.go)
     s.addCache("cachedMeta", cacheFromDB, cachedMeta)
+    s.addCache("ads", cacheFromDB, adRepo)                 // #4276。/api/meta の応答の元
+    s.addCache("proxyAccountName", cacheFromDB, proxyAccountNames)  // #4276。見つかったプロキシの名前
     s.addCache("metaResponse", cacheFromDB, metaHandler)
     s.addCache("nodeinfo", cacheFromDB, nodeinfoHandler)
     s.addCache("captcha", cacheFromDB, reloadOnDrop(reloadCaptcha))   // #3777。捨てずに読み直す
     s.addCache("reactionBuffering", cacheFromDB, reloadOnDrop(reloadReactionBuffering))
+    s.addCache("workersRelayDisabled", cacheFromDB, reloadOnDrop(s.refreshRelayDisabled))  // #4358
     …
     s.addCache("userCache", cacheFromDB, s.userCache)       // 3 つは newServer で作る (#3723)
     s.addCache("relationCache", cacheFromDB, s.relationCache)
@@ -2960,7 +2969,7 @@ setupRoutes()
 
 | 系統 | 一覧の名前 | issue |
 |---|---|---|
-| meta | `cachedMeta`・`metaResponse`・`nodeinfo` | #3721 |
+| meta | `cachedMeta`・`ads` (`CachedAdRepository`。期限の切れていない広告、#4276)・`proxyAccountName` (`proxyAccountNames`。見つかったプロキシのシステムアカウントの名前、#4276)・`metaResponse`・`nodeinfo` | #3721 |
 | 利用者と関係 | `userCache` (`CachedUserRepository`)・`relationCache` (`RelationCache`)・`authTokens` (`AuthMiddleware` の tokenCache) | #3723 |
 | ロール | `roles` (`role.Service`。利用者のロール・ロールの一覧と、プラグインの policy の結果) | #3725 |
 | 絵文字とデコレーション | `emojis` (`CachedEmojiRepository`。ローカルの一覧と (name, host) の entry)・`emojiDecorations` (`avatardecoration.EmojiResolver`)・`avatarDecorations` (`avatardecoration.Resolver`。catalog) | #3727 |
@@ -2969,7 +2978,7 @@ setupRoutes()
 | 投稿・タイムライン・通知 | `antennas` (`CachedAntennaRepository`。有効なアンテナの全件)・`userWebhooks` (`CachedWebhookRepository`。有効な利用者の webhook の全件、#4218)・`pushSubscriptions` (`webpush.SubscriptionCache` のメモリの層)・`featuredNotes` (`notes.FeaturedRankingCache`。注目ノートの全体の順位)・`notePublisher` (`stream.NotePublisher`。直前に pack したノート)・`timelineJSON` (`notes.TimelineJSONCache`。opt-in のタイムラインの最初の頁) | #3736 |
 | 管理画面と統計 | `driveUsage` (`driveusage.Service`。ドライブの使用量の集計)・`dbHealth` (`dbhealth.Service`。DB の統計)・`statsCounts` (`stats.Handler`。`/api/stats` の instance と note_reaction の総数)・`ipLogWindow` (`iplog.Service`。書いた (利用者, IP) の印) | #3738 |
 | 外部とファイル | `urlPreview` (`urlpreview.Fetcher`。URL ごとのプレビュー)・`remoteStats` (`federation.RemoteStatsFetcher`。リモート利用者の統計の件数と作成日時)・`fetchRSS` (`fetchrss.Handler`。URL ごとの pack 済みの本文)・`pluginPeers` (`nodeInfoPeerLister`。相手の nodeinfo にあるプラグインの名前)・`twemojiBadge` (`twemojiBadgeHandler`。名前ごとの焼いた PNG) | #3776 |
-| 起動時の写し(段階4の最後) | `captcha`(captchaのproviderの組)・`reactionBuffering`(リアクションのバッファの切り替え)。どちらも捨てずにmetaから読み直す項目(`reloadOnDrop`) | #3777 |
+| 起動時の写し(段階4の最後) | `captcha`(captchaのproviderの組)・`reactionBuffering`(リアクションのバッファの切り替え)・`workersRelayDisabled`(中継Workerを管理者が止めたかの写し。#4358で足した。5秒ごとにも読み直す)。どれも捨てずにmetaから読み直す項目(`reloadOnDrop`) | #3777 |
 
 - 利用者と関係の系統の 3 つは、どれもこのプロセスだけで全部を捨てる処理を元から中に持っていて
   (`invalidateAllLocal`・`apply({All: true})`・`tokenCache.invalidateAll`)、`DropLocal()` はそれを
@@ -3069,7 +3078,7 @@ setupRoutes()
 - ドライブのストレージの backend (`coredrive.MetaStorage`) は、どの系統にも入れない。使うたびに meta
   (`cachedMeta`) を読み、オブジェクトストレージの設定から作った鍵が変わったときだけ作り直すので、meta を
   捨てれば追従する (meta が読めないときは、前の backend を使い続ける)
-- `instance` の書き込みのバッファ (`TouchBuffer`・`CapabilityBuffer`・`CounterBuffer` の保留) は値のキャッシュではなく
+- `instance` の書き込みのバッファ (`TouchBuffer`・`CapabilityBuffer`・`CounterBuffer` の保留) と、アクセストークンの最終使用日時のバッファ (`accesstoken.LastUsedBuffer`、#3065) は値のキャッシュではなく
   書き込みの保留で、捨ててはいけない。メンテナンスに入ると世代を止め、`StopBackground` の中の `Close` が
   保留の分を書き出してから閉じる (DB を戻すのはその後)。段階 (6) で別に決める予定だったが、#3802 で範囲を
   狭めないと決め、決めることは無くなった
@@ -3369,13 +3378,13 @@ upstream に無い、または cherrypick 由来の加算機能（wire 互換を
 
 `MK_` プレフィックスの環境変数でオーバーライド可（例 `MK_DB_HOST`）。詳細は [configuration.md](configuration.md)。
 
-マイグレーション（`migration/`、golang-migrate、現在 147 本）:
+マイグレーション（`migration/`、golang-migrate、現在 198 本）:
 
-Misakiの独自処理は別系列の`migration/local/000001_misaki_drop_remote_avatar_decorations`へ置く。本体140本とforkの1本は別の台帳で管理する。旧Misaki版では上流と異なる番号を割り当てていたため、既存DBの更新は[移行履歴の照合](misaki-migration-reconciliation.md)に従う。
+Misakiの独自処理は別系列の`migration/local/000001_misaki_drop_remote_avatar_decorations`へ置く。本体198本とforkの1本は別の台帳で管理する。旧Misaki版では上流と異なる番号を割り当てていたため、既存DBの更新は[移行履歴の照合](misaki-migration-reconciliation.md)に従う。
 
-- TS Misskey の既存テーブルへは原則**追加のみ**。例外が 23 件あり、うち 17 件は Elythia が自分で作ったものの除去・初期化か upstream 追随 ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。Go 固有の追加列・テーブルは `IF NOT EXISTS`。
+- TS Misskey の既存テーブルへは原則**追加のみ**。例外が 55 件あり、うち 48 件は Elythia が自分で作ったものの除去・初期化か upstream 追随、Elythia が使わない本家の index の除去、または書き込みを減らすための index の置き換え ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。Go 固有の追加列・テーブルは `IF NOT EXISTS`。
 - drop-in テストで発見した補完列は専用マイグレーションで追加。
-- down スクリプトは必須（data loss する場合は `-- data loss:` で明記する）。**ただしこれは今後の規約で、既存の down は守れていない** — 宣言があるのは 35 本だけで、宣言が無いまま `DROP TABLE` / `DROP COLUMN` する down が 52 本ある (数え方は migration-from-ts.md と同じ)（[migration-from-ts.md](migration-from-ts.md#elythia-内での切り戻し)）。
+- down スクリプトは必須（data loss する場合は `-- data loss:` で明記する）。**ただしこれは今後の規約で、既存の down は守れていない** — 宣言があるのは 42 本だけで、宣言が無いまま `DROP TABLE` / `DROP COLUMN` する down が 52 本ある (数え方は migration-from-ts.md と同じ)（[migration-from-ts.md](migration-from-ts.md#elythia-内での切り戻し)）。
 
 ```bash
 make migrate-up      # 最新まで
@@ -3440,7 +3449,7 @@ CLAUDE.md の Section 1 / 2 にあった表とツリーを、#3248 でここへ�
 ├── cmd/
 │   └── elythia/            # 実行バイナリ。internal/cli を呼ぶだけ
 ├── internal/               # 全31ディレクトリ (`git ls-tree -d HEAD internal/ | wc -l`)
-│   ├── cli/                # elythia のサブコマンド (serve / migrate / backfill <名前> / backup <名前> / maintenance <enter|exit|wait|status> / doctor / fsck / config-dump / healthcheck / dump-routes)
+│   ├── cli/                # elythia のサブコマンド (serve / migrate / backfill <名前> / backup <名前> / cherrypick <名前> / maintenance <enter|exit|wait|status> / doctor / fsck / config-dump / healthcheck / dump-routes)
 │   ├── backup/             # DB のバックアップ (`elythia backup`、#3457)。保存先 (S3 互換 / ディレクトリ)、世代の置き方、pg_dump での取得
 │   ├── config/             # 設定ローダー（Misskey YAML互換）
 │   ├── db/                 # GORM の PostgreSQL 接続配線
@@ -3465,12 +3474,13 @@ CLAUDE.md の Section 1 / 2 にあった表とツリーを、#3248 でここへ�
 │   ├── entitycompat/       # 静的な shape drift 検出と doc gate（Section 8 / docs/shape-drift.md）
 │   ├── pluginspec/         # 公開プラグインAPIの面を抽出（entitycompat が使う）
 │   ├── pluginstore/        # プラグインごとの専用 PostgreSQL schema (#2481)
+│   ├── pluginjson/         # プラグインの request body を厳しく読む判定 (本体と plugintest で共有)
 │   ├── safehttp/           # 外向きHTTPの共通ヘルパー（SSRFガード等）
 │   ├── charttick/          # チャートの絶対時刻を再導出する TickFunc 群
 │   ├── effectivepolicy/    # ロールポリシーの host schema (本番の解決とプラグイン検証で共有)
 │   ├── l10n/               # サーバーが送るメール文面のロケール解決
 │   ├── safemath/           # 固定幅へ寄せるときに飽和させる算術ヘルパー
-│   ├── maintenance/        # SQL migration として書けない後始末バッチ（`elythia backfill <名前>` で手動で回す）
+│   ├── maintenance/        # SQL migration として書けない後始末バッチ（`elythia backfill <名前>` で手動で回す）と、CherryPick から来た DB の判定と置き換え (`elythia cherrypick`、#4246)
 │   ├── maintmode/          # メンテナンスモード (全プロセスが DB を手放す)。Redis の状態・各プロセスの報告・pg_stat_activity で held を決める判定役・メンテナンス中の HTTP 応答 (#3463)
 │   ├── frontendutil/       # 同梱フロントエンドの資産配信ヘルパー
 │   ├── pgarray/            # database/sql 用の PostgreSQL 配列型
@@ -3478,11 +3488,12 @@ CLAUDE.md の Section 1 / 2 にあった表とツリーを、#3248 でここへ�
 │   ├── bgwork/             # 世代ごとに、投げっぱなしで起動する goroutine を数える箱。世代の停止で上限付きで待ち、待ちの 3/4 で ctx を切る (#3661)
 │   ├── sentry/             # sentry-go の配線
 │   ├── redislog/           # go-redis の内部ロガーを slog へ流す配線
+│   ├── logsetup/           # `logging` の設定 (レベル・形式) からプロセス全体の slog のロガーを作る (#3089)
 │   ├── misc/               # ユーティリティ（ID生成 等。既定は`aidx`、Section 6 参照）
 │   └── testutil/           # テスト用ヘルパー（testcontainers、モック）
 ├── plugin/                 # プラグインが import する公開パッケージ（docs/plugins/）
 ├── plugins/                # プラグイン本体。gitignore 済で同梱するものだけ例外指定
-├── tools/                  # parity ゲート / コード生成のCLI群（apicompat、shapediff、pluginbuild 等）
+├── tools/                  # parity ゲート / コード生成のCLI群（apicompat、shapediff、pluginbuild 等）と、中継Worker（workers-relay、#4304）
 ├── migration/              # golang-migrate用SQLファイル（`NNNNNN_name.up.sql` / `.down.sql`）
 ├── tests/                  # Go の e2e（`tests/e2e` / `tests/e2e-federation`）と、Go 以外の検証基盤（playwright / diff / dropin / bench / upstream-e2e 等）
 ├── frontend/               # 同梱フロントエンド。fork した Misskey TS を取り込んだ pnpm workspace（#3379）

@@ -87,6 +87,126 @@ docker compose exec -T redis sh -c "redis-cli --scan --pattern '<prefix>list:*' 
 
 dumpから戻す方法は、DBの大きさに比例して止まる時間が延びる。止まる時間が長くなりすぎるサーバーでは、`pg_upgrade`で上げる方法がある。data volumeを新しい版の形式へその場で変換するので、表の中身を書き直さず、`--link`を付ければコピーもしない。ただし、両方の版のサーバーのプログラムが同じ場所に要り、`--link`で上げた後は古い版では開けなくなる。手順はPostgreSQLの文書(`pg_upgrade`)に従い、**上げる前に上の手順2・3でバックアップを取って確かめておく**。
 
+## systemd の PostgreSQL と Docker の PostgreSQL の間で移す
+
+ホストにsystemdで入れたPostgreSQLと、composeの`db`(DockerのPostgreSQL)の間でDBを移す手順(#4250)。どちらの向きも、`elythia backup take`で移行元から世代を取り、`elythia backup restore -mode empty`で移行先の空のDBへ戻す。**既定はDockerのPostgreSQL**(同梱のcompose)で、systemdは、すでにホストで動かしているPostgreSQLを使いたいときのための構成。
+
+手順は、上の[PostgreSQL 16 → 18 への移行](#postgresql-16--18-への移行-既存環境)と同じ流れで、取る側と戻す側で別の設定ファイルを使うところだけが違う。`backup`サービスの設定(保存先と、暗号化するなら鍵)は、先に[DBのバックアップ](backup.md)に従って済ませておく。
+
+### 前提
+
+- **取る側と戻す側の設定ファイルは、`db:`の節だけを変え、`backup:`の節(保存先)は同じにする。** 保存先が違うと、戻す側から世代が見えない。設定ファイルはDBのパスワードを含むので、誰でも読める権限にせず、`backup`のコンテナ(UID 70)から読めるようにする(例: `chown root:70`と`chmod 640`。composeで動かす本体(UID 991)にもmountするなら、そちらからも読めるようにする)
+- **戻す先のサーバーは、取ったサーバーと同じか新しい版にする(マイナー版も含む。`SELECT version()`で比べる)。** 版を下げて戻す道は無い。`backup`のimageの`pg_restore`は18で、それより古いサーバーへ戻すと`pg_restore is 18 but the server is 16`で止まる(何も作る前に止まる)。PG18で動いているDBをsystemdの側へ移すなら、systemdのPostgreSQLを18以上(同じか新しいマイナー版)にする
+- **systemdのPostgreSQLから取るのは、古い版(16など)からでもよい。** `pg_dump`は自分より古いサーバーから取れる。逆に、`backup`のimageの`pg_dump`は18なので、19以降のサーバーからは取れない。手順の`backup verify`は`backup`のimageのPostgreSQLへ戻して確かめるので、systemdのPostgreSQLの方が新しいマイナー版だと止まりうる([確かめる](backup.md#確かめる))
+- **移行元で`pg_bigm`の拡張を使っているなら、移行先にも入れる。** 無いと`lacks extensions the backup uses: pg_bigm`で止まる。Dockerの側は、[pg_bigm](#pg_bigm-日本語の部分一致検索を高速化)のimage(`deploy/postgres-bigm`)を使う。systemdの側は、下の[pg_bigmをソースから入れる](#pg_bigmをソースから入れる)で入れる
+- 戻す先には、空のDBと、そのDBの持ち主のロールを先に作っておく。**文字コードとロケールが世代と違うと止まる**(`backup restore`の検査。止めたときは、合うDBを作る`CREATE DATABASE`の文を表示する)。世代のロケールは、保存先の世代の`meta.json`の`databaseLocale`にある
+
+### 接続先の書き方
+
+systemdのPostgreSQLにUnixソケットで繋ぐときは、`db.host`にソケットのディレクトリを書く(`port`はソケットのファイル名の数字)。
+
+```yaml
+db:
+  host: /var/run/postgresql
+  port: 5432
+  db: misskey
+  user: misskey
+  pass: <パスワード>
+```
+
+コンテナ(`backup`サービスや、composeで動かす本体)からソケットで繋ぐときは、`-v /var/run/postgresql:/var/run/postgresql`でソケットのディレクトリをmountする。コンテナの中のユーザーはホストのユーザーと違うので、`pg_hba.conf`に、Elythiaのユーザーをパスワードで通す`local`の行を、既定の`peer`の行より上に書き、PostgreSQLを読み直す。DBは絞らない。Elythiaは、本体のDBのほかに、メンテナンスモードの判定で`maintenance.maintenanceDb`(既定`postgres`)へ、`backup restore -mode swap`で`<DB名>_restore_<日時>`へ繋ぐ。
+
+```text
+# pg_hba.conf (local all all peer より上)
+local   all   <ユーザー>   scram-sha-256
+```
+
+```bash
+sudo systemctl reload postgresql
+```
+
+TCPで繋ぐなら、`db.host`はコンテナから見たホストの宛先にする(コンテナの中の`127.0.0.1`はコンテナ自身を指す)。たとえば、composeのサービスに`extra_hosts: ["host.docker.internal:host-gateway"]`を足して`host.docker.internal`を書く。PostgreSQLの側は、`listen_addresses`でその宛先を待ち受け、`pg_hba.conf`にコンテナの網からの`host`の行を足す。
+
+### 手順
+
+`.config/systemd.yml`(systemdのPostgreSQLを指す)と`.config/docker.yml`(composeの`db`を指す)の2つの設定を用意する。`backup`サービスは`.config/docker.yml`を`/app/.config/default.yml`にmountしているので、もう一方は別の名前でmountして`-config`で選ぶ。
+
+systemd → Docker:
+
+```bash
+# 1. 書き込みを止める (Elythia の本体と backup-daemon)
+sudo systemctl stop elythia          # ユニットの名前は環境に合わせる。compose で動かしているなら docker compose stop app
+docker compose stop backup-daemon    # 使っているなら
+# 2. systemd の PostgreSQL から取る。出力の世代 ID を控える
+docker compose run --rm --no-deps \
+  -v "$PWD/.config/systemd.yml:/app/.config/systemd.yml:ro" -v /var/run/postgresql:/var/run/postgresql \
+  backup take -config .config/systemd.yml
+docker compose run --rm --no-deps backup verify <世代ID>
+# 3. compose の db を空で立て、戻す
+docker compose up -d db
+docker compose run --rm --no-deps backup restore -id <世代ID> -mode empty -confirm <DB名>
+docker compose exec db vacuumdb -U <DBのユーザー> -d <DB名> --analyze-in-stages
+# 4. 本体と backup-daemon の設定の db: を compose の db に向けて起動し、確かめる
+docker compose up -d
+docker compose exec app /app/elythia doctor
+```
+
+- 手順3で`restore`がロケールの違いで止まったときは、表示された`CREATE DATABASE`の文で、composeの`db`のDBを作り直してから流し直す(`docker compose exec db psql -U <DBのユーザー> -d postgres`で、空のDBを`DROP DATABASE`してから作る)。systemdのクラスタは、ホストのロケール(`C.UTF-8`や`ja_JP.UTF-8`など)で作られていることが多く、composeの`db`が作るDBと合わないことがある
+- composeの`db`はホストにポートを公開していない。本体をホストのバイナリのまま動かすなら、`db`のポートを`127.0.0.1`へ公開するなどして、本体から届くようにする
+
+Docker → systemd(systemdのPostgreSQLは、取ったサーバーと同じか新しい版):
+
+```bash
+# 1. systemd の PostgreSQL に、ロールと空の DB を作る。ロケールは世代の meta.json の
+#    databaseLocale の collate / ctype (provider が libc のとき) に合わせる
+sudo -u postgres createuser -P <ユーザー>
+sudo -u postgres createdb -O <ユーザー> -T template0 -E UTF8 \
+  --locale-provider=libc --lc-collate=<collate> --lc-ctype=<ctype> <DB名>
+# 2. 書き込みを止める
+docker compose stop app backup-daemon
+# 3. compose の db から取る
+docker compose run --rm --no-deps backup take
+docker compose run --rm --no-deps backup verify <世代ID>
+# 4. systemd の PostgreSQL へ戻す
+docker compose run --rm --no-deps \
+  -v "$PWD/.config/systemd.yml:/app/.config/systemd.yml:ro" -v /var/run/postgresql:/var/run/postgresql \
+  backup restore -config .config/systemd.yml -id <世代ID> -mode empty -confirm <DB名>
+sudo -u postgres vacuumdb -d <DB名> --analyze-in-stages
+# 5. 本体と backup-daemon の設定の db: を systemd の PostgreSQL に向けて起動し、確かめる
+```
+
+- 手順1の`createdb`が`invalid locale name`で落ちるときは、ホストにそのロケールを作る(`locale-gen`)。どの値を渡すか迷ったら、一度`restore`を流すと、合うDBを作る`CREATE DATABASE`の文を表示して止まる
+- **手順5では、本体と`backup-daemon`の両方を向け直す。** `backup`・`backup-daemon`サービスは`.config/docker.yml`を読むので、その`db:`をsystemdのPostgreSQLへ向け、ソケットで繋ぐならこれらのサービス(composeで動かす本体も)に`/var/run/postgresql`のmountを足す(`compose.uds.yaml`がPostgreSQLのソケットをmountしているのと同じ形)。向け直さないまま`backup-daemon`を再開すると、composeの古い`db`を取り続け、`keep`を超えた世代の整理も進む。向け直したことを確かめてから再開する
+- 移す間に止まる時間は、書き込みを止めてから、戻し終わって起動するまで
+- Redisは消さない(`-mode empty`で最新の世代を戻すときの既定)。止めた時点のDBを戻すので、Redisと食い違わない。理由は上の16 → 18の手順の説明と同じ。**これは、本体が使うRedisを移す前後で変えないときに限る。** 本体をホストからcomposeへ(またはその逆へ)移してRedisも替えるなら、元のRedisに残った配送待ち(`Delete`の再試行など)は届かなくなる。移した先のRedisに以前の中身が残っているなら、`restore`に`-redis clean`を渡して片付ける
+- 移行元のDBとvolumeは、移した先で動くことを確かめるまで消さない。元に戻すときは、本体と`backup-daemon`の設定の`db:`を移行元へ向け直して起動する(移行先で起動した後に戻すなら、上の16 → 18の手順と同じくRedisを片付ける)
+
+### pg_bigmをソースから入れる
+
+PGDGのaptリポジトリ(Debian・Ubuntu向けにPostgreSQLを配っているもの)には、`pg_bigm`のパッケージが無い(Debian bookwormで確かめた)。同梱のimage(`deploy/postgres-bigm/Dockerfile`)と同じcommitを、ソースからビルドして入れる。`pg_config`は、動かしている版のものを名指しする(複数の版の開発用のパッケージが入っていると、別の版を指すことがある)。
+
+```bash
+sudo apt install build-essential postgresql-server-dev-18 curl
+commit=735dceba0ecdd8ac1aaaaa207226a7102b6bbd71   # deploy/postgres-bigm/Dockerfile の PG_BIGM_COMMIT
+curl -fsSL "https://github.com/pgbigm/pg_bigm/archive/$commit.tar.gz" | tar xz
+cd "pg_bigm-$commit"
+make USE_PGXS=1 with_llvm=no PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config
+sudo make USE_PGXS=1 with_llvm=no PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config install
+```
+
+世代に`pg_bigm`の拡張が含まれていれば、`backup restore`が戻すときに拡張を作る。戻すのは設定のDBユーザーで、拡張を作れるのはそのDBの持ち主かsuperuserに限られることがある。手順どおりにそのユーザーをDBの持ち主にしておくか、作れなければ、superuserで先に`CREATE EXTENSION pg_bigm`を流してから戻す。
+
+### 確かめた範囲
+
+隔離した環境で、Debianの`postgres:<版>-bookworm`のimageをsystemdの代わりにし(Unixソケットで接続)、`pg_bigm`入りのPG18をDockerの側にして、両方の向きを試した(2026-11-23)。`backup`のimageを直接動かし、取る側と戻す側で設定ファイルを分けて流した。この環境では、両側のDBのロケールの名前が既定で一致していた(実際のsystemdのクラスタでは、上のとおり合わないことがある)。名前が同じでも、glibc(Debian)とmusl(alpine)では文字列の並び順が違う。索引は戻すときに作り直されるので壊れないが、並び順に依る結果は変わりうる。
+
+| 向き | 移行先 | 結果 |
+|---|---|---|
+| systemd(PG16)→ Docker | PG18 | 成功。行の数が一致し、トークン・サインイン・投稿・リアクションがそのまま使えた |
+| Docker → systemd | PG16 | `pg_restore is 18 but the server is 16`で、書き込む前に止まった |
+| Docker → systemd | PG18、`pg_bigm`無し | `lacks extensions the backup uses: pg_bigm`で、書き込む前に止まった |
+| Docker → systemd | PG18、`pg_bigm`をソースからビルド | 成功 |
+
 ## バックアップから戻す (restore)
 
 `elythia backup restore`は、保存先の世代からDBを戻す(#3461)。同じサーバーで今のDBと入れ替える形は、管理画面からも行える([画面から戻す](backup.md#画面から戻す-3463)。本体を止めずに、バックアップ用のサービスがメンテナンスに入れて行う)。バックアップ用のimage(`pg_restore`を持つ)の中で動かす。戻す先によって2つの形がある。
@@ -331,6 +451,49 @@ LIMIT 20;
 
 `auto_explain.log_analyze` を `on` にすると実際の行数と時間も出るが、すべての SQL に計測の負荷が掛かるので、本番では既定 (`off`) のままにする。
 
+## PostgreSQLの設定の目安
+
+**同梱のcomposeの例は、PostgreSQLに設定を何も渡していない。** そのままだと`shared_buffers`は既定の128MB、コンテナの`/dev/shm`はDockerの既定の64MBで動く。小さな構成ではそれで動くが、メモリに余裕があるなら次を目安に上げる(#4336)。値はサーバーのメモリと、同じ機械で動かすもの(Elythia、Redis、Meilisearchなど)を見て決める。**メモリの少ない機械(2GB前後で全部を同居させるなど)では、既定のままでよい。**
+
+| 設定 | 既定 | 目安 | 理由 |
+|---|---|---|---|
+| `shared_buffers` | 128MB | PostgreSQLに使わせるメモリの1/4程度 | 表と索引をメモリに置く量。足りないと、よく読む表もOSのキャッシュとの往復になる。**再起動しないと変わらない** |
+| `effective_cache_size` | 4GB | PostgreSQLに使わせるメモリの1/2〜3/4 | plannerが「キャッシュに載っている」と見込む量で、メモリを確保するものではない。実際より大きいと、索引を使う計画を選びすぎる |
+| `random_page_cost` | 4 | SSDなら1.1 | 既定は回転するディスクを前提にしている。SSDで既定のままだと、索引を使う方が速い問い合わせでも表を全部読む計画を選びやすい |
+| `shm_size`(composeの設定) | 64MB | 256MB以上 | `/dev/shm`は、並列の問い合わせ(`max_parallel_workers_per_gather`、既定2)や並列の索引作成(migrationを含む)が使う共有メモリの置き場(`dynamic_shared_memory_type=posix`)。足りないと`could not resize shared memory segment`で落ちる。`shared_buffers`は`/dev/shm`を使わない(`shared_memory_type=mmap`) |
+
+Docker Composeでは、PostgreSQLのサービス(UDS構成の`compose.uds.yaml`では`postgres`、`docker-compose.yml`などでは`db`)に足す。次は**メモリ4GBをPostgreSQLに使わせる例**で、値は上の目安で計算し直す。composeの例にもコメントで添えてある。
+
+```yaml
+  db:   # compose.uds.yaml では postgres
+    shm_size: 256mb
+    command: ["postgres",
+              "-c", "shared_buffers=1GB",
+              "-c", "effective_cache_size=3GB",
+              "-c", "random_page_cost=1.1"]
+```
+
+- **`command:`は1つにまとめる。** 上の[pg_stat_statements](#pg_stat_statements-重い-sql-を測る)の`-c`と一緒に使うときは、同じ配列に並べる(`command:`を2つ書くと、composeが`mapping key "command" already defined`で読み込めない)
+- 変えたらPostgreSQLのコンテナを作り直す(`docker compose up -d db`、bundled imageの構成なら`docker compose -f docker-compose.image.yml up -d db`、UDS構成なら`docker compose -f compose.uds.yaml up -d postgres`)。効いているかは`SHOW shared_buffers;`などで確かめる
+- **Elythiaは自分の接続でJITを切っている**(#4327)。Elythiaの問い合わせの多くは数十行で止まるのに、見積もりの費用がJITの閾値を超えやすく、そのたびにコンパイルが乗るため。サーバーの`jit`を変える必要は無い。PgBouncerのように起動時の`options`を受け付けない経路では、設定の`db.jit: true`で送らないようにする([configuration.mdの「PostgreSQLのJIT」](configuration.md#postgresqlのjit-dbjit))
+
+### 接続の数
+
+PostgreSQLの`max_connections`の既定は100で、そのうち3本(`superuser_reserved_connections`)はsuperuser用に残る。Elythiaが張りうる接続の上限は次のとおりで、DBのサーバーごとに数える(実際に張るのは、混み具合に応じてこれ以下)。25本は`db.maxOpenConns`の既定(`internal/db/db.go`)、4本はプラグインの保存先のプールの上限(`internal/pluginstore`の`defaultMaxConns`)。
+
+| 張るもの | 主のDB | レプリカ(`dbReplications`を使うとき) |
+|---|---|---|
+| Elythiaのプロセス(`serve`)1つ | 25本(`db.maxOpenConns`、既定25) | レプリカそれぞれに25本(同じ値) |
+| 有効なプラグイン1つ | 4本(プラグインの保存先。起動のときに開く。プロセスごと) | 0本 |
+| バックアップのdaemon | 取るあいだ2本(snapshotを持つ接続と`pg_dump`)。戻すあいだも数本 | 0本 |
+| `elythia migrate`/`backfill`などのコマンド | 動かしているあいだだけ | 0本 |
+
+このほか、メンテナンスモードの判定や、プラグインの保存先のschemaを作るとき、バックアップの前の疎通の確認で、短い接続を1本ずつ張る。
+
+- **プロセスを増やすと掛け算になる。** [Webと配送を別ノードに分ける](#web-と配送を別ノードに分ける)ときや、`MK_ONLY_QUEUE`/`MK_ONLY_SERVER`のプロセスを並べるときは、プロセスの数だけ25本(と、プラグインの分)が増える。例: Webと配送の2プロセスで、プラグインが3つなら、主のDBに`2 × (25 + 3 × 4) = 74`本(バックアップのdaemonを動かすなら、取るあいだはさらに2本)
+- **超えたときのエラーは2つある。** superuserでないロールは、`max_connections`から予約の3本を引いた数(既定97)を超えると`remaining connection slots are reserved for roles with the SUPERUSER attribute`、100本に達すると`sorry, too many clients already`で失敗する。**同梱のcomposeでは、Elythiaは`POSTGRES_USER`(公式のimageではsuperuser)で繋ぐので、予約の3本もElythiaが使い切りうる。** そうなると、運営者が`psql`で入って調べることもできない。Elythiaの合計に一時的な接続を足しても、`max_connections`から予約の3本を引いた数(既定97)を超えないようにする(superuserでない専用のロールで繋げば、予約の3本は運営者に残る)
+- 足りなくなるときは、`max_connections`を上げる(PostgreSQLの再起動が要り、1本ごとにメモリを使う)か、`db.maxOpenConns`を下げる。**レプリカ(物理レプリケーション)を使っているなら、レプリカの`max_connections`も主と同じかそれ以上にする**(下回るとレプリカが起動しない)。**上げるときはレプリカを先に、下げるときは主を先に変える。** 逆の順にすると、動いているレプリカは値の変更をWALで受け取った時点でWALの適用を止め、Elythiaが読みに行くレプリカが古い内容を返し続ける。`db.maxOpenConns`を下げると、混んでいるときにGoの側で接続の空きを待つ。多くは応答が遅くなるだけだが、期限のある処理では待っているあいだに時間切れになりうる
+
 ## Docker Compose (TCP)
 
 最も簡単な起動方法。PostgreSQL、Redis、Elythiaの3サービスをTCPで接続する。
@@ -418,7 +581,7 @@ make image-build       # ghcr.io/elythia-network/elythia:bundled をローカル
 `bundled` / `latest` は develop の最新を指す **可変タグ**。本番ではバージョンを固定する。**古い版に固定するときは、その版の compose を使う** (compose は同じ版の image の呼び方に合わせてある。2.0.0 で実行バイナリを `elythia` にまとめた、#3394)。
 
 ```bash
-MK_IMAGE=ghcr.io/elythia-network/elythia:2.3.0-bundled docker compose up -d
+MK_IMAGE=ghcr.io/elythia-network/elythia:2.4.0-bundled docker compose up -d
 ```
 
 **2.0.0 より前の版は、以前の置き場所 `ghcr.io/shiroha-a/mk` にある** ([タグの一覧](https://github.com/users/shiroha-a/packages/container/package/mk)。リポジトリを `Elythia-Network/elythia` へ移した 2.0.0 から、イメージの置き場所も変わった。#3394)。
@@ -453,7 +616,7 @@ gh workflow run docker.yml -f tag=1.1.0
 TS版Misskeyのイメージからアセットをコピーすることも可能:
 
 ```dockerfile
-FROM misskey/misskey:2026.11.0 AS misskey-assets
+FROM misskey/misskey:2026.12.0 AS misskey-assets
 FROM ghcr.io/elythia-network/elythia:latest
 COPY --from=misskey-assets /misskey/built /frontend
 COPY --from=misskey-assets /misskey/packages/frontend/assets /client-assets
@@ -704,14 +867,17 @@ worker 数は既定値がキューごとに違い、`stuck 検出` は**キュ�
 
 ```
   ok    config.url   https://example.com
-  ok    database     接続 ok / migration version 147
+  ok    config.consistency 効いていない設定は無い
+  ok    database     接続 ok / migration version 198
   ok    database-health dead tuple と VACUUM に問題なし (122 テーブル)
   ok    pg-stat-statements 使っていない (shared_preload_libraries に無い)
   ok    root user    meta.rootUserId 設定済み
   ok    redis        接続 ok
+  ok    cron-jobs    14 件の定期処理が予定どおり動いている
+  ok    relays       購読しているリレーは無い
   FAIL  webfinger    status 403 (連合が無効)
         インスタンス設定の `federation` が `none` になっている。連合するなら管理画面で有効にする
-  ok    nodeinfo     elythia 2.3.0
+  ok    nodeinfo     elythia 2.4.0
   warn  actor        assertionMethod (Ed25519) が無い
         RSA だけでも連合できる。Ed25519 を公開すると対応実装との署名検証が軽くなる
   ok    tls          証明書の残り 68 日
@@ -725,11 +891,14 @@ warn は「見ておくべき」であって「壊れている」ではないた
 | 検査 | 内容 |
 |---|---|
 | `config.url` | 絶対 URL か、https か |
+| `config.consistency` | 起動はするが効いていない設定が無いか (警告だけ、#3056)。効いていない `MK_*`、`meilisearch.host` の無い `meilisearch`、不明な `fulltextSearch.provider`、ループバック以外の `http` の `url` を見る。判定は[効いていない設定の警告](configuration.md#効いていない設定の警告-3056)。doctor は doctor を実行した環境の変数を見る (サーバーと同じコンテナで実行する) |
 | `database` | 接続と、`schema_migrations` が同梱マイグレーションに追いついているか。fork の系列 (`migration/local/`) を同梱しているときは `schema_migrations_local` も見る ([fork の独自 migration](fork-migrations.md#doctor)) |
 | `database-health` | dead tuple が溜まった表や、VACUUM されていない表が無いか (警告だけ) |
 | `pg-stat-statements` | `pg_stat_statements` の読み込みと拡張が食い違っていないか (警告だけ。[pg_stat_statements](#pg_stat_statements-重い-sql-を測る)) |
 | `root user` | `meta.rootUserId` が設定されているか。**未設定だと root 判定が効かず**、`admin/accounts/create` の初回セットアップ判定がローカル利用者数のガードだけに依存する状態になる。指名し直すには DB を直接更新する (`update-meta` は `rootUserId` を受け付けない) |
 | `redis` | 接続 |
+| `cron-jobs` | 定期処理 (cron) が止まっていないか、最後の回が失敗していないか (警告だけ、#3050)。queue を回すプロセスが Redis に書いた記録を読む。最後に始めた時刻 (一度も走っていなければ登録した時刻) から 2 回分の予定と 1 分を過ぎても始まっていないものを、止まったと見る。1 回の遅れは、長い処理や再起動で普通に起きるので警告にしない。cron の一覧が無いとき (queue を回すプロセスが起動していない) も警告にする。最後の実行は管理画面の「ジョブキュー」の「定期処理」で見られる |
+| `relays` | 購読している (accepted の) リレーから届いているか (警告だけ、#3059)。最後に受け取った時刻・承認された時刻・数え始めた時刻のうち最も新しいものから 7 日を過ぎても何も届いていないリレーを警告にする。queue を回すプロセスが Redis に書いた記録と、DB のリレーの一覧を読む。数え始める前 (queue を回すプロセスが一度も起動していない) は skip。受信の内訳は管理画面の「リレー」で見られる |
 | `webfinger` | **公開 URL 経由**で `acct:instance.actor@<host>` が引けるか |
 | `nodeinfo` | discovery から本体まで辿れるか |
 | `actor` | `application/activity+json` で返るか、`publicKey` / `assertionMethod` が載っているか、`id` の host が `url` と一致するか |
@@ -833,8 +1002,8 @@ listen に失敗してもログを出して動き続け、配送ノードなら�
   溜まったら「全体を落とす」1 件に畳む (受信処理を Redis の応答待ちで止めない)。
   停止時は溜まっている分を最大 2 秒かけて送ってから止まる (締め切りの直前に送り始めた 1 件は、自分の 2 秒の timeout まで続くので、最悪で約 4 秒)。
   **通知が届かない場合の上限は TTL** で、絵文字の更新・削除は 10 分、「その絵文字は
-  無い」は 1 分残りうる。該当するのは、Redis の再接続中などで publish を取りこぼした
-  場合、停止処理の 2 秒で送り切れなかった場合と送信側が止まった後の書き込み
+  無い」は 1 分残りうる。該当するのは、送る側が Redis の再接続中などで publish に
+  失敗した場合、停止処理の 2 秒で送り切れなかった場合と送信側が止まった後の書き込み
   (停止中にまだ走っている受信ジョブなど)、DB を直接書く後始末バッチ
 - 同じ形で全プロセスへ伝えているキャッシュと、その event (`internal:` の後ろの名前) は次のとおり。
   通知が届かない場合の上限は、どれもそれぞれのキャッシュの TTL になる。自分の通知の
@@ -861,9 +1030,21 @@ listen に失敗してもログを出して動き続け、配送ノードなら�
   下の 5 つは #3664 で足した。それまでは書いたプロセスでしか捨てず、例えば管理画面で
   インスタンスを停止しても、配送ノードは最大 5 分その相手へ配送を続けていた。
   この 5 つと `emojiCacheInvalidated` は、受け側の待ち行列 (トピックごとに 1024 通) が
-  溢れて通知を捨てたときも、そのキャッシュを丸ごと捨てて埋める (捨てる呼び出しは
-  トピックごとに同時に 1 つで、呼んでいる間や直後に捨てた分は、前の呼び出しから
-  200 ミリ秒以上空けてもう 1 回。溢れが続いても、捨てる回数は 1 秒に数回まで)。
+  溢れて通知を捨てたときと、受け側の購読の接続を繋ぎ直したとき (#4295) も、その
+  キャッシュを丸ごと捨てて埋める (捨てる呼び出しはトピックごとに同時に 1 つで、
+  呼んでいる間や直後に捨てた分は、前の呼び出しから 200 ミリ秒以上空けてもう 1 回。
+  溢れが続いても、捨てる回数は 1 秒に数回まで)。繋ぎ直したときは、新しい接続で購読が
+  効いてから捨てる (先に捨てると、繋ぎ直すまでの通知の分が、読み直したキャッシュに
+  古いまま残りうる)。書き込みは通るのに応答が返らない購読の接続 (半開き) は go-redis
+  が繋ぎ直さないので、待機中も 30 秒ごとに確かめる (その間に Redis から何か届いていれば
+  送らない)。2 秒のうちに応答が無いのが 2 回続いたら、購読ではない通常の接続で Redis に
+  PING を送り、それに応答したうえで、もう一度送った確認にも購読の接続が応答しないときだけ
+  接続を作り直す。PING にも応答しないときは Redis 自体が詰まっている (`CLIENT PAUSE`、
+  重い処理、瞬断) ので作り直さず、30 秒後に確かめ直す (接続が生きていれば、詰まりが
+  解けた後にそのまま届く)。気付くまでは最大で約 36 秒 (30 + 2 × 3 秒と PING の 1 往復) で、
+  その間は `stream:` の配信も止まる。作り直した接続も応答しないときは、次に作り直すまでの
+  間隔を 30 秒、60 秒と倍にしていき、5 分を上限にする (作り直しは続ける。購読の接続が
+  応答したら元に戻す)。
   絵文字由来のデコレーションは絵文字の一覧のキャッシュから作るので、
   `emojiCacheInvalidated` を受けたプロセスは、ローカルの絵文字に関わる通知では絵文字の
   キャッシュを捨てた後にデコレーションの map も捨てる (読めない通知・溢れでは両方)。
@@ -1341,7 +1522,7 @@ upstream以外の設定はTCP構成と同じ。同梱の`deploy/uds/nginx/mkgo.c
 
 既存のMisskey (TypeScript版)からの移行手順は[TS版からの移行ガイド](migration-from-ts.md)を参照。
 
-ElythiaはTS版のPostgreSQL/Redisをそのまま引き継いで起動できる。設定の`id`をTS版と揃えること、`migrate up`の前にバックアップを取ることなどの条件は移行ガイドにある。TS版へ戻すことは保証しない (#3191)。マイグレーションはTS版テーブルに対して原則追加のみだが、例外が 23 件ある ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。
+ElythiaはTS版のPostgreSQL/Redisをそのまま引き継いで起動できる。設定の`id`をTS版と揃えること、`migrate up`の前にバックアップを取ることなどの条件は移行ガイドにある。TS版へ戻すことは保証しない (#3191)。マイグレーションはTS版テーブルに対して原則追加のみだが、例外が 55 件ある ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。
 
 ## アップデート
 
@@ -1364,6 +1545,8 @@ AP の acct 解決が 404 になる)。メンションは WebFinger で既存の
 外れて配送されない (#3330)。**保存側を正規化したのが 1.3.0 なので、それより古い版から上げる場合ほど
 対象行は多い。** 確認方法と手順は[後始末バッチ](#後始末バッチ)の
 `backfill remote-host` (上げる前の版の image では `/app/backfill-remote-host`)。
+
+**2.1.0 以前から上げると、上げる前後で再投函を防ぐ鍵が重ならないので、上げる前に処理したリクエストを上げた後の版は見分けられず、同じリクエストが上げた後に 1 回ずつ通ることがある。** 2.2.0 以降のどの版へ上げても同じで、2.2.0 からの既知の差 (#4275)。詳しくは[2.1.0 以前から上げた直後の再投函](#210-以前から上げた直後の再投函-4275)。
 
 **`docker compose up -d` は再起動を保証しない。** compose はイメージと設定が変わらなければコンテナを作り直さないが、フロントエンドは bind-mount なのでフロントエンドだけ更新したときは何も変わらない。原則 3 を満たすには `restart` を明示するか、それを行う `make uds-restart` / `make docker-restart` を使う。2026-09-07 にこれで本番のフロントエンドが 10 分近く起動しなくなった (#2885)。
 
@@ -1390,7 +1573,10 @@ make uds-rebuild           # フロントエンド + イメージ (docker 構成
 make uds-restart           # 再起動 + 配信アセットの検証 (同 docker-restart)
 make uds-backup-refresh    # backup-daemon (と作ってあれば backup) の image を作り直す (UDS だけ、#3682)
 make frontend-precompress  # 事前圧縮 (.br / .gz) を足す。再起動の後でよい (#3593)
+make frontend-dts          # 型定義 (d.ts) を作る。配信には要らず、再起動の後でよい (#4264)
 ```
+
+`make frontend-dts` は、`frontend/packages/` の i18n / misskey-js / misskey-reversi / misskey-bubble-game の型定義 (d.ts) だけを作る。フロントエンドのビルド (`e2e-frontend-build` / `uds-frontend-build`) は `NODE_ENV=production` で流すので d.ts を作らず、同じチェックアウトで `make frontend-check` などの型検査を回すときにだけ要る。配信物 (`frontend/built`) は触らない。`make uds-update` は再起動の後にこれを呼び、**失敗しても失敗にしない** (警告を出すだけ)。`make docker-update` は呼ばない (使うなら手で流す)。フロントエンドを手でビルドしたチェックアウトで型検査を回すときは、先に `make frontend-dts` を流す。
 
 `make frontend-precompress` は、`frontend/built` の JS / CSS などに brotli と gzip で圧縮したファイル (`.br` / `.gz`) を足す。Elythia は `Accept-Encoding` に応じてそれをそのまま返し、無いファイルはその場で gzip する。**ビルドの中では圧縮しない** — 圧縮には 8 コアで約 1 分かかり、ビルドの中に入れると下の 404 の窓がその分延びる。再起動の後に流せば、窓は今までと同じ長さで済み、圧縮が終わるまではその場の gzip で配信される。書き込みは一時ファイルからの rename なので、作りかけのファイルは配信されない。途中で止めても、もう一度流せば残りだけを作る。対象は名前に内容の hash が付いたファイルだけ (`manifest.json` や `loader/*` には作らず、作っても使わない)。
 
@@ -1476,11 +1662,15 @@ SELECT version, dirty FROM schema_migrations;
 
 ### 大きな表に index を足す migration
 
-`note` などの大きな表への index は、`CREATE INDEX CONCURRENTLY` で 1 ファイルに 1 本ずつ作る (例: `000054`、`000091`)。`000123`〜`000131` (#3590) も、`000126` を除いてこの形にしている。`000132` (#3612、`note_reaction` の `IDX_note_reaction_userId_id`) と `000140` (#3369、`note` のチャンネルの部分 index `IDX_note_channelId_userId_id`)、`000141` (#4021、`following` の配信の部分 index `IDX_following_followeeId_id_home`)、`000142` (#4164、`drive_file` の本家と同じ index `IDX_55720b33a61a7c806a8215b825`。TS 版から移った DB には元からある) も同じ形。`000126` (`user` の `avatarId` / `bannerId`) は、TS 版から移った DB では作らないための条件を `DO` ブロックで書いており、`DO` の中では `CONCURRENTLY` が使えないので、普通の `CREATE INDEX` で作る。
+`note` などの大きな表への index は、`CREATE INDEX CONCURRENTLY` で 1 ファイルに 1 本ずつ作る (例: `000054`、`000091`)。`000123`〜`000131` (#3590) も、`000126` を除いてこの形にしている。`000132` (#3612、`note_reaction` の `IDX_note_reaction_userId_id`) と `000140` (#3369、`note` のチャンネルの部分 index `IDX_note_channelId_userId_id`)、`000141` (#4021、`following` の配信の部分 index `IDX_following_followeeId_id_home`)、`000142` (#4164、`drive_file` の本家と同じ index `IDX_55720b33a61a7c806a8215b825`。TS 版から移った DB には元からある)、`000150` (#4263、`user` の凍結中とローカルの削除済みの部分 index `IDX_user_hidden_id`)、`000153`〜`000156` (#4329、`following` の本家と同じ 2 本 `IDX_4ccd2239268ebbd1b35e318754` / `IDX_fcdafee716dfe9c3b5fde90f30`、`note` のローカルのノートの部分 index `IDX_note_local_id`、`chat_message` の未読の DM の部分 index `IDX_chat_message_toUserId_unread`) も同じ形。`000126` (`user` の `avatarId` / `bannerId`) は、TS 版から移った DB では作らないための条件を `DO` ブロックで書いており、`DO` の中では `CONCURRENTLY` が使えないので、普通の `CREATE INDEX` で作る。
+
+`000157`〜`000179` (#4330、Elythia が使わない index を落とす) も、`DROP INDEX CONCURRENTLY` を 1 ファイルに 1 本ずつ流す。作るときと同じく書き込みを止めず、下の「始まる前からある transaction の終わりを待つ」と `statement_timeout` / `lock_timeout` の注意も同じく当たる。落とす途中で切られた index は INVALID のまま残るので、流し直せば名前で落ちる。**流す前に、残す側の index (`000123`・`000131`・`000132`・`000140`・`000142` が作るもの) が INVALID になっていないことを下の SQL で確かめる。** INVALID のまま単独列の index を落とすと、その列を引く問い合わせと外部キーの検索が表を全部読む。
+
+`000181`〜`000191` (#4331) は、`note` の配列の 4 列 (`fileIds` / `mentions` / `tags` / `visibleUserIds`) の全体の GIN を、空でない配列だけの部分 index に置き換える。新しい部分 index を作ってから古い index を落とす順なので、索引の無い時間はできない。**ただし、`000181`〜`000184` が途中で失敗して流し直したときは、作りかけ (INVALID) の部分 index を `IF NOT EXISTS` が素通りする。** 失敗して dirty になったら、流し直す前 (`migrate force` の前) に、下の SQL で 4 本の部分 index が INVALID でないことを確かめる (INVALID なら落としてから流し直す)。ただし**旧版を動かしたまま流さない**。旧版の問い合わせは部分 index の条件 (`cardinality(...) > 0`) を書かないので、古い index が落ちた時点から、メンション・ハッシュタグ・添付で引く問い合わせが `note` を全部読む。`000180` は `note` の `fillfactor` を 90 にする設定で、一瞬のロックしか取らない。
 
 `CONCURRENTLY` は書き込みを止めないが、次の点に注意する。
 
-- **migration を流しているあいだ、Elythia は起動しない。** UDS の entrypoint と compose の `migrate` サービスは、migration を流し終えてからサーバーを起動する。作る時間は表の行数に比例する。検証用の DB (ノート 60 万件、`note` の本体 257MB、`note_unread` 10 万行、PostgreSQL 18、キャッシュに載った状態) では、`000123` (チャンネルの部分 index) が 0.34 秒、`000124` (`visibleUserIds` の GIN) が 0.39 秒、`000127` (`note_unread`) が 0.20 秒だった。`000140` は、別の検証用の DB (ノート 200 万件、`note` の本体 333MB、うちチャンネル付き 11.7 万件、PostgreSQL 18.6、キャッシュに載った状態) で 0.53 秒だった。`000141` は、使い捨ての `following` (100 万行、本体 208MB、PostgreSQL 18.6、キャッシュに載った状態) で 0.77 秒だった。本番の行数では測っていないので、`SELECT count(*) FROM note;` (`000141` なら `following`) で見積もる
+- **migration を流しているあいだ、Elythia は起動しない。** UDS の entrypoint と compose の `migrate` サービスは、migration を流し終えてからサーバーを起動する。作る時間は表の行数に比例する。検証用の DB (ノート 60 万件、`note` の本体 257MB、`note_unread` 10 万行、PostgreSQL 18、キャッシュに載った状態) では、`000123` (チャンネルの部分 index) が 0.34 秒、`000124` (`visibleUserIds` の GIN) が 0.39 秒、`000127` (`note_unread`) が 0.20 秒だった。`000140` は、別の検証用の DB (ノート 200 万件、`note` の本体 333MB、うちチャンネル付き 11.7 万件、PostgreSQL 18.6、キャッシュに載った状態) で 0.53 秒だった。`000141` は、使い捨ての `following` (100 万行、本体 208MB、PostgreSQL 18.6、キャッシュに載った状態) で 0.77 秒だった。`000150` は、使い捨ての `user` (2.2 万行、PostgreSQL 18.6、キャッシュに載った状態) で 0.03 秒だった (index に入るのは凍結・削除の行だけだが、作るときは表を全部読む)。`000155` はノート 60 万件、`000156` は `chat_message` 23 万行 (うち受け取った DM 1.5 万通) の検証用の DB (#4329 の調査、PostgreSQL 18、キャッシュに載った状態) で、それぞれ 0.33 秒と 0.1 秒だった。`000153` / `000154` と `000181`〜`000184` は測っていない (`000181`〜`000184` は `note` の行数で見積もる。部分 index に入るのは空でない配列の行だけだが、作るときは表を全部読む)。本番の行数では測っていないので、`SELECT count(*) FROM note;` (`000141`・`000153`・`000154` なら `following`、`000150` なら `"user"`、`000156` なら `chat_message`) で見積もる
 - **止めずに済ませたいときは、旧版を動かしたまま同じ SQL を先に流してよい。** どれも `IF NOT EXISTS` なので、後で migration が流れたときは名前で何もしない。index を足すだけの migration に限る (旧版のサーバーが、知らない index があっても動くため)
 - **`000126` は、作るあいだ `user` への書き込みを止める。** 止まる時間は `user` の行数に比例する (規模の例: 利用者 22,000 人の DB で 2 本合わせて 50ms)。先に流すなら、書き込みの少ない時間帯にする。**`user` に書き込み中の長い transaction があると、`000126` はその終わりを待ち、待っているあいだも後から来た `user` への書き込みが全て後ろに並ぶ。** 下の `lock_timeout` を 0 にして流すときは、待ちが切られずに続くので、この意味でも書き込みの少ない時間帯を選ぶ
 - **`CONCURRENTLY` は、始まる前からある transaction が全て終わるのを待つ。** 長い transaction (バックアップの `pg_dump` など) が走っていると、その終わりまで進まない。待っているあいだも書き込みは止めないが、migration は終わらない
@@ -1500,7 +1690,7 @@ SELECT version, dirty FROM schema_migrations;
 - **途中で失敗すると、使えない (INVALID の) index が名前ごと残る。** 次に流すと `IF NOT EXISTS` が名前で何もしないので、**使えない index が残ったまま migration が成功扱いになる**。流し直す前に、INVALID の index が無いかを見る
 
   ```sql
-  -- 000123〜000132 (#3590 / #3612)、000140 (#3369)、000141 (#4021)、000142 (#4164) の index に絞る。別の migration なら、その migration が作る名前に置き換える
+  -- 000123〜000132 (#3590 / #3612)、000140 (#3369)、000141 (#4021)、000142 (#4164)、000150 (#4263)、000153〜000156 (#4329)、000181〜000184 (#4331) の index に絞る。別の migration なら、その migration が作る名前に置き換える
   SELECT i.relname FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_namespace n ON n.oid = i.relnamespace
    WHERE n.nspname = current_schema() AND NOT x.indisvalid
@@ -1509,7 +1699,12 @@ SELECT version, dirty FROM schema_migrations;
                        'IDX_antenna_note_unread_noteId', 'IDX_channel_note_unread_noteId',
                        'IDX_promo_read_noteId', 'IDX_following_followeeId_notify_normal',
                        'IDX_note_reaction_userId_id', 'IDX_note_channelId_userId_id',
-                       'IDX_following_followeeId_id_home', 'IDX_55720b33a61a7c806a8215b825');
+                       'IDX_following_followeeId_id_home', 'IDX_55720b33a61a7c806a8215b825',
+                       'IDX_user_hidden_id', 'IDX_4ccd2239268ebbd1b35e318754',
+                       'IDX_fcdafee716dfe9c3b5fde90f30', 'IDX_note_local_id',
+                       'IDX_chat_message_toUserId_unread', 'IDX_note_fileIds_nonempty',
+                       'IDX_note_mentions_nonempty', 'IDX_note_tags_nonempty',
+                       'IDX_note_visibleUserIds_nonempty');
   ```
 
   名前で絞るのは、別の作業の index を消さないため。例えば `REINDEX CONCURRENTLY` の途中には `<名前>_ccnew` という INVALID の index ができ、その `REINDEX` が失敗するとそのまま残る。失敗して残ったものは作っている最中ではないので、下の `pg_stat_progress_create_index` の確認をすり抜ける。migration の index と取り違えて消すと、その作業の後始末の手がかりを失う
@@ -1690,6 +1885,28 @@ pluginbuild: plugins/foo: go.mod が以前のモジュールパス github.com/sh
 - **`build-with-plugins` を呼んでいる場合**: `uses:` を `Elythia-Network/elythia/.github/workflows/build-with-plugins.yml@<タグ または コミット SHA>` に、`mk_repository` を渡しているなら `Elythia-Network/elythia` に書き換える
 - **DB**: migration `000116` が、`meta.repositoryUrl` / `meta.feedbackUrl` のうち以前の既定値のままの行を新しい URL にする。自分で設定した値には触らない
 - 2.0.0 より前の版のイメージは、以前の置き場所 (`ghcr.io/shiroha-a/mk`) に残っている
+
+### `uploadableFileTypes`を空にしたロールが全部の型を拒否するようになった版へ上げる
+
+この版から、ロールのポリシーと基本のポリシーの`uploadableFileTypes`(アップロードできるファイルの種類)を**空の一覧**にしていると、モデレーター以外は**どの種類のファイルも上げられなくなる**。本家と同じ扱いで、空の一覧は「何も許さない」の意味になる。以前の版は、空の一覧を未設定とみなして既定の許可(`text/*`・`image/*`など)に戻していた。
+
+止まるのは画面からのアップロードだけではない。利用者のドライブへファイルを置く処理は同じ判定を通るので、次のものも失敗するようになる。
+
+- データの書き出し(設定の「インポートとエクスポート」)。書き出したJSON・CSV・zipを、その利用者のドライブに置くため。本家も同じ
+- プラグインが管理するアカウント(bot)のアバターとバナーの取り込み。そのアカウントがモデレーターでなければ、そのアカウントに当たるロールの値で判定される
+
+- 当たるのは、管理画面でこの欄を**空にして保存したことがある**ロールと基本のポリシーだけ。欄に触らずに保存したロールや、「ベースロールの値を使用」(`useDefault`)にしてあるロールは変わらない
+- 上げる前に、管理画面の「ロール」で各ロールと基本のポリシーの「アップロード可能なファイル種別」が空になっていないかを見る。既定に戻したいロールは「ベースロールの値を使用」をオンにし、基本のポリシーは欄に許可する種類(既定と同じなら`text/*`・`application/json`・`image/*`・`video/*`・`audio/*`の5つ)を書いて保存する
+- モデレーター・管理者・初期ユーザーは、ポリシーに関係なく上げられる
+- プラグインがこのポリシーを返す場合は、nilでない空のslice(`[]string{}`・`[]any{}`)が空の一覧になる。型付きのnil(`[]string(nil)`・`[]any(nil)`)は、そのcontributionを出さなかったのと同じに扱う([プラグインの書き方](plugins/authoring.md))
+
+### 2.1.0 以前から上げた直後の再投函 (#4275)
+
+**2.1.0 以前の版から上げると、上げる前後で再投函を防ぐ鍵が重ならないので、上げる前に処理したリクエストを上げた後の版は見分けられず、同じリクエストが上げた後に 1 回ずつ通ることがある。** 行き先が 2.2.0 以降のどの版でも同じで、2.2.0 からそうなっている (#4275 で増えたものではない)。
+
+- 受信の再投函を防ぐ鍵 (`internal/queue/processors/inbox_replay.go`) は、1.3.0〜2.1.0 は activity の id から作っていた (1.3.0 より前はこの確認が無い)。2.2.0 からは署名が覆う Date ヘッダーと本文のダイジェスト (`Digest` ヘッダー) から作るので、2.1.0 以前が覚えた鍵を新しい版は見ない
+- 捕まえた署名付きのリクエストを投げ直されると、`Undo(Follow)` や `Undo(Block)` のような状態を戻す活動が効いてしまう
+- 2.2.0 以降の版から上げるときは、鍵の作り方が同じなので何もしなくてよい
 
 ### 切り戻し
 
@@ -1875,11 +2092,12 @@ docker compose run --rm --no-deps --entrypoint /app/elythia app backfill channel
 
 ### `backfill hashtag-mentions` — 公開範囲を限ったノートだけで使われたタグの利用者を外す
 
-ハッシュタグの利用者 (`hashtag` の `mentioned{,Local,Remote}UserIds` と各数) は、本家と同じく
+ハッシュタグの利用者 (`000192` からは `hashtag_user` の `kind` 0 の行と、`hashtag` の `mentioned{,Local,Remote}UsersCount`。#4333) は、本家と同じく
 public / home のノートだけから積む。それより前の版は、フォロワー限定・宛先指定のノートからも積んでいた。
 このバッチは、フォロワー限定・宛先指定でタグの付いたノートを id の順に読み、「作者 × タグ」の組ごとに、
-その作者に同じタグの public / home のノートが無ければ、利用者の配列と数から外す。利用者が誰も残らず、
-プロフィールのタグ (`attached*`) にも使われていない行は、名前ごと消す。
+その作者に同じタグの public / home のノートが無ければ、利用者の一覧 (`hashtag_user`) と数から外す。
+利用者が誰も残らず、プロフィールのタグ (`hashtag_user` の `kind` 1) にも使われていない行は、名前ごと消す。
+`hashtag` の配列の列 (`mentionedUserIds` など) は `000192` から書かないので、結果は `hashtag_user` で確かめる。
 
 本家は利用者を足すだけで、ノートを消しても引かない。このため、いまあるノートから全体を作り直すことは
 しない (消したノートの分まで落ちてしまう)。public / home のノートを消していて、公開範囲を限ったノートだけが
@@ -2383,7 +2601,10 @@ policy さえあればログイン IP が読める。**
 残っている記録の件数で、**同じ (利用者, IP) の観測は約 1 時間に 1 件へ丸めている**
 (毎リクエスト書くと書き込みが接続数に比例するため)。同じ IP から 1 時間に 100 回
 繋いでも 1 件にしかならないので、**回数の多寡を「よく使っている」の強さとして
-読まないこと。** 同じ理由で、この値はランキングの計算に一切入らない。
+読まないこと。** 同じ理由で、この値はランキングの計算に一切入らない。丸めに使う
+プロセス内の履歴は、1 時間の間も利用者 20,000 人・1 人あたり IP 32 個までで、
+溢れたら古いものから忘れる (本家 2026.12.0 と同じ上限)。忘れた組はもう一度数えるので、
+多くの IP を行き来する利用者や、利用者の多いサーバーでは、1 時間に 2 件以上になることがある。
 
 **同じ IP を使ったことは、同一人物であることを意味しない。** 家庭・会社・学校の
 共有回線、携帯の CGNAT、VPN、公衆 Wi-Fi はいずれも多数の利用者で IP を共有する。

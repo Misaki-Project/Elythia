@@ -297,6 +297,7 @@ type FileResolver interface {
 // EmojiResolver resolves custom emoji names to their model data.
 type EmojiResolver interface {
 	FindByNameAndHost(name string, host *string) (*model.Emoji, error)
+	FindManyByNamesAndHost(names []string, host *string) ([]*model.Emoji, error)
 }
 
 // NoteResolver resolves a note by ID (for quote renote URI lookup).
@@ -600,8 +601,8 @@ func (r *Renderer) RenderPerson(u *model.User, profile *model.UserProfile, publi
 	// collection URI を入れる (pinned note を連合先へ公開する、#1876)。
 	p.Featured = APLenientID(r.urls.UserFeatured(u.ID))
 	p.MisskeyRequireSigninToViewContents = APLenientBool(u.RequireSigninToViewContents)
-	p.MisskeyMakeNotesFollowersOnlyBefore = lenientIntPtr(u.MakeNotesFollowersOnlyBefore)
-	p.MisskeyMakeNotesHiddenBefore = lenientIntPtr(u.MakeNotesHiddenBefore)
+	p.MisskeyMakeNotesFollowersOnlyBefore = optionalIntPtr(u.MakeNotesFollowersOnlyBefore)
+	p.MisskeyMakeNotesHiddenBefore = optionalIntPtr(u.MakeNotesHiddenBefore)
 	// `_misskey_canChat` は CherryPick 互換の chat 連合 capability flag。
 	// chatScope == "none" 以外なら true (everyone/followers/following/mutual)
 	// と公開する。granular な scope は受信側で local 強制されるので AP には
@@ -615,7 +616,8 @@ func (r *Renderer) RenderPerson(u *model.User, profile *model.UserProfile, publi
 	}
 
 	// ユーザーのカスタム絵文字をEmoji tagとして追加
-	r.addEmojiTags(&p.Tag, u.Emojis, nil)
+	// 上限の前に保存された行も、Person には先頭の MaxUserEmojis 件だけを載せる。
+	r.addEmojiTags(&p.Tag, u.Emojis, nil, model.MaxUserEmojis)
 	// user.tags を Hashtag として追加 (#1560、upstream renderHashtag)。
 	// href/name 形式は RenderNote の Hashtag と揃える。
 	for _, tag := range u.Tags {
@@ -737,6 +739,14 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 		// sensitive=true。file 由来の flip は下の attachment ループで行う。
 		Sensitive: n.CW != nil,
 	}
+	// 編集したノートは、編集日時を `updated` に載せる (#4320)。Mastodon は `updated` の
+	// ある Update だけを編集として扱い、それより古い `updated` の Update を捨てる。
+	// 取得 (GET) にも載せて、取り直した相手が編集済みだと分かるようにする。引用の承認や
+	// 投票数の配り直しの Update にも載るが、日時は保存済みと同じなので、Mastodon は
+	// 編集ではなく付随情報の更新として扱う (同じ日時は「より新しい編集」にならない)。
+	if n.UpdatedAt != nil {
+		out.Updated = APLenientTimestamp(n.UpdatedAt.UTC().Format(publishedLayout))
+	}
 
 	// quote renote の URI を先に解決する (gate と quote-inline span の両方で使う)。
 	var quoteURI string
@@ -812,7 +822,7 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 	}
 
 	// Custom emoji tags
-	r.addEmojiTags(&out.Tag, n.Emojis, nil)
+	r.addEmojiTags(&out.Tag, n.Emojis, nil, 0)
 
 	to, cc := r.addressing(n)
 
@@ -989,13 +999,38 @@ func (r *Renderer) resolveNoteURI(noteID string) string {
 }
 
 // addEmojiTags resolves custom emoji names and appends EmojiTag entries.
-func (r *Renderer) addEmojiTags(tags *APObjectList, emojiNames []string, host *string) {
+//
+// 名前は重複を除き、limit が正ならその件数で打ち切る。絵文字はまとめて 1 回で
+// 引く (以前は名前ごとに 1 回引いていて、名前の多い Person の描画が重かった)。
+func (r *Renderer) addEmojiTags(tags *APObjectList, emojiNames []string, host *string, limit int) {
 	if r.emojiResolver == nil || len(emojiNames) == 0 {
 		return
 	}
+	names := make([]string, 0, len(emojiNames))
+	seen := make(map[string]struct{}, len(emojiNames))
 	for _, name := range emojiNames {
-		emoji, err := r.emojiResolver.FindByNameAndHost(name, host)
-		if err != nil {
+		if limit > 0 && len(names) >= limit {
+			break
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	found, err := r.emojiResolver.FindManyByNamesAndHost(names, host)
+	if err != nil {
+		return
+	}
+	byName := make(map[string]*model.Emoji, len(found))
+	for _, e := range found {
+		if e != nil {
+			byName[e.Name] = e
+		}
+	}
+	for _, name := range names {
+		emoji, ok := byName[name]
+		if !ok {
 			continue
 		}
 		// localOnly 絵文字は『この instance 限定』の明示意図なので AP tag から
@@ -1061,8 +1096,10 @@ func (r *Renderer) RenderQuestionUpdate(n *model.Note, idGen id.Generator) (*Upd
 }
 
 // RenderNoteUpdate builds an `Update` wrapping the current rendering of a local
-// note. `updated` を付けないので、Mastodon は編集ではなく付随情報 (引用の承認・
-// 引用してよい範囲・投票数) の更新として扱う (#3234)。
+// note. ノートの編集 (#4320) と、付随情報 (引用の承認・引用してよい範囲・投票数) の
+// 配り直し (#3234) の両方に使う。Note の `updated` は編集したノートにだけ付き、値は
+// 保存済みの編集日時なので、Mastodon は新しい編集日時の Update だけを編集として扱い、
+// 付随情報の配り直しは編集として扱わない。
 //
 // 引用の承認を引けなければ error を返す。承認の抜けた Update を受けた Mastodon は、
 // 承認済みの引用を未承認に戻す (承認 URI が変わったとみなす)。
@@ -1249,7 +1286,16 @@ func (r *Renderer) RenderUndoBlock(blockerID, blockeeURI string) *Undo {
 // .000Z published を入れる (#1993)。inner Follow の @context は upstream 同様
 // 落とす (outer Undo のみ @context を持つ)。
 func (r *Renderer) RenderUndoFollow(followerID, followeeURI string) *Undo {
+	return r.RenderUndoFollowWithID(followerID, followeeURI, r.urls.FollowURI(followerID, followeeURI))
+}
+
+// RenderUndoFollowWithID is RenderUndoFollow for a Follow whose id is followID
+// rather than the FollowURI Elythia sends: a following taken over from a TS
+// database keeps the id of the Follow TS sent in following.requestId
+// (upstream 2026.11.1, #18163).
+func (r *Renderer) RenderUndoFollowWithID(followerID, followeeURI, followID string) *Undo {
 	inner := r.RenderFollow(followerID, followeeURI)
+	inner.ID = followID
 	inner.Context = nil
 	u := &Undo{
 		Activity: Activity{
@@ -1595,7 +1641,7 @@ func (r *Renderer) RenderLike(reactor *model.User, targetURI string, reaction st
 			h := host
 			hostPtr = &h
 		}
-		r.addEmojiTags(&l.Tag, []string{name}, hostPtr)
+		r.addEmojiTags(&l.Tag, []string{name}, hostPtr, 0)
 	}
 	AddContext(l)
 	return l

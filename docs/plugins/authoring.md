@@ -37,7 +37,7 @@ Go側のcallbackを持たずフロントだけを配布する場合は `frontend
 ```
 module github.com/you/elythia-plugin-myplugin
 
-go 1.27.4
+go 1.27.5
 
 require github.com/elythia-network/elythia v0.0.0
 
@@ -185,7 +185,7 @@ if _, err := ctx.API().AsUser(userID).Call(req.Context(), "notes/create", params
 return raw, nil
 ```
 
-Elythia の既存エンドポイントをプロセス内で呼ぶ。**可視性・権限・レート制限が自動的に効く**ので、モデレーション状態などを自前で持たなくてよい。
+Elythia の既存エンドポイントをプロセス内で呼ぶ。**可視性・権限が自動的に効く**ので、モデレーション状態などを自前で持たなくてよい。レート制限は `AsUser` ならその利用者の枠で効くが、`Anonymous()` には事実上掛からない（[レート制限は一律の既定値](#レート制限は一律の既定値)）。
 
 **`Call` の第 1 引数は `context.Context`。** `plugin.Context` は満たさないので `ctx` を渡すとコンパイルできない。ルートの中なら `req.Context()`、ジョブの中なら受け取った `context.Context` を渡す。
 
@@ -196,6 +196,46 @@ Elythia の既存エンドポイントをプロセス内で呼ぶ。**可視性�
 upstream が `kind` を宣言しない資格情報必須エンドポイントで app token を一律拒否するのと同じ規則で、プラグインのルートには `kind` にあたる宣言が無いためこちら側に倒してある。第三者アプリから叩かせたい処理は、プラグインのルートではなく本体のエンドポイント（scope が宣言されている）に置くこと。
 
 非 2xx は `*plugin.APIError` になる。本文が入っているので Misskey のエラーコードで分岐できる。
+
+### 呼び出し元のプラグインを確かめる
+
+`ctx.API()`は、他のプラグインのルート(`plugin/<名前>/...`)も呼べる。呼ばれた側は
+`plugin.InternalCaller(req)`で、呼び出し元のプラグインの名前を確かめられる(#4398)。
+プラグインの間でだけ使わせたいルートは、これで守る。**`Call`はPOSTで送るので、そのルートは
+`r.POST`で登録する。** `r.GET`で登録すると、プロセス内からは届かない。
+
+```go
+caller, ok := plugin.InternalCaller(req)
+if !ok || caller != "allowed-plugin" {
+	return nil, plugin.Errorf(http.StatusForbidden, "not allowed")
+}
+```
+
+- **ブラウザなど外部から来たリクエストでは、必ず`ok`が`false`になる。** 名前は本体が
+  プロセス内の呼び出しにだけ付けるもので、ヘッダーなどで名乗ることはできない。本体自身の
+  プロセス内の呼び出しも`ok`は`false`になる
+- **同じプロセスで動くプラグイン同士を隔離するものではない。** 協調する同梱のプラグインの
+  間で、呼び出し元を見分けるためのもの
+- **名前は、直前に呼んだプラグインのもの。** Bが、Aから受けたリクエストの`req.Context()`の
+  ままCを呼んでも、Cから見える呼び出し元はBになる
+- **名前は利用者の認可の代わりにならない。** `AsUser`で呼ばれたときは`req.UserID()`も
+  入っているので、利用者についての判定は別に行う
+- **`Anonymous()`での呼び出しは、レート制限が事実上かからない。** 利用者がいないうえ、
+  プロセス内の呼び出しはIPごとの制限からも外れるため。他のプラグインに枠を貸すルートは、
+  呼び出し元の名前ごとに自前の上限を持つこと
+- **呼び先のルートが無くても、エラーにならないことがある。** queueの役割だけのプロセスには
+  プラグインのルートが無く、呼び先のプラグインが無効・未導入のときも同じになる。そこへのPOSTは
+  本体のAPIのcatchallに落ち、エラーではなく`200 {}`が返る(GET以外の未登録エンドポイントと
+  同じ扱い)。呼ばれる側は必ずフィールドを持つ応答(例: `{"ok":true}`)を返し、呼ぶ側は
+  そのフィールドを確かめる。`{}`は届かなかったものとして扱うこと
+
+テストでは、`plugintest.Request`の`InternalCaller`に呼び出し元の名前を入れる。
+
+```go
+routes := plugintest.New(t).Routes(def)
+_, err := routes.Call(t, "POST /lend", plugintest.Request{InternalCaller: "allowed-plugin"})
+require.NoError(t, err)
+```
 
 ### ロールの付与を確認する
 
@@ -447,6 +487,68 @@ func onReversi(c context.Context, ctx plugin.Context, ev plugin.Notification) er
 - **ランダムマッチ (`reversi/match` を `userId` 無しで呼ぶ) は、組まれるまで 10 秒ごとに呼び直す。** 待機列は呼び直し (heartbeat) が 15 秒途切れると消え、個々の待機は 30 秒で古いとみなされる。組まれると、待っていた側に `NotificationReversiInvited` が届く
 - **ランダムマッチの相手はミュート・ブロックを見ない** (本家と同じ)。ミュート・ブロックした相手と組まれると、招待の通知は届かないが、対局の進みの通知は届く
 
+## 通報のイベント
+
+通報が作られたこと・解決されたことを、プラグインの handler で受け取れる (#3182)。`admin/abuse-user-reports` を定期的に読みに行かなくて済む。通報の一次整理・外部の窓口への転送・統計などに使う。
+
+```go
+type config struct {
+	// 通報を読みに行くモデレーター (管理画面の API を呼べるアカウント) の ID
+	ModeratorID string `mapstructure:"moderatorId"`
+}
+
+func abuseReports(ctx plugin.Context, a plugin.AbuseReports) error {
+	var cfg config
+	if err := ctx.Config().Unmarshal(&cfg); err != nil {
+		return err
+	}
+	a.Handle(func(c context.Context, ev plugin.AbuseReportEvent) error {
+		if ev.Type != plugin.AbuseReportCreated {
+			return nil // 知らない種類と、ここで扱わない解決は無視する
+		}
+		// 同じイベントがもう一度届いても、二重に処理しない
+		if alreadyTriaged(c, ev.ID) {
+			return nil
+		}
+		// 本文は載っていないので、モデレーターとして読みに行く
+		// (fetchReport は admin/abuse-user-reports を呼んで ev.ReportID を探す)
+		report, err := fetchReport(c, ctx.API().AsUser(cfg.ModeratorID), ev.ReportID)
+		if err != nil {
+			// 一時的な失敗は再試行される。見つからないときも NoRetry にしない
+			// (読み取り用のレプリカの遅れで、作られた直後はまだ見えないことがある)
+			return err
+		}
+		return triage(c, ev, report)
+	})
+	return nil
+}
+```
+
+`Definition.AbuseReports` に渡す (`AbuseReports: abuseReports`)。`Jobs` と同じく、queue を担うプロセスでだけ呼ばれる。宣言したのに `Handle` を呼ばないと、起動に失敗する。
+
+届くもの:
+
+| `ev.Type` | いつ | 入る値 |
+|---|---|---|
+| `AbuseReportCreated` | 通報が作られた。このサーバーの利用者の通報 (`users/report-abuse`) と、他のサーバーから届いた通報 (ActivityPub の `Flag`) の両方 | `ReportID`、`TargetUserID`、`ReporterID`、`Remote` |
+| `AbuseReportResolved` | モデレーターが通報を解決した (`admin/resolve-abuse-user-report`) | 上に加えて `ResolvedAs` (`accept` / `reject`。選ばなかったときは空)、`ResolvedBy` (解決したモデレーター) |
+
+`Remote` は、他のサーバーから届いた通報なら `true`。そのときの `ReporterID` は `Flag` を送ってきた actor で、個人とは限らない。
+
+決まっていること:
+
+- **観測専用。** handler は通報の受け付けや解決を止められず、内容も書き換えられない。凍結や解決などの操作をしたいなら、API で行う
+- **本文や対象の投稿は載せない。** 要るなら、管理画面の API (`admin/abuse-user-reports` など) をモデレーターの権限を持つアカウントとして `AsUser` で呼ぶ。プラグインが管理するアカウント ([管理するアカウント](#管理するアカウント-bot)) はモデレーターではないので、どのアカウントを使うかは運営者に設定してもらう。返るのは呼んだ時点の状態で、イベントの後に解決されていればそれが見える
+- **宣言したプラグインのすべてに届く。** 通知と違って宛先は無く、`AbuseReports` を宣言して有効になっているプラグインのそれぞれに同じイベント (同じ `ev.ID`) を積む
+- **解決し直すと、そのたびに届く。** 同じ通報でも、作成・解決・解決のし直しは別の `ev.ID` になる
+- **handler は通報の処理から切り離して呼ぶ。** 本体は通報を保存した後 (解決を書いた後) にプラグインの専用キュー `plugin:<name>` へ積むだけで、handler はキューの worker が呼ぶ。handler が遅くても失敗しても、通報の API・連合の受信・解決の API は待たないし失敗もしない。ただし**積む処理そのものは同期**で、これらの処理の中で行う。Redis が応答しないと、プラグインごとに最大 5 秒待ってから諦める。諦めたイベントは届かない (ログに残る)
+- **handler はプラグインのジョブと同じキューで動く** (通知と同じ。[管理するアカウントへの通知](#管理するアカウントへの通知)を参照)
+- **at-least-once で届く。** 再試行は通知と同じで、初回を含めて 5 回まで、10 秒起点の指数バックオフ。繰り返しても直らない失敗は `plugin.NoRetry(err)` で包んで返す。成功した後でも同じイベントがもう一度届くことがあるので、**`ev.ID` を見て冪等に書くこと**
+- **順序は保証しない。** 作成より先に解決が届くこともある。順序に頼らず、要るなら API で読み直す
+- **今後種類が増えることがある。** 知らない `ev.Type` は無視すること
+
+テストは `plugintest` の `AbuseReports` と `ReportAbuse` で、handler へ直接届けられる ([テスト](#テスト))。
+
 ## ジョブ
 
 ```go
@@ -459,7 +561,7 @@ func jobs(ctx plugin.Context, j plugin.Jobs) error {
 }
 ```
 
-**ジョブ名は `^[A-Za-z0-9][A-Za-z0-9_-]*$` に合うこと** (英数字で始まり、英数字・ハイフン・アンダースコアだけ)。`_` で始まる名前 (`_peer`・`_notification` など) は本体が peer と通知の受け渡しに使う予約名で、プラグインは使えない。**規則に合わない名前を `Handle` や `Schedule` に渡すと、プラグインの設定の失敗として起動が失敗する** (#3369。以前は `daily.sync` のような名前でも `Handle` と `Schedule` は通り、`ctx.Queue()` で積むときだけ失敗していた)。同じ名前を `Handle` に 2 回渡しても、同じく起動が失敗する。
+**ジョブ名は `^[A-Za-z0-9][A-Za-z0-9_-]*$` に合うこと** (英数字で始まり、英数字・ハイフン・アンダースコアだけ)。`_` で始まる名前 (`_peer`・`_notification`・`_abuseReport` など) は本体が peer・通知・通報のイベントの受け渡しに使う予約名で、プラグインは使えない。**規則に合わない名前を `Handle` や `Schedule` に渡すと、プラグインの設定の失敗として起動が失敗する** (#3369。以前は `daily.sync` のような名前でも `Handle` と `Schedule` は通り、`ctx.Queue()` で積むときだけ失敗していた)。同じ名前を `Handle` に 2 回渡しても、同じく起動が失敗する。
 
 task type は `plugin:<name>:<job>` として名前空間が付き、**プラグインごとの専用キュー
 `plugin:<name>`** で動く。遅い処理が連合の配送を止めることはないし、他のプラグインの
@@ -590,7 +692,7 @@ func effectivePolicies(ctx plugin.Context, inv plugin.EffectivePolicyInvalidator
 }
 ```
 
-値はnative keyの型に一致させる。boolはOR、integer-native policyは最大値、`chatAvailability`は`available`、`readonly`、`unavailable`の順で寛容な値、`uploadableFileTypes`はtrim後のset unionを使う。`optOutNotificationTypes`は**set intersectionを使う** — 「受け取らない」一覧なのでunionにすると複数ロールに属するほど通知が減り、他のpolicyが緩い方へ倒れるのと向きが食い違うため (#2898)。型不一致の候補は集約から除外し、有効な候補が1件も無ければnative defaultへ戻す。integer-native policyは`int`、host `int`範囲内の`int64`、または有限かつhost `int`範囲内の`float64`を受理する。`float64`の小数部は拒否・切り捨てず、結果のpolicy mapでも小数として維持する。typed integerは`2^53`を超えても`float64`へ変換せず比較する。
+値はnative keyの型に一致させる。boolはOR、integer-native policyは最大値、`chatAvailability`は`available`、`readonly`、`unavailable`の順で寛容な値、`uploadableFileTypes`はtrim後のset unionを使う。`optOutNotificationTypes`は**set intersectionを使う** — 「受け取らない」一覧なのでunionにすると複数ロールに属するほど通知が減り、他のpolicyが緩い方へ倒れるのと向きが食い違うため (#2898)。ロールに保存された値のうち型不一致の候補は集約から除外し、有効な候補が1件も無ければnative defaultへ戻す。nilでない空のslice(`[]string{}`・`[]any{}`)は有効な候補として数えるので、`uploadableFileTypes`の候補がすべて空なら結果も空になり、アップロードはすべての型で拒否される(本家と同じ)。一覧のポリシー(`uploadableFileTypes`・`optOutNotificationTypes`)に返した型付きのnil(`[]string(nil)`・`[]any(nil)`)は、そのcontributionを出さなかったのと同じに扱う(bool・数値・文字列のポリシーに返すと、下の型不一致になる)。優先度の段にも入らないので、高い`Priority`で返しても低い優先度のロールの値は消えない。`ReplaceRoleID`付きで返しても置換にならず、そのロールの値が残る。providerが返したcontributionの値の型がnative keyと合わないときは、集約から除くのではなく、そのproviderの解決全体を失敗として扱い、宣言したkeyはすべてnativeの結果に戻す。integer-native policyは`int`、host `int`範囲内の`int64`、または有限かつhost `int`範囲内の`float64`を受理する。`float64`の小数部は拒否・切り捨てず、結果のpolicy mapでも小数として維持する。typed integerは`2^53`を超えても`float64`へ変換せず比較する。
 
 受理されたinteger-native policyはpolicy map内ではhost `int`の精度を維持する。consumerが分・MBなどを`time.Duration`、byte数、件数などの固定幅表現へ変換するときにだけ、consumer固有の境界処理を行う。容量・件数などは表現可能範囲へ飽和し、rate limitの最小間隔が正方向overflowする場合は実質的な無期限拒否を避けるため元の間隔へ戻す。大きな正数がwrapして負数・無制限扱いになることはなく、通常範囲の値・単位・instance/server capの優先順位は変わらない。
 
@@ -790,7 +892,7 @@ import { MkPluginSecrets } from '@/plugin-api.js';
 
 管理者でなければ「管理者だけが扱える」と出る。入力口は本体が張る予約パス (`/api/plugin/<name>/_secrets`、`/_secrets/set`、`/_secrets/delete`) で、プラグインが同じパスを登録することはできない。
 
-**入力口が無いと 200 + `{}` が返る。** `Secrets` を宣言していない・無効になっているプラグインには予約パスを張らないので、`POST /api/plugin/<name>/_secrets*` は本体の API の catchall に落ち、エラーではなく `200 {}` になる (GET 以外の未登録エンドポイントと同じ扱い)。スクリプトから叩くときは、一覧の応答に `secrets` 配列があるか、保存が 204 で返ったかを見ること。`MkPluginSecrets` はこの形を見分けてエラーとして出す。
+**入力口が無いと 200 + `{}` が返ることがある。** `Secrets` を宣言していない・無効になっているプラグインには予約パスを張らない。そのプラグインがルートか peer の受け口を持っていれば `POST /api/plugin/<name>/_secrets*` は 404 になるが、どちらも持たないとき・無効なとき・入っていないときは本体の API の catchall に落ち、エラーではなく `200 {}` になる (GET 以外の未登録エンドポイントと同じ扱い)。スクリプトから叩くときは、一覧の応答に `secrets` 配列があるか、保存が 204 で返ったかを見ること。`MkPluginSecrets` はこの形を見分けてエラーとして出す。
 
 ## 外へ HTTP を出す
 
@@ -863,6 +965,7 @@ export default definePlugin({
 | `admin:federation` | コントロールパネル > 連合（一覧の手前） |
 | `admin:instance-info` | インスタンス情報の概要タブ（`ctx.host` が渡る） |
 | `admin:user` | ユーザーのモデレーション画面の概要タブ（`ctx.user` が渡る）。`profile:info` と違い**モデレーターにしか見えない**ので、裁く材料はこちらへ置く |
+| `admin:abuse-report` | コントロールパネル > 通報の各カード（通報の本文の下。`ctx.report` が渡る）。**畳まれたカードでは描画されず、モデレーターがカードを開いたときに初めて描画される**。閉じて開き直したときに、もう一度描画されることもある（スマートフォンのフォルダのページ表示）ので、描画のたびに初期化しても困らないように書く。渡るのは通報の `id`・`targetUserId`・`reporterId`・`resolved`・`resolvedAs` だけで、本文は渡らない。要るなら `admin/abuse-user-reports` で読む。通報のイベント (#3182) で作った補足を、モデレーターが判断する場所に出すのに使う。枠は表示専用で、解決などの操作は本体のボタンが行う |
 
 **位置は意味で定義されている。** upstream がコンポーネント名を変えても壊れない。
 
@@ -972,7 +1075,7 @@ export default definePlugin({
 
 この値は叩き続けるものを止めるためのもので、重い処理（画像の生成、外部への問い合わせ、集計クエリ）を守るには緩い。そういう処理は自分でも持つこと。素直なのは結果をキャッシュすることで、`Storage()` に置くか、プロセス内に持つ。
 
-`API().Anonymous()` / `AsUser()` 越しに本体のエンドポイントを呼ぶ分には、本体のレート制限がそのまま効く（`AsUser` ならその利用者の枠）。
+`API().AsUser()` 越しに本体のエンドポイントを呼ぶ分には、本体のレート制限がその利用者の枠で効く。**`API().Anonymous()` 越しの呼び出しには事実上掛からない。** プロセス内の呼び出しは実在しない `127.0.0.1` を名乗るので IP の枠から外しており、利用者もいないため数える枠が無い。外からの入力を受けて `Anonymous()` で呼ぶなら、プラグイン側で上限を持つこと。`AsUser()` でも、ロールの `rateLimitFactor` が 0 以下の利用者として呼ぶと、利用者の枠も IP の枠も無いので掛からない。
 
 ### 2 つの形式
 
@@ -989,7 +1092,7 @@ Misskey のコンポーネント（`MkInput` など）を使うなら前者。�
 import { MkInput, MkButton, MkFolder, MkLoading } from '@/plugin-api.js';
 // 2026.10.0-mk.5 から
 import { MkSelect, MkSwitch, MkAvatar, MkUserName, MkTime, PageWithHeader, useMkSelect, definePage, getUsers } from '@/plugin-api.js';
-// #67 から
+// #4405 から
 import { MkRadios } from '@/plugin-api.js';
 ```
 
@@ -1220,7 +1323,7 @@ host.postForm.registerNoteOption({
 書きかけの投稿と覚えた指定にそのプラグインの指定があれば、入っていないプラグインと同じく外して知らせる。
 `label`が例外を投げたときは、ボタンの説明とダイアログの題にプラグインの名前を出す。
 
-`summary`を渡すと、値が設定されているあいだ、投稿フォームの引用の表示と同じ並びに1行を出す(#67)。
+`summary`を渡すと、値が設定されているあいだ、投稿フォームの引用の表示と同じ並びに1行を出す(#4405)。
 押すと指定のダイアログを開き、横の外すボタンで値を消す。
 
 `footer`を渡すと、指定のダイアログのクリアのボタンの横に、編集中の値の説明を2行まで出す (`\n`で改行し、超えた分は切る。値が変わるたびに呼び直す)。未設定の値 (`null`) でも呼ぶので、「何も絞らない」ことの説明にも使える。省略すると、値があるときだけ`summary`を出す。省略したときと、`null`か空文字を返したとき、
@@ -1239,7 +1342,7 @@ host.postForm.registerNoteOption({
 
 ### ノートのヘッダーのバッジ
 
-ノートのヘッダーの、公開範囲とローカル限定のアイコンの隣に、バッジを出せる(#67)。出る場所は、
+ノートのヘッダーの、公開範囲とローカル限定のアイコンの隣に、バッジを出せる(#4405)。出る場所は、
 タイムラインのノートのヘッダー、リノートのヘッダー、ノートの詳細のヘッダーとそのリノートのヘッダー。
 登録はプラグインごとに1つで、並びはプラグインの名前の昇順。
 
@@ -1596,6 +1699,16 @@ require.NoError(t, h.Notify(n))
 require.NoError(t, h.Notify(n)) // 2 回目は返事を二重にしないこと
 ```
 
+通報のイベントの handler (#3182) は `AbuseReports` で登録させ、`ReportAbuse` で届ける。`Type` と `ReportID` は必須 (本番では必ず入る)。`ID` を省くと連番が入る。同じ `ID` で 2 回呼ぶと、再試行で同じイベントがもう一度届いた場合を試せる。
+
+```go
+h := plugintest.New(t).WithName("triage").WithAPI(&stubAPI{})
+h.AbuseReports(Plugin)
+ev := plugin.AbuseReportEvent{ID: "e1", Type: plugin.AbuseReportCreated, ReportID: "r1", TargetUserID: "u2", ReporterID: "u1"}
+require.NoError(t, h.ReportAbuse(ev))
+require.NoError(t, h.ReportAbuse(ev)) // 2 回目は二重に処理しないこと
+```
+
 ## 公開面の一覧
 
 以下が「壊さないと約束する範囲」のすべて。`plugin` パッケージの分は**手で書いているが、`internal/entitycompat/testdata/golden_plugin_surface.txt` の `plugin:` 行と突き合わせる gate が CI で回る** (`TestPluginDoc_*`)。見るのは識別子の有無・宣言の有無・interface の method の署名・トップレベル func / const の行・struct のフィールドの型。**`type X func(...)` の署名だけは対象外** — golden が `type Handler func` としか出さず、照合する相手が無いため。
@@ -1656,6 +1769,7 @@ type Definition struct
   Routes     func(Context, Router) error
   Jobs       func(Context, Jobs) error
   Notifications func(Context, Notifications) error
+  AbuseReports func(Context, AbuseReports) error
   EffectivePolicies func(Context, EffectivePolicyInvalidator) (EffectivePolicyRegistration, error)
   Secrets    []SecretSpec
   NoteDelivery func(Context) (NoteDeliveryRegistration, error)
@@ -1908,6 +2022,27 @@ type Notification struct
   GameEvent     string
   CreatedAt     time.Time
 
+type AbuseReports interface
+  Handle(AbuseReportHandler)
+
+type AbuseReportHandler func(context.Context, AbuseReportEvent) error
+
+type AbuseReportEventType string
+
+const AbuseReportCreated
+const AbuseReportResolved
+
+type AbuseReportEvent struct
+  ID           string
+  Type         AbuseReportEventType
+  ReportID     string
+  TargetUserID string
+  ReporterID   string
+  Remote       bool
+  ResolvedAs   string
+  ResolvedBy   string
+  CreatedAt    time.Time
+
 type Handler func(Request) (any, error)
 type JobHandler func(context.Context, json.RawMessage) error
 type Migration struct { Version int; SQL string }
@@ -1945,7 +2080,7 @@ host.note.registerHeaderBadge(badge)
 
 PluginPage: { path, component, navTitle?, navIcon?, explore?, loginRequired?, admin? }
 
-型: SlotName / SlotUser / SlotContext / SlotMount / SlotComponent / SlotRenderer
+型: SlotName / SlotUser / SlotAbuseReport / SlotContext / SlotMount / SlotComponent / SlotRenderer
     PluginPage / PageRegistration / PluginUser / PreviewInput / PreviewContext
     PreviewPresentation / PreviewProvider / PreviewRegistration
     PasteTextTransform / PasteTextTransformOptions / PluginMediaItem

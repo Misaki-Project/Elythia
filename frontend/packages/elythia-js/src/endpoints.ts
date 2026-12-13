@@ -6,7 +6,9 @@
 
 import type * as Misskey from 'misskey-js';
 import type {
+	AccessTokenAppSummary,
 	AdminEmojiApplication,
+	AdminScopedAccessToken,
 	AdminSignupApplication,
 	AccountFederationState,
 	FederationStatus,
@@ -21,7 +23,10 @@ import type {
 	BubbleVersusMatch,
 	BubbleVersusRecord,
 	BubbleVersusReportReason,
+	CronJobsReport,
+	RelaysHealthReport,
 	DatabaseHealthReport,
+	DeliveryActivitiesReport,
 	DeliveryOutcomeClass,
 	DriveObjectStorageMigrationStatus,
 	DriveUsage,
@@ -36,13 +41,20 @@ import type {
 	FederationRuleBody,
 	FederationRuleHit,
 	GoneInstance,
+	FederationInboundIPs,
+	FederationErrorDirection,
+	FederationErrorReason,
+	FederationErrors,
+	FederationErrorsSummary,
 	GoneInstanceCleanResult,
 	InboxOutcomeClass,
 	IPAccountsResult,
 	IPLookupLogResult,
 	IPRelatedAccountsResult,
 	JoinedChatRoom,
+	OutboundStatus,
 	LegacySigninResponse,
+	Note,
 	RelatedEmojiApplication,
 	RemoteCheckReport,
 	RemoteEmojiMeta,
@@ -82,6 +94,19 @@ export type ElythiaEndpoints = {
 		 */
 		req: { federationStatus: 'on' | 'off' };
 		res: AccountFederationState;
+	};
+	'admin/access-tokens/admin-scoped': {
+		req: {
+			/** Defaults to 30. Outside 1-100 is rejected. */
+			limit?: number;
+			/** Tokens with an id before this one (newest first). */
+			untilId?: string | null;
+		};
+		res: AdminScopedAccessToken[];
+	};
+	'admin/access-tokens/apps': {
+		req: Misskey.entities.EmptyRequest;
+		res: AccessTokenAppSummary;
 	};
 	'admin/backup/delete': {
 		req: BackupReauth & { id: string };
@@ -286,6 +311,10 @@ export type ElythiaEndpoints = {
 		req: { host: string };
 		res: undefined;
 	};
+	'admin/federation/delivery-activities': {
+		req: Misskey.entities.EmptyRequest;
+		res: DeliveryActivitiesReport;
+	};
 	'admin/federation/delivery-health': {
 		req: {
 			/** From 1 to 3600. Defaults to 3600. Aggregated in whole minutes. */
@@ -293,9 +322,56 @@ export type ElythiaEndpoints = {
 		};
 		res: FederationHealthReport<DeliveryOutcomeClass>;
 	};
+	'admin/federation/errors': {
+		req: {
+			/** Only the failures with this remote server. */
+			host?: string;
+			/** Only the failures with this remote actor: `@user@host` of a known remote user (NO_SUCH_ACTOR when unknown), or an actor URI or keyId (the fragment is ignored). For a known remote user, rows recorded under the keyIds of its known keys (without the fragment) match too. */
+			actor?: string;
+			/** Only the failures involving this local user. */
+			userId?: string | null;
+			direction?: FederationErrorDirection;
+			reason?: FederationErrorReason;
+			sinceId?: string | null;
+			untilId?: string | null;
+			/** Defaults to 30. Outside 1-100 is rejected. */
+			limit?: number;
+		};
+		res: FederationErrors;
+	};
+	'admin/federation/errors/summary': {
+		/** The same filters as admin/federation/errors, without paging. */
+		req: {
+			host?: string;
+			actor?: string;
+			userId?: string | null;
+			direction?: FederationErrorDirection;
+			reason?: FederationErrorReason;
+		};
+		res: FederationErrorsSummary;
+	};
 	'admin/federation/gone-instances': {
 		req: Misskey.entities.EmptyRequest;
 		res: GoneInstance[];
+	};
+	'admin/federation/inbound-ips': {
+		/** Pass either host or ip, not both (BOTH_HOST_AND_IP). */
+		req: {
+			/** List the IPs this server delivered from. */
+			host: string;
+			/** Must be empty or absent when host is given. */
+			ip?: string;
+			/** Defaults to 30. Outside 1-100 is rejected. */
+			limit?: number;
+		} | {
+			/** List the servers that delivered from this IP, or from this CIDR range (#4340; no wider than /16 for IPv4 or /32 for IPv6). Normalized before the search; a value that is neither, or a wider range, is rejected (INVALID_IP). */
+			ip: string;
+			/** Must be empty or absent when ip is given. */
+			host?: string;
+			/** Defaults to 30. Outside 1-100 is rejected. */
+			limit?: number;
+		};
+		res: FederationInboundIPs;
 	};
 	'admin/federation/inbox-health': {
 		req: {
@@ -371,6 +447,25 @@ export type ElythiaEndpoints = {
 		};
 		res: IPRelatedAccountsResult;
 	};
+	'admin/outbound/relay/update': {
+		req: {
+			/** Turns the relay Worker off (true) or back on (false) for every process. While off, requests skip it and use the next route. */
+			disabled: boolean;
+		};
+		res: null;
+	};
+	'admin/outbound/status': {
+		req: Misskey.entities.EmptyRequest;
+		res: OutboundStatus;
+	};
+	'admin/queue/cron-jobs': {
+		req: Misskey.entities.EmptyRequest;
+		res: CronJobsReport;
+	};
+	'admin/relays/health': {
+		req: Misskey.entities.EmptyRequest;
+		res: RelaysHealthReport;
+	};
 	'admin/roles/assignment-show': {
 		req: {
 			userId: string;
@@ -396,6 +491,31 @@ export type ElythiaEndpoints = {
 			 */
 			orphanSchemas: string[] | null;
 		};
+	};
+	/**
+	 * Public and home notes of a user, for moderators, even when the user blocks
+	 * them (#3424). Reads are recorded in the moderation log, once per 10
+	 * minutes for the same moderator and user.
+	 */
+	'admin/show-user-notes': {
+		req: {
+			userId: string;
+			/** From 1 to 100. Defaults to 10. */
+			limit?: number;
+			sinceId?: string;
+			untilId?: string;
+			sinceDate?: number;
+			untilDate?: number;
+			/** Defaults to `false`. Cannot be combined with `withFiles`. */
+			withReplies?: boolean;
+			/** Defaults to `true`. */
+			withRenotes?: boolean;
+			/** Defaults to `false`. */
+			withChannelNotes?: boolean;
+			/** Defaults to `false`. */
+			withFiles?: boolean;
+		};
+		res: Misskey.entities.Note[];
 	};
 	'admin/signup-application/approve': {
 		req: { applicationId: string };
@@ -723,6 +843,21 @@ export type ElythiaEndpoints = {
 		/** The same handler as `flash/my-likes`. */
 		req: Misskey.entities.FlashMyLikesRequest;
 		res: Misskey.entities.FlashMyLikesResponse;
+	};
+	'notes/update': {
+		/**
+		 * Edits the caller's own note (#4319). Requires the `canEditNote` role
+		 * policy. The fields are the whole new content: omitting `text` or `cw`
+		 * (or `null`) removes it, and omitting `fileIds` removes every
+		 * attachment. The visibility, reply, quote and poll do not change.
+		 */
+		req: {
+			noteId: string;
+			text?: string | null;
+			cw?: string | null;
+			fileIds?: string[];
+		};
+		res: { updatedNote: Note };
 	};
 	'reversi/claim-time-is-up': {
 		/**

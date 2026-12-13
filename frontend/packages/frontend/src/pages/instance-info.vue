@@ -62,6 +62,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<MkSwitch v-model="isSilenced" :disabled="!meta || !instance" @update:modelValue="toggleSilenced">{{ i18n.ts.silenceThisInstance }}</MkSwitch>
 					<MkSwitch v-model="isMediaSilenced" :disabled="!meta || !instance" @update:modelValue="toggleMediaSilenced">{{ i18n.ts.mediaSilenceThisInstance }}</MkSwitch>
 					<MkButton @click="refreshMetadata"><i class="ti ti-refresh"></i> Refresh metadata</MkButton>
+					<!-- Elythia: このサーバーとの連合の失敗 (#4421)。失敗が無ければ出ない -->
+					<MkFederationErrorsLink :host="host"/>
 					<MkTextarea v-model="moderationNote" manualSave>
 						<template #label>{{ i18n.ts.moderationNote }}</template>
 						<template #caption>{{ i18n.ts.moderationNoteDescription }}</template>
@@ -110,6 +112,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<template #value><MkTime v-if="signatureCapability.ldSignatureSeenAt" :time="signatureCapability.ldSignatureSeenAt"/><span v-else>{{ i18n.ts._signatureCapability.notObserved }}</span></template>
 				</MkKeyValue>
 			</FormSection>
+
+			<!-- Elythia: 連合の配送元のIP (#4339)。呼び出す API が管理者だけなので、管理者のときだけ置く。 -->
+			<MkFederationInboundIPs v-if="iAmAdmin" :host="host"/>
 
 			<FormSection>
 				<MkKeyValue oneline style="margin: 1em 0;">
@@ -220,6 +225,8 @@ import { useMkSelect } from '@/composables/use-mkselect.js';
 import MkTextarea from '@/components/MkTextarea.vue';
 import { Paginator } from '@/utility/paginator.js';
 import { signatureCapabilityOf } from '@/utility/signature-capability.js';
+import MkFederationInboundIPs from '@/components/MkFederationInboundIPs.vue';
+import MkFederationErrorsLink from '@/components/MkFederationErrorsLink.vue';
 
 const props = defineProps<{
 	host: string;

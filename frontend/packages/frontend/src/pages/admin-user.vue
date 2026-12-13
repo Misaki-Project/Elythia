@@ -24,6 +24,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<MkInfo v-if="isSystem">{{ i18n.ts.isSystemAccount }}</MkInfo>
 
 			<FormLink v-if="user.host" :to="`/instance-info/${user.host}`">{{ i18n.ts.instanceInfo }}</FormLink>
+			<!-- Elythia: この相手との連合の失敗 (#4421)。リモートなら相手として、ローカルならこちらの利用者として絞る。
+				相手で数えるのは受信と鍵の取得だけなので、リモートにはホストで数える入り口も並べる (送信はホストでしか引けない)。
+				ローカルはシステムアカウントにも置く (リレーなどが署名した配送の失敗が残る) -->
+			<template v-if="user.host">
+				<MkFederationErrorsLink :actor="`@${user.username}@${user.host}`"/>
+				<MkFederationErrorsLink :host="user.host"/>
+			</template>
+			<MkFederationErrorsLink v-else :userId="user.id"/>
 
 			<div style="display: flex; flex-direction: column; gap: 1em;">
 				<MkKeyValue :copy="user.id" oneline>
@@ -230,6 +238,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<XRelatedAccounts :userId="user.id"/>
 		</div>
 
+		<!--
+			Elythia: ブロックされていても利用者の公開・ホームの投稿を調べる (#3424)。
+			このページ自体がモデレーター以上のものなので、タブに別の条件は付けない。
+		-->
+		<div v-else-if="tab === 'notes'" class="_gaps_m">
+			<XNotes :userId="user.id"/>
+		</div>
+
 		<div v-else-if="tab === 'chart'" class="_gaps_m">
 			<div class="cmhjzshm">
 				<div class="selects">
@@ -266,6 +282,7 @@ import MkObjectView from '@/components/MkObjectView.vue';
 import MkTextarea from '@/components/MkTextarea.vue';
 import MkSwitch from '@/components/MkSwitch.vue';
 import FormLink from '@/components/form/link.vue';
+import MkFederationErrorsLink from '@/components/MkFederationErrorsLink.vue';
 import FormSection from '@/components/form/section.vue';
 import MkButton from '@/components/MkButton.vue';
 import MkFolder from '@/components/MkFolder.vue';
@@ -284,6 +301,7 @@ import { ensureSignin, iAmAdmin, iAmModerator } from '@/i.js';
 import { instance } from '@/instance.js';
 import XEmojiApplications from '@/pages/admin-user.emoji-applications.vue';
 import XRelatedAccounts from '@/pages/admin-user.related-accounts.vue';
+import XNotes from '@/pages/admin-user.notes.vue';
 import MkRolePreview from '@/components/MkRolePreview.vue';
 import XRoleLevelValue from '@/pages/admin-user.role-level-value.vue';
 import MkPagination from '@/components/MkPagination.vue';
@@ -680,6 +698,12 @@ const headerTabs = computed(() => isSystem.value ? [{
 	key: 'drive',
 	title: i18n.ts.drive,
 	icon: 'ti ti-cloud',
+}, {
+	// Elythia: 調査用の投稿の一覧 (#3424)
+	key: 'notes',
+	title: i18n.ts._mkgoAdminUserNotes.tab,
+	icon: 'ti ti-pencil',
+	testId: 'admin-user-tab-notes',
 }, ...(canSeeRelatedAccounts.value ? [{
 	// mk-go: 同じ IP を使ったローカルアカウントの候補 (#3105)
 	key: 'relatedAccounts',

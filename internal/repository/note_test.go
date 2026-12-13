@@ -861,6 +861,40 @@ func TestNoteRepository_FindManyByIDsWithUser(t *testing.T) {
 	assert.Empty(t, out)
 }
 
+// FindManyByIDsWithKnownUsers attaches the authors given in known as is and
+// reads only the missing ones (#4273).
+func TestNoteRepository_FindManyByIDsWithKnownUsers(t *testing.T) {
+	repo := NewNoteRepository(testDB)
+	ua := insertTestUser(t, "u_ku_a", "ku_author")
+	up := insertTestUser(t, "u_ku_p", "ku_parent")
+	defer cleanupUser(t, ua.ID)
+	defer cleanupUser(t, up.ID)
+
+	parent := &model.Note{ID: "n_ku_p", UserID: up.ID, Visibility: model.NoteVisibilityPublic, Reactions: datatypes.JSON([]byte("{}"))}
+	require.NoError(t, repo.Create(parent))
+	t.Cleanup(func() { cleanupNote(t, parent.ID) })
+	reply := &model.Note{ID: "n_ku_r", UserID: ua.ID, Visibility: model.NoteVisibilityPublic, ReplyID: &parent.ID, Reactions: datatypes.JSON([]byte("{}"))}
+	require.NoError(t, repo.Create(reply))
+	t.Cleanup(func() { cleanupNote(t, reply.ID) })
+
+	// known の値をそのまま使うことを、DB に無い username で見分ける。
+	knownAuthor := &model.User{ID: ua.ID, Username: "from_known"}
+	out, err := repo.FindManyByIDsWithKnownUsers([]string{reply.ID}, map[string]*model.User{ua.ID: knownAuthor})
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	assert.Same(t, knownAuthor, out[0].User, "a known author must be attached as is")
+	require.NotNil(t, out[0].Reply)
+	require.NotNil(t, out[0].Reply.User, "an author missing from known must be read")
+	assert.Equal(t, "ku_parent", out[0].Reply.User.Username)
+
+	out, err = repo.FindManyByIDsWithKnownUsers([]string{reply.ID}, nil)
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	require.NotNil(t, out[0].User)
+	assert.Equal(t, "ku_author", out[0].User.Username, "nil known reads every author")
+	require.NotNil(t, out[0].Reply.User)
+}
+
 // TestNoteRepository_FindManyByIDsWithUser_HydratesRelations は hydrated shape
 // (User / Renote{.User,.Poll} / Reply{.User,.Poll} / Poll) を全て検証する強い
 // oracle。hydration の実装を入れ替える (preload → batch 等) 際の wiring 回帰を
@@ -2453,13 +2487,11 @@ func TestNoteRepository_ListMentions_Following(t *testing.T) {
 	assert.False(t, ids["lmf_ns"], "非フォローの stranger の note は除外される")
 }
 
-// TestNoteRepository_ListMentions_VisibilityPushDown は #2106 N27 を検証する。
-// upstream QueryService.generateVisibilityQuery と同じく、mention 対象 (= viewer) は
-// followers / specified note でも mention されていれば read できる (旧 #1441 の
-// 「mention だけでは見えない」挙動を upstream に揃えて revert した)。follow も
-// visibleUserIds も不要で、mention だけで read 経路では可視になる。
-// (main-stream realtime push の #1472 strict gate は core/note.canSeeNoteForStream で
-// 別途維持しており、本 read 緩和とは独立。)
+// TestNoteRepository_ListMentions_VisibilityPushDown は notes/mentions の可視性を
+// 検証する。followers note は mention されていれば follow していなくても read できる
+// (#2106 N27)。specified note は宛先 (visibleUserIds) で決まる (core/note.CanSeeNoteFunc
+// と同じ)。(main-stream realtime push の #1472 strict gate は
+// core/note.canSeeNoteForStream で別途維持している。)
 func TestNoteRepository_ListMentions_VisibilityPushDown(t *testing.T) {
 	repo := NewNoteRepository(testDB)
 	followingRepo := NewFollowingRepository(testDB)
@@ -2492,14 +2524,15 @@ func TestNoteRepository_ListMentions_VisibilityPushDown(t *testing.T) {
 		return out
 	}
 
-	// #2106 N27: follow なし / visibleUserIds 非対象でも、mention されていれば
-	// followers / specified note を read できる (upstream の mentions cross-visibility)。
+	// #2106 N27: follow していなくても、mention されていれば followers note は
+	// read できる。specified は宛先 (visibleUserIds) だけで決まり、本文で mention
+	// されただけでは見えない (core/note.CanSeeNoteFunc と同じ)。
 	out, err := repo.ListMentions(victim.ID, "", false, 50, "", "", false)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"n_lm_fol", "n_lm_pub", "n_lm_spec"}, idsOf(out),
-		"mention されていれば followers/specified も read 経路では可視")
+	assert.Equal(t, []string{"n_lm_fol", "n_lm_pub"}, idsOf(out),
+		"mention されていれば followers は見えるが、宛先でない specified は見えない")
 
-	// follow しても visibleUserIds に追加しても結果は不変 (既に mention で可視)。
+	// 宛先に足すと specified も見える。follow しても followers の結果は変わらない。
 	f := &model.Following{ID: "fl_lm_1", FollowerID: victim.ID, FolloweeID: author.ID}
 	require.NoError(t, followingRepo.Create(f))
 	defer testDB.Exec(`DELETE FROM "following" WHERE id = ?`, f.ID)
@@ -3460,40 +3493,10 @@ func TestNoteRepository_ListByFileID_Cursor(t *testing.T) {
 	assert.Equal(t, "n_lbfi_d", rows[1].ID)
 }
 
-// TestNoteRepository_MentionsFileIdsGINIndexes verifies that the #1427 GIN
-// indexes (migration 000054 / 000055) are created and actually usable for the
-// array-containment (@>) queries behind ListMentions / ListByFileID. これらが
-// 落ちると seq scan に戻り、note テーブル肥大に比例して静かに性能退行するため
-// regression guard として固定する。
-func TestNoteRepository_MentionsFileIdsGINIndexes(t *testing.T) {
-	// 1. index が存在し GIN 型であること (CONCURRENTLY migration が適用された
-	//    ことの確認も兼ねる)。
-	for _, idx := range []string{"IDX_note_mentions", "IDX_note_fileIds"} {
-		indexdef := indexDef(t, "note", idx)
-		require.NotEmpty(t, indexdef, "GIN index %s must exist (migration applied)", idx)
-		assert.Contains(t, indexdef, "USING gin", "%s must be a GIN index", idx)
-	}
-
-	// 2. planner が @> containment に GIN index を選べること。小さな test
-	//    テーブルでは planner が seq scan を選ぶため、同一接続上で
-	//    enable_seqscan=off を効かせて index 経路を強制し、plan に index 名が
-	//    現れることを確認する (index が無ければ強制しても seq scan のまま)。
-	//    SET LOCAL は transaction スコープなので Begin/Rollback で閉じる。
-	checkPlanUsesIndex := func(query, arg, indexName string) {
-		tx := testDB.Begin()
-		defer tx.Rollback()
-		require.NoError(t, tx.Exec(`SET LOCAL enable_seqscan = off`).Error)
-		var lines []string
-		require.NoError(t, tx.Raw(`EXPLAIN `+query, arg).Scan(&lines).Error)
-		plan := strings.Join(lines, "\n")
-		assert.Contains(t, plan, indexName,
-			"@> query should use %s under enable_seqscan=off; plan was:\n%s", indexName, plan)
-	}
-	checkPlanUsesIndex(
-		`SELECT * FROM "note" WHERE "mentions" @> ARRAY[?]::varchar[]`, "u1", "IDX_note_mentions")
-	checkPlanUsesIndex(
-		`SELECT * FROM "note" WHERE "fileIds" @> ARRAY[?]::varchar[]`, "f1", "IDX_note_fileIds")
-}
+// 配列の列(mentions / fileIds / tags / visibleUserIds)のGINのindexが使われることは、
+// note_array_index_4331_test.goのTestNoteArrayQueries_UsePartialIndexesが確かめる。
+// #4331で空でない配列だけの部分indexに置き換えたので、ここにあった
+// TestNoteRepository_MentionsFileIdsGINIndexes(全体のindexを前提にしていた)は移した。
 
 func TestNoteRepository_IncrementUserNotesCount(t *testing.T) {
 	repo := NewNoteRepository(testDB)

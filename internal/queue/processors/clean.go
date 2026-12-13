@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/elythia-network/elythia/internal/core/bubbleversus"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
+	coreinstance "github.com/elythia-network/elythia/internal/core/instance"
 	"github.com/elythia-network/elythia/internal/core/iplog"
 	"github.com/elythia-network/elythia/internal/core/iplookuplog"
 	"github.com/elythia-network/elythia/internal/queue/driver"
@@ -64,6 +66,22 @@ type (
 	BubbleVersusRecordPruner interface {
 		DeleteExpired(cutoff time.Time) (int64, error)
 	}
+	// FederationInboundIPPruner removes the recorded source IPs of remote
+	// servers not seen within the retention
+	// (repository.FederationInboundIPRepository, #4339).
+	FederationInboundIPPruner interface {
+		DeleteLastSeenBefore(t time.Time) (int64, error)
+	}
+	// FederationErrorPruner removes the recorded federation failures older
+	// than the retention (repository.FederationErrorRepository, #4419).
+	FederationErrorPruner interface {
+		DeleteCreatedBefore(t time.Time) (int64, error)
+	}
+	// DeletedUserChartPurger removes the per-user chart rows of deleted users
+	// (repository.DeletedUserChartPurger, #4335).
+	DeletedUserChartPurger interface {
+		PurgeDeletedUserCharts(ctx context.Context) (int64, error)
+	}
 )
 
 const (
@@ -78,6 +96,12 @@ const (
 	// bubbleVersusRecordRetention は対戦の記録を残す期間。**定義は
 	// `core/bubbleversus` に 1 つ** (理由は ipLookupLogRetention と同じ)。
 	bubbleVersusRecordRetention = bubbleversus.RecordRetention
+	// federationInboundIPRetention は連合の配送元の IP を残す期間。**定義は
+	// `core/instance` に 1 つ** (理由は ipLookupLogRetention と同じ、#4339)。
+	federationInboundIPRetention = coreinstance.InboundIPRetention
+	// federationErrorRetention は連合の失敗の記録を残す期間。**定義は
+	// `core/federrlog` に 1 つ** (理由は ipLookupLogRetention と同じ、#4419)。
+	federationErrorRetention = federrlog.Retention
 	// reversiOutdatedAfter は開始されないまま放置された reversi game を outdated
 	// と見なす猶予。upstream cleanOutdatedGames は now-10min の id を閾値にする。
 	reversiOutdatedAfter = 10 * time.Minute
@@ -124,6 +148,9 @@ type CleanProcessor struct {
 	pending          PendingSignupPruner
 	ipLookupLog      IPLookupLogPruner
 	bubbleVersus     BubbleVersusRecordPruner
+	userCharts       DeletedUserChartPurger
+	inboundIP        FederationInboundIPPruner
+	federationErrors FederationErrorPruner
 }
 
 // SetIPLookupLogPruner wires the IP lookup audit retention (#3106).
@@ -137,6 +164,25 @@ func (p *CleanProcessor) SetIPLookupLogPruner(pr IPLookupLogPruner) { p.ipLookup
 // grow; nil makes the sub-task a no-op.
 func (p *CleanProcessor) SetBubbleVersusRecordPruner(pr BubbleVersusRecordPruner) {
 	p.bubbleVersus = pr
+}
+
+// SetFederationInboundIPPruner wires the retention of the recorded source IPs
+// of remote servers (#4339). nil makes the sub-task a no-op.
+func (p *CleanProcessor) SetFederationInboundIPPruner(pr FederationInboundIPPruner) {
+	p.inboundIP = pr
+}
+
+// SetFederationErrorPruner wires the retention of the recorded federation
+// failures (#4419). nil makes the sub-task a no-op.
+func (p *CleanProcessor) SetFederationErrorPruner(pr FederationErrorPruner) {
+	p.federationErrors = pr
+}
+
+// SetDeletedUserChartPurger wires the removal of the per-user chart rows of
+// deleted users (#4335). Like the other setters it keeps the constructor from
+// growing; nil makes the sub-task a no-op.
+func (p *CleanProcessor) SetDeletedUserChartPurger(pr DeletedUserChartPurger) {
+	p.userCharts = pr
 }
 
 // SetOutdatedFederatedGameCanceler wires the notification of the remote side
@@ -171,7 +217,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 	if p.userIP != nil {
 		if n, err := p.userIP.DeleteLastSeenBefore(now.Add(-userIPRetention)); err != nil {
 			slog.Warn("clean: prune user_ip failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: pruned user_ip", "count", n)
 		}
 	}
@@ -179,7 +225,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 	if p.roleAssign != nil {
 		if n, err := p.roleAssign.DeleteExpired(now); err != nil {
 			slog.Warn("clean: delete expired role assignments failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: deleted expired role assignments", "count", n)
 		}
 	}
@@ -191,7 +237,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 		p.cancelOutdatedFederatedGames(ctx, threshold)
 		if n, err := p.reversi.DeleteOutdatedGames(threshold); err != nil {
 			slog.Warn("clean: delete outdated reversi games failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: deleted outdated reversi games", "count", n)
 		}
 	}
@@ -199,7 +245,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 	if p.ipLookupLog != nil {
 		if n, err := p.ipLookupLog.DeleteOlderThan(now.Add(-ipLookupLogRetention)); err != nil {
 			slog.Warn("clean: prune ip lookup log failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: pruned ip lookup log", "count", n)
 		}
 	}
@@ -207,8 +253,35 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 	if p.bubbleVersus != nil {
 		if n, err := p.bubbleVersus.DeleteExpired(now.Add(-bubbleVersusRecordRetention)); err != nil {
 			slog.Warn("clean: prune bubble game versus records failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: pruned bubble game versus records", "count", n)
+		}
+	}
+
+	if p.inboundIP != nil {
+		if n, err := p.inboundIP.DeleteLastSeenBefore(now.Add(-federationInboundIPRetention)); err != nil {
+			slog.Warn("clean: prune federation inbound IPs failed", "err", err)
+		} else if counted(ctx, n) {
+			slog.Info("clean: pruned federation inbound IPs", "count", n)
+		}
+	}
+
+	if p.federationErrors != nil {
+		if n, err := p.federationErrors.DeleteCreatedBefore(now.Add(-federationErrorRetention)); err != nil {
+			slog.Warn("clean: prune federation errors failed", "err", err)
+		} else if counted(ctx, n) {
+			slog.Info("clean: pruned federation errors", "count", n)
+		}
+	}
+
+	if p.userCharts != nil {
+		// 失敗した表があっても、他の表で消せた分は数に入る (エラーと一緒に返る)。
+		n, err := p.userCharts.PurgeDeletedUserCharts(ctx)
+		if err != nil {
+			slog.Warn("clean: purge per-user charts of deleted users failed", "err", err)
+		}
+		if counted(ctx, n) {
+			slog.Info("clean: purged per-user charts of deleted users", "count", n)
 		}
 	}
 
@@ -216,7 +289,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 		threshold := p.idGen.Generate(now.Add(-pendingSignupRetention))
 		if n, err := p.pending.DeleteOlderThan(threshold); err != nil {
 			slog.Warn("clean: delete expired pending signups failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: deleted expired pending signups", "count", n)
 		}
 	}
@@ -224,7 +297,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 	if p.antenna != nil && p.antennaThreshold > 0 {
 		if n, err := p.antenna.DeactivateUnusedSince(now.Add(-p.antennaThreshold)); err != nil {
 			slog.Warn("clean: deactivate unused antennas failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: deactivated unused antennas", "count", n)
 		}
 	}
@@ -240,7 +313,7 @@ func (p *CleanProcessor) cancelOutdatedFederatedGames(ctx context.Context, thres
 	}
 	total := 0
 	defer func() {
-		if total > 0 {
+		if counted(ctx, total) {
 			slog.Info("clean: canceled outdated federated reversi games", "count", total)
 		}
 	}()

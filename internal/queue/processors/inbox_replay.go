@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"math"
+	"net/http"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -23,16 +25,15 @@ import (
 // 署名の Date に窓 (activitypub.InboxDateSkew) を入れたことで再投函できる時間は
 // 有限になったが、窓の内側はまだ通る。ここはその内側を塞ぐ。
 //
-// **鍵は activity.id ではなく、署名済みの時刻と本文のダイジェスト**
-// (Digestが署名で保護されていればその値、使えなければ本文から計算した鍵)。
-// 時刻は署名済みX-DateをDateより優先する。id を鍵にすると、同じ id で中身の違う活動
-// (本家 Misskey の Undo(Follow) は `<Follow の id>/undo` で決定的、違うのは
-// `published` だけ) を 2 つ目から捨てる。本文だけを鍵にしても、Elythia 自身の Follow は決定的な id で
-// `published` も無いので、解除してから 15 分以内の再フォローが同じバイト列になり
-// 捨てられる。時刻は受付と同じ InboxDateHeader で、署名済みの X-Date を Date より
-// 優先する。未署名の X-Date は後付けできるので使わない。署名された値は改変できず、
-// 捕まえたリクエストの再投函では同じ値、正当な送り直しでは新しい値になる。これが
-// 「同じリクエスト」の過不足ない定義になる (2026-10-31 の監査とそのレビュー)。
+// **鍵は activity.id ではなく、署名が覆った Date ヘッダーと本文のダイジェスト**
+// (digestReplayKey。ダイジェストは受付が本文との一致を確かめた Digest ヘッダーの
+// 値で、使えなければ activityReplayKey で本文から作る)。id を鍵にすると、同じ id で
+// 中身の違う活動 (本家 Misskey の Undo(Follow) は `<Follow の id>/undo` で決定的、
+// 違うのは `published` だけ) を 2 つ目から捨てる。本文だけを鍵にしても、Elythia 自身の Follow は決定的な id で
+// `published` も無いので、解除してから記録の期限の内側の再フォローが同じバイト列に
+// なり捨てられる。Date は受付が署名の対象として必須にしているので改変できず、捕まえた
+// リクエストの再投函では同じ値、正当な送り直しでは新しい値になる。これが「同じ
+// リクエスト」の過不足ない定義になる (2026-10-31 の監査とそのレビュー)。
 //
 // **処理の前に「処理中」の印を原子的に置く** (Claim)。見てから処理して覚える順だと、
 // 捕まえたリクエストを最初の処理が終わる前に並行に投げれば、どれも「まだ見ていない」
@@ -52,8 +53,9 @@ type InboxReplayGuard interface {
 	Release(ctx context.Context, key, owner string) error
 }
 
-// activityReplayKey derives the fallback replay key from the signed inbox date
-// (signed X-Date preferred over Date) and request body.
+// activityReplayKey derives the replay guard's key from the signed Date header
+// and the signed request body. It is the key for requests without a usable
+// Digest header (digestReplayKey).
 func activityReplayKey(date string, body []byte) string {
 	h := sha256.New()
 	h.Write([]byte(date))
@@ -67,8 +69,8 @@ func activityReplayKey(date string, body []byte) string {
 // activityReplayKey の入力とは重ならない。
 const digestReplayKeyDomain = "\x00digest\n"
 
-// digestReplayKey derives the replay guard's key from the effective signed
-// inbox date (signed X-Date preferred over Date) and the signed Digest header.
+// digestReplayKey derives the replay guard's key from the signed Date header
+// and the signed Digest header.
 //
 // **本文の代わりに Digest を使う (#3988)。** 受付の VerifyInboxAdmission が、
 // Digest が署名の対象であることと、その値が本文の SHA-256 と一致することを
@@ -87,49 +89,76 @@ func digestReplayKey(date, digest string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// replayKeys returns the replay guard keys of a request whose HTTP signature
-// was verified: the first is the key to remember the request by from now on,
-// and every key is checked when looking for a replay.
+// requestReplayKey returns the replay guard key of a request whose HTTP signature
+// was verified.
 //
 // Digest が使えない (無い・署名が覆っていない・SHA-256 ではない) ときは、
 // 今までどおり本文から鍵を作る。受付はそうしたリクエストを積まないが、受付を
 // 通らずに積まれた payload (テストなど) でも、本文が違えば鍵が違う性質を保つ。
-func (p *InboxProcessor) replayKeys(headers map[string]string, body []byte, date string, digestSigned bool) []string {
+//
+// **#3988 より前の形の鍵 (Date と本文の SHA-256) は見ない (#4275)。** 2.2.0 と 2.3.0 は、
+// 起動から inboxReplayTTL の間、前の形の鍵も計算して見て、覚えていた。しかし前の形の鍵だけで
+// 覚えたリリースは無く (1.3.0〜2.1.0 は activity の id が鍵。前の形だけの版はリリースの間の
+// develop にだけあった)、リリースからの更新を守ったことが無いのに、起動のたびに 15 分、大きな
+// 本文の受信を重くしていた (63KB の本文で約 +29%)。2.1.0 以前から上げた直後の再投函は
+// 2.2.0 からの既知の差 (docs/deployment.md)。
+//
+// **Misaki: 時刻は受付と同じく、署名済みの X-Date を Date より優先する**
+// (activitypub.InboxDateHeader)。X-Date を署名して送り直す peer は、Date が同じでも
+// X-Date が新しければ正当な送り直し。未署名の X-Date は後付けできるので使わない。
+func requestReplayKey(headers map[string]string, body []byte, digestSigned bool) string {
+	date := replayDate(headers)
 	digest := headers["Digest"]
 	if !digestSigned || digest == "" {
-		return []string{activityReplayKey(date, body)}
+		return activityReplayKey(date, body)
 	}
-	keys := []string{digestReplayKey(date, digest)}
-	// **鍵の形を変えた直後は、前の形の鍵も見て、覚える。** 切り替える前に処理した
-	// リクエストは前の形の鍵でしか Redis に残っていないので、新しい鍵だけを見ると、
-	// 切り替えの直後 inboxReplayTTL の間はそれらを 1 回ずつ再投函できてしまう。
-	// 前の形の鍵も覚えるのは、入れ替えの途中で古い版のプロセスが同時に動いて
-	// いる間、そちらにも新しい版が処理したリクエストを見せるため。起動から
-	// inboxReplayTTL が過ぎれば、前の形の鍵は全部期限が切れているので計算しない。
-	//
-	// **前提は、新旧の版が並んで動くのが inboxReplayTTL より短いこと。** 古い版の
-	// worker を窓より長く併走させると、窓の後は両方の向きで 1 回ずつ再投函を通す。
-	// 新しい版が処理したリクエストを、古い版は新しい形の鍵で見つけられない。古い版が
-	// 前の形の鍵でだけ覚えたリクエストを、新しい版は窓の後には前の形の鍵を見ないので
-	// 見つけられない。新しい版から古い版へ
-	// 戻した直後も同じで、古い版は新しい形の鍵を見ないので、戻す前の inboxReplayTTL
-	// の間に処理したリクエストを 1 回ずつ通す。
-	now := time.Now
-	if p.now != nil {
-		now = p.now
-	}
-	if now().Before(p.legacyReplayKeysUntil) {
-		keys = append(keys, activityReplayKey(date, body))
-	}
-	return keys
+	return digestReplayKey(date, digest)
 }
 
-// inboxReplayTTL is how long a processed activity is remembered.
+// replayDate returns the signed inbox date of a verified request: 署名が覆った
+// X-Date があればそれ、無ければ Date (受付の activitypub.InboxDateHeader と同じ)。
+func replayDate(headers map[string]string) string {
+	parsed, err := activitypub.ParseSignatureHeader(headers["Signature"])
+	if err != nil {
+		return headers["Date"]
+	}
+	h := http.Header{}
+	for k, v := range headers {
+		h.Set(k, v)
+	}
+	return activitypub.InboxDateHeader(h, parsed.Headers)
+}
+
+// inboxReplayTTL is the part of the guard's record lifetime that covers the
+// signed Date window, and the lifetime records had before the retry delay was
+// added (InboxReplayRecordTTL).
 //
-// **Date の窓より長くする。** 署名は `now-skew` から `now+skew` まで受理される
-// ので、最も早く受け取ってから最も遅く再投函されるまで最大 2*skew 開く。
-// そこに時計のずれ分の余裕を足す。
+// 署名は `now-skew` から `now+skew` まで受理されるので、最も早く受け取ってから
+// 最も遅く再投函されるまで最大 2*skew 開く。そこに時計のずれ分の余裕を足す。
+// 期限を延ばす前の版が書いた記録は、この長さで消える。
 const inboxReplayTTL = 2*activitypub.InboxDateSkew + 5*time.Minute
+
+// inboxReplayQueueMargin is added on top of the Date window and the longest
+// retry delay, for the time an attempt waits in the queue and runs.
+const inboxReplayQueueMargin = time.Hour
+
+// InboxReplayRecordTTL returns how long the guard remembers a request when one
+// retry of the inbox job can wait up to maxRetryDelay (see
+// mkqdriver.FederationMaxRetryDelay). The sum saturates instead of overflowing.
+//
+// **記録の期限を、受付を通った受信が処理されうる最長の時間より長くする。**
+// Date の窓 (inboxReplayTTL) に、再試行の 1 回の待ちの最大と、キューでの待ちと
+// 処理の余裕を足す。
+func InboxReplayRecordTTL(maxRetryDelay time.Duration) time.Duration {
+	ttl := inboxReplayTTL + inboxReplayQueueMargin
+	if maxRetryDelay <= 0 {
+		return ttl
+	}
+	if maxRetryDelay > math.MaxInt64-ttl {
+		return math.MaxInt64
+	}
+	return ttl + maxRetryDelay
+}
 
 // inboxReplayKeyPrefix namespaces the guard's Redis keys.
 const inboxReplayKeyPrefix = "mk:ap:inbox:seen:"
@@ -140,13 +169,17 @@ type RedisInboxReplayGuard struct {
 	ttl    time.Duration
 }
 
-// NewRedisInboxReplayGuard returns a guard backed by client. nil client returns
-// nil so callers can treat "未配線 = 保護なし" uniformly.
-func NewRedisInboxReplayGuard(client redis.UniversalClient) *RedisInboxReplayGuard {
+// NewRedisInboxReplayGuard returns a guard backed by client that remembers a
+// request for InboxReplayRecordTTL(maxRetryDelay); maxRetryDelay is the
+// longest single retry delay of the inbox job. nil client returns nil so
+// callers can treat "未配線 = 保護なし" uniformly.
+//
+// 処理中の印 (Claim) と処理済みの記録 (Remember) は同じ期限を使う。
+func NewRedisInboxReplayGuard(client redis.UniversalClient, maxRetryDelay time.Duration) *RedisInboxReplayGuard {
 	if client == nil {
 		return nil
 	}
-	return &RedisInboxReplayGuard{client: client, ttl: inboxReplayTTL}
+	return &RedisInboxReplayGuard{client: client, ttl: InboxReplayRecordTTL(maxRetryDelay)}
 }
 
 // inboxReplayKey hashes the activity ID.

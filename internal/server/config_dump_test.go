@@ -30,7 +30,14 @@ func secretBearingConfig() *config.Config {
 		MediaProxySecret:  []byte("LEAK-media-proxy-secret"),
 		PluginSecretKey:   []byte("LEAK-plugin-secret-key-32-bytes!"),
 		Proxy:             "http://user:LEAK-proxy-pass@proxy.internal:3128",
+		Proxies:           []string{"http://user:LEAK-proxies-pass@a.internal:3128", "socks5://LEAK-proxies-user@b.internal:1080", config.RelayRouteName},
 		ProxySMTP:         "http://user:LEAK-smtp-pass@smtp-proxy.internal:3128",
+		WorkersRelay: config.WorkersRelayOptions{
+			Endpoint:  "https://relay.internal",
+			Secrets:   []string{"LEAK-relay-secret-1", "LEAK-relay-secret-2"},
+			Purposes:  []string{"deliver", "fetch"},
+			PreferFor: []string{"deliver"},
+		},
 	}
 }
 
@@ -44,7 +51,8 @@ func TestBuildConfigDump_NeverLeaksSecrets(t *testing.T) {
 	for _, secret := range []string{
 		"LEAK-db-pass", "LEAK-redis-pass", "LEAK-setup-password",
 		"LEAK-media-proxy-secret", "LEAK-proxy-pass", "LEAK-smtp-pass",
-		"LEAK-plugin-secret-key",
+		"LEAK-plugin-secret-key", "LEAK-proxies-pass", "LEAK-proxies-user",
+		"LEAK-relay-secret",
 	} {
 		assert.NotContainsf(t, rendered, secret, "%s が出力に漏れている", secret)
 	}
@@ -381,4 +389,40 @@ func TestBuildConfigDump_RateProductAppearsNowhere(t *testing.T) {
 			})
 		}
 	}
+}
+
+// proxies (#4291) は試す順に、認証情報を落として出す。proxy と両方あるときは、
+// proxy が使われないことを書く。
+func TestBuildConfigDump_Proxies(t *testing.T) {
+	find := func(cfg *config.Config, key string) ConfigEntry {
+		for _, e := range BuildConfigDump(cfg, config.RoleBoth).Settings {
+			if e.Key == key {
+				return e
+			}
+		}
+		t.Fatalf("%s が dump に無い", key)
+		return ConfigEntry{}
+	}
+	both := secretBearingConfig()
+	assert.Equal(t, "http://<マスク>@a.internal:3128, socks5://<マスク>@b.internal:1080, workers", find(both, "proxies").Value)
+	assert.Contains(t, find(both, "proxy").Note, "使わない")
+
+	only := &config.Config{URL: "https://example.com", Proxy: "http://proxy.internal:3128"}
+	assert.Equal(t, unsetPlaceholder, find(only, "proxies").Value)
+	assert.Empty(t, find(only, "proxy").Note)
+}
+
+// 中継 Worker の設定 (#4304) は、proxies に workers があるときだけ出す。
+// シークレットは数だけ分かるように伏せる。
+func TestBuildConfigDump_WorkersRelay(t *testing.T) {
+	rendered := RenderConfigDump(BuildConfigDump(secretBearingConfig(), config.RoleBoth))
+	assert.Contains(t, rendered, "workersRelay.endpoint")
+	assert.Contains(t, rendered, "https://relay.internal")
+	assert.Contains(t, rendered, redactedPlaceholder+", "+redactedPlaceholder)
+	assert.Contains(t, rendered, "workersRelay.purposes")
+	assert.Contains(t, rendered, "deliver, fetch")
+	assert.Regexp(t, `workersRelay\.preferFor\s+deliver\b`, rendered)
+
+	bare := &config.Config{URL: "https://example.com", Port: 3000}
+	assert.NotContains(t, RenderConfigDump(BuildConfigDump(bare, config.RoleBoth)), "workersRelay")
 }

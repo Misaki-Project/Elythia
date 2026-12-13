@@ -16,7 +16,7 @@ import (
 )
 
 // misakiCoreLatest は本体の系列の最新の版。上流のmigrationを取り込んだら上げる。
-const misakiCoreLatest = 147
+const misakiCoreLatest = 198
 
 func misakiMigrationPaths() (string, string) {
 	root := filepath.Join("..", "..", "..")

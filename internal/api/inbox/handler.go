@@ -2,9 +2,7 @@
 package inbox
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -15,8 +13,10 @@ import (
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/core/federation"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
 	corelocalfederation "github.com/elythia-network/elythia/internal/core/localfederation"
 	"github.com/elythia-network/elythia/internal/misc/colfit"
+	"github.com/elythia-network/elythia/internal/misc/ipnorm"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/queue"
 	"github.com/elythia-network/elythia/internal/repository"
@@ -92,6 +92,8 @@ type Handler struct {
 	// async 一択である前提で、同期の経路はテストのためだけに残してある。構築子の
 	// 必須の引数 (#3833。以前は setter と起動時の検査、#2682)。
 	enqueuer InboxEnqueuer
+	// ipBlocker は管理者が指定した IP からの受信を断る (#4340)。nil なら何も断らない。
+	ipBlocker InboundIPBlocker
 	// keyCache は同期 fallback 経路 (enqueuer が nil のとき) の HTTP Signature
 	// verify で公開鍵パースをメモ化する (#1426)。worker 側 InboxProcessor と
 	// 同じ最適化を、enqueue せず inline verify する構成にも適用する。
@@ -106,6 +108,8 @@ type Handler struct {
 	localFederationObserver activitypub.LocalFederationObserver
 	userRepo                repository.UserRepository
 	noteRepo                repository.NoteRepository
+	// errorLog は受付で断った受信を連合の失敗として残す (#4419)。nil なら残さない。
+	errorLog federrlog.Recorder
 }
 
 func (h *Handler) SetLocalFederationObserver(observer activitypub.LocalFederationObserver) {
@@ -154,6 +158,25 @@ func NewHandler(
 // 成功するたびに対応 instance row の latestRequestReceivedAt が更新される。
 func (h *Handler) SetInstanceTracker(t InstanceTracker) {
 	h.instanceTracker = t
+}
+
+// InboundIPBlocker decides whether a delivery comes from an IP address the
+// administrator blocked, and logs the refusals (inboundipblock.Checker, #4340).
+type InboundIPBlocker interface {
+	Blocked(ip string) bool
+	LogBlocked(ip, claimedHost string)
+}
+
+// SetInboundIPBlocker wires the check of blocked source IPs (#4340). nil
+// refuses nothing.
+func (h *Handler) SetInboundIPBlocker(b InboundIPBlocker) {
+	h.ipBlocker = b
+}
+
+// SetFederationErrorRecorder wires the log of federation failures (#4419).
+// nil records nothing.
+func (h *Handler) SetFederationErrorRecorder(r federrlog.Recorder) {
+	h.errorLog = r
 }
 
 // SetChartHook attaches a ChartHook invoked after each successfully
@@ -280,6 +303,16 @@ func (h *Handler) Inbox(c *echo.Context) error {
 	if h.hostBlocker != nil && h.hostBlocker.FederationDisabled() {
 		return c.NoContent(http.StatusForbidden)
 	}
+	// 管理者が指定した IP からの受信は、このハンドラで本文を読む前に断る (#4340)。ドメインを変えて
+	// 立て直してくる相手でも、同じマシンから送ってくる限り止まる。IP は記録 (#4339) と
+	// 同じく trustProxy に沿って求める。
+	if h.ipBlocker != nil {
+		if ip, ok := ipnorm.Normalize(c.RealIP()); ok && h.ipBlocker.Blocked(ip) {
+			parsed, _ := activitypub.ParseSignatureHeader(c.Request().Header.Get("Signature"))
+			h.ipBlocker.LogBlocked(ip, signerHostOf(parsed))
+			return c.NoContent(http.StatusForbidden)
+		}
+	}
 
 	body, err := io.ReadAll(c.Request().Body)
 	if err != nil {
@@ -323,21 +356,29 @@ func (h *Handler) Inbox(c *echo.Context) error {
 		// 使わない。ここで出せるのは相手の申告した keyId でしかない。
 		slog.Warn("inbox admission rejected",
 			"host", signerHostOf(parsed), "keyId", signerKeyIDOf(parsed), "err", err)
+		h.recordRejected(c, parsed, federrlog.AdmissionReason(err), err)
 		return c.NoContent(http.StatusUnauthorized)
 	}
 
 	// upstream ActivityPubServerService.inbox (#17558): actor を持たない activity は
 	// authenticate 不能なので enqueue せず 400 で弾く。mk-go は actor 欠落で worker 側が
 	// drop する (crash はしない) が、無駄な enqueue/retry を避けるため早期 reject する。
-	if !bodyHasActor(body) {
+	//
+	// actor の有無と、本文が名指すローカルの参照は 1 回の走査で読む (#4276)。以前は
+	// actor のためだけに本文全体をもう 1 回 decode していた。参照を使う (DB を引く)
+	// のは、actor の検査を通った後の observeLocalInboxBodyTargets だけで、順序は
+	// 変わらない。
+	hasActor, bodyUserIDs, bodyNoteIDs := h.resolver.ScanInboxBody(body)
+	if !hasActor {
 		// admitInbox を通っているので parsed は非 nil。body の actor は読めない
 		// から捨てているので出しようが無く、相手を示せるのは署名側だけ (#2725)。
 		slog.Warn("inbox rejected: activity has no actor",
 			"host", signerHostOf(parsed), "keyId", signerKeyIDOf(parsed))
+		h.recordRejected(c, parsed, federrlog.ReasonNoActor, nil)
 		return c.NoContent(http.StatusBadRequest)
 	}
 
-	if err := h.observeLocalInboxBodyTargets(body, signerHostOf(parsed)); err != nil {
+	if err := h.observeLocalInboxBodyTargets(bodyUserIDs, bodyNoteIDs, signerHostOf(parsed)); err != nil {
 		if errors.Is(err, errLocalInboxTooManyReferences) {
 			return c.NoContent(http.StatusBadRequest)
 		}
@@ -362,6 +403,7 @@ func (h *Handler) Inbox(c *echo.Context) error {
 			// 捨てる経路なので相手を出す (#2725)。
 			slog.Warn("inbox: rejecting a signature over too many or too large headers",
 				"host", signerHostOf(parsed), "keyId", signerKeyIDOf(parsed))
+			h.recordRejected(c, parsed, federrlog.ReasonSignedHeadersTooLarge, nil)
 			return c.NoContent(http.StatusUnauthorized)
 		}
 		payload := queue.InboxPayload{
@@ -369,6 +411,11 @@ func (h *Handler) Inbox(c *echo.Context) error {
 			Method:  c.Request().Method,
 			Path:    c.Request().URL.RequestURI(),
 			Headers: headers,
+		}
+		// 送り元の IP を載せる (#4339)。記録は worker が署名を確かめた後に行う。
+		// RealIP は trustProxy に沿って X-Forwarded-For を読む。正規化できない値は載せない。
+		if ip, ok := ipnorm.Normalize(c.RealIP()); ok {
+			payload.RemoteIP = ip
 		}
 		if err := h.enqueuer.EnqueueInbox(c.Request().Context(), payload); err != nil {
 			// queue 障害時は 500 を返して上流に retry させる (best-effort
@@ -424,12 +471,12 @@ func (h *Handler) observeLocalInboxPathTarget(c *echo.Context, host string) erro
 
 // observeLocalInboxBodyTargets validates all semantic body references first,
 // then records availability. Body-derived identities are not inspected until
-// inbox admission and the required actor check have both succeeded.
-func (h *Handler) observeLocalInboxBodyTargets(body []byte, host string) error {
+// inbox admission and the required actor check have both succeeded. userIDs
+// and noteIDs are the references ScanInboxBody read from the body.
+func (h *Handler) observeLocalInboxBodyTargets(userIDs, noteIDs []string, host string) error {
 	if h.userRepo == nil || h.localFederationObserver == nil || h.resolver == nil {
 		return nil
 	}
-	userIDs, noteIDs := h.resolver.ExtractLocalAPReferences(body)
 	if len(userIDs)+len(noteIDs) > maxInboxBodyReferences {
 		return errLocalInboxTooManyReferences
 	}
@@ -499,6 +546,52 @@ func signerHostOf(parsed *activitypub.ParsedSignature) string {
 		return ""
 	}
 	return colfit.TruncateRunes(u.Host, maxLoggedSignerLen)
+}
+
+// recordRejected records an inbox request refused before its signature was
+// verified (#4419).
+//
+// 相手は keyId から読んだ actor の URI とホストで残す。**確かめた値ではない** (誰でも
+// 名乗れる)。本文は読まない (この経路は無認証で誰でも届くので、解析の回数を相手に
+// 押させない。破棄のログと同じ)。宛先が個人の inbox なら、こちらの利用者として残す。
+func (h *Handler) recordRejected(c *echo.Context, parsed *activitypub.ParsedSignature, reason string, err error) {
+	if h.errorLog == nil || parsed == nil {
+		return
+	}
+	actorURI, host := federrlog.FromKeyID(parsed.KeyID)
+	// 連合しないホスト (ブロック・許可リストの外) と自ホストを名乗る受信は残さない
+	// (worker と鍵の取得も、これらは取りに行かず残さない)。
+	if host == "" || h.isClaimedHostExcluded(host) {
+		return
+	}
+	localUserID := ""
+	// path の id は相手が好きに書けるので、確かめたローカルの利用者だけを残す。無認証の
+	// 経路なので DB は引かず、observeLocalInboxPathTarget が確かめた参照のキャッシュに
+	// あるときだけ残す。
+	if id := c.Param("id"); id != "" && h.resolver.KnownLocalUser(id) {
+		localUserID = id
+	}
+	h.errorLog.Record(federrlog.Entry{
+		Direction:   federrlog.DirectionInbound,
+		Host:        host,
+		ActorURI:    actorURI,
+		LocalUserID: localUserID,
+		Reason:      reason,
+		Err:         err,
+	})
+}
+
+// isClaimedHostExcluded reports whether the host a keyId claims is one this
+// server does not federate with (blocked, or outside the allowlist) or this
+// server itself.
+func (h *Handler) isClaimedHostExcluded(host string) bool {
+	if h.expectedHost != "" && strings.EqualFold(strings.TrimSuffix(h.expectedHost, "."), host) {
+		return true
+	}
+	if h.hostBlocker == nil {
+		return false
+	}
+	return h.hostBlocker.IsBlocked(host) || !h.hostBlocker.IsAllowed(host)
 }
 
 // signerKeyIDOf returns the keyId the request signed with, bounded for logging.
@@ -582,27 +675,4 @@ func (h *Handler) commitChart(actor *model.User) {
 		return
 	}
 	h.chartHook.OnInboxReceived(*actor.Host)
-}
-
-// bodyHasActor reports whether the inbox activity body is a JSON object whose
-// `actor` can name an actor: a non-empty string, an object or an array.
-// upstream #17558: actor 無し activity は authenticate 不能なので enqueue 前に
-// 弾く。数値・真偽値・空文字列は actor を名指せないので、null と同じく弾く
-// (worker の authorizeActor も落とすが、無駄な enqueue を避ける。2026-10-31 の監査)。
-func bodyHasActor(body []byte) bool {
-	var probe map[string]json.RawMessage
-	if err := json.Unmarshal(body, &probe); err != nil {
-		return false // object でない (= 不正) → reject
-	}
-	actor := bytes.TrimSpace(probe["actor"])
-	if len(actor) == 0 {
-		return false
-	}
-	switch actor[0] {
-	case '"':
-		return len(actor) > 2 // `""` は名指していない
-	case '{', '[':
-		return true
-	}
-	return false
 }

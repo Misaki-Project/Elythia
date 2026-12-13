@@ -9,6 +9,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/api/meta"
@@ -90,6 +91,9 @@ type shellOverrides struct {
 	// ユーザーのページで noimageai / noai を出す。HTML を解析しないクローラにも
 	// 効くのが meta 版との違い。
 	RobotsTag []string
+	// ClientCtx is the HTML-safe JSON of misskey_clientCtx (#4271)。空なら要素を
+	// 出さない。中身は ssr_meta.go が未ログインの API と同じ関数で組む。
+	ClientCtx string
 }
 
 // clientPreloadsJS returns the JS array literal of the chunks the boot loader
@@ -247,6 +251,17 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 		for _, css := range clientEntry.CSS {
 			cssLinkTags += fmt.Sprintf(`<link rel="stylesheet" href="/vite/%s">`, css) + "\n"
 		}
+		// _boot_.ts が `await import` するアイコンの CSS を先に取りに行かせる (#4266)。
+		// entry はこれを読み終えるまで mainBoot() に進まないので、無いと entry の JS →
+		// アイコンの CSS → `/api/i` と UI の部品、と 1 往復が直列に入る。`as="style"` の
+		// preload は適用されないので、描画は変わらない。
+		//
+		// **`crossorigin` を付ける。** vite は動的 import の CSS を
+		// `<link rel="stylesheet" crossorigin="">` (CORS) で差し込むので、付けないと
+		// preload (no-cors) の応答と一致せず、同じ CSS をもう一度取りに行く (embed.go と同じ)。
+		for _, css := range clientEntry.PreloadStyles {
+			cssLinkTags += fmt.Sprintf(`<link rel="preload" as="style" href="/vite/%s" crossorigin>`, stdhtml.EscapeString(css)) + "\n"
+		}
 	}
 
 	// permalink (note / user 等) は自前の OGP を持ち込む (ssr_meta.go)。
@@ -330,6 +345,15 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 	// loader は inline のときだけ hash が要る (外部参照なら 'self' で通る)。
 	cspExtra.Script = append(cspExtra.Script, cspScriptHashes(bootGlobals, loader.JS)...)
 
+	generatedAt := time.Now().UnixMilli()
+	// ページの中身 (#4271)。本家 base.tsx と同じく misskey_meta の後、loader の前に
+	// 置く。type="application/json" は実行されないので、CSP の script-src に hash を
+	// 足さなくてよい (misskey_meta と同じ)。
+	clientCtxTag := ""
+	if ov.ClientCtx != "" {
+		clientCtxTag = fmt.Sprintf(`<script type="application/json" id="misskey_clientCtx" data-generated-at="%d">%s</script>`, generatedAt, ov.ClientCtx) + "\n"
+	}
+
 	html := fmt.Sprintf(`<!DOCTYPE html>
 <html><head>
 <meta charset="UTF-8">
@@ -352,7 +376,7 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 %s
 <script>%s</script>
 <script type="application/json" id="misskey_meta" data-generated-at="%d">%s</script>
-%s
+%s%s
 </head><body>
 <noscript><p>Please turn on your JavaScript</p></noscript>
 %s
@@ -363,7 +387,7 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 		pageTitleEsc, baseURLEsc,
 		prefetchTags, ov.OG+ov.Head, viteClientTag, cssLinkTags,
 		loaderCSSTag, bootGlobals,
-		time.Now().UnixMilli(), metaJSON, loaderJSTag,
+		generatedAt, metaJSON, clientCtxTag, loaderJSTag,
 		fmt.Sprintf(splashMarkup, stdhtml.EscapeString(splashIconURL)))
 
 	// **shell を返す経路でだけ CSP を付ける** (#2425)。ここを通るのは catch-all と
@@ -564,24 +588,69 @@ func buildMetaJSON(cfg *config.Config, m *model.Meta, proxyAccountResolver meta.
 	return string(data)
 }
 
-// newProxyAccountResolver returns a ProxyAccountResolver that looks up the
-// system_account with type='proxy' and resolves the corresponding username.
-// Read-only: if the row does not exist yet (_, false) is returned.
+// proxyAccountNames resolves the username of the system_account with
+// type='proxy' (its Resolve is the meta.ProxyAccountResolver the meta and
+// nodeinfo handlers and the frontend HTML share). Read-only: if the row does
+// not exist yet (_, false) is returned.
 // 本家TSのsystemAccountService.fetchは未存在時に自動作成するが、/api/metaの
 // 副作用としてシステムアカウントが勝手に生成されるのを避けるため、Go側は
 // 明示セットアップ経路 (admin系エンドポイント) に生成を寄せている。
-func newProxyAccountResolver(saRepo repository.SystemAccountRepository, userRepo repository.UserRepository) meta.ProxyAccountResolver {
-	return func() (string, bool) {
-		sa, err := saRepo.FindByType("proxy")
-		if err != nil || sa == nil {
-			return "", false
-		}
-		user, err := userRepo.FindByID(sa.UserID)
-		if err != nil || user == nil {
-			return "", false
-		}
-		return user.Username, true
+//
+// A name once found is kept until DropLocal.
+// HTML を返すたび・/api/meta と /nodeinfo を組み立てるたびに system_account を
+// 引いていた (#4276)。システムアカウントの行と利用者名は作った後に変わらない
+// (本家も作った後は変えない) ので、見つかった名前はプロセスの中に持つ。まだ無い
+// ときは持たず、次の要求で引き直す。別のプロセスが作ったものも、そこで見える。
+// キャッシュの一覧 (docs/architecture.md 4.4) に登録し、DropLocal で捨てる。
+type proxyAccountNames struct {
+	saRepo   repository.SystemAccountRepository
+	userRepo repository.UserRepository
+
+	mu    sync.Mutex
+	found *string
+	// gen は DropLocal のたびに進む。読み始めた後に捨てられたら、読んだ名前を
+	// 保存しない。
+	gen uint64
+}
+
+func newProxyAccountNames(saRepo repository.SystemAccountRepository, userRepo repository.UserRepository) *proxyAccountNames {
+	return &proxyAccountNames{saRepo: saRepo, userRepo: userRepo}
+}
+
+// Resolve returns the proxy account's username.
+func (p *proxyAccountNames) Resolve() (string, bool) {
+	p.mu.Lock()
+	if p.found != nil {
+		name := *p.found
+		p.mu.Unlock()
+		return name, true
 	}
+	gen := p.gen
+	p.mu.Unlock()
+	sa, err := p.saRepo.FindByType("proxy")
+	if err != nil || sa == nil {
+		return "", false
+	}
+	user, err := p.userRepo.FindByID(sa.UserID)
+	if err != nil || user == nil {
+		return "", false
+	}
+	name := user.Username
+	p.mu.Lock()
+	if p.gen == gen {
+		p.found = &name
+	}
+	p.mu.Unlock()
+	return name, true
+}
+
+// DropLocal forgets the name found, so the next Resolve reads it again. No
+// other process is told.
+func (p *proxyAccountNames) DropLocal() {
+	p.mu.Lock()
+	p.found = nil
+	p.gen++
+	p.mu.Unlock()
 }
 
 // resolveProxyAccountNameForSSR resolves the proxy account name for the

@@ -55,6 +55,11 @@ var handlerNilAllowed = map[string]string{
 	// users/showと利用者一覧のroles/badgeRolesへプロフィールの非表示設定を適用する。
 	// このテストの組み立てではrole-levelを登録していないのでnil。
 	"users.profileRoleVisibility": "role-levelが未同梱または無効のときはnil。setupRoutesは有効時だけusers/showと利用者一覧のプロフィール用readerを配線する",
+	// 通報の作成と解決をプラグインへ届ける口 (#3182)。setupRoutes は
+	// newPluginAbuseReportDispatcher が nil でないとき (通報のイベントを受け取る
+	// プラグインが居るとき) だけ入れる。テストの組み立てはプラグインを登録しない。
+	"abuseCreated.plugins":       "通報のイベントを受け取るプラグインが居ないときは配線しない (newPluginAbuseReportDispatcher が nil)",
+	"admin.abuseResolvedPlugins": "通報のイベントを受け取るプラグインが居ないときは配線しない (newPluginAbuseReportDispatcher が nil)",
 	// 依存ではなく状態。updated の間引きの窓 (clip ごと) で、最初の publishUpdated が
 	// 作る。組み立てた直後はまだクリップを更新していないので nil。
 	"clipService.pendingUpdated": "依存ではなく状態。最初の publishUpdated が作るので、組み立てた直後は nil",

@@ -1445,6 +1445,10 @@ export interface Locale extends ILocale {
      */
     "hasChildFilesOrFolders": string;
     /**
+     * このフォルダは既定アップロード先に指定されています。削除すると、既定アップロード先は解除され、ファイルはルートにアップロードされます。
+     */
+    "uploadFolderDeletionConfirm": string;
+    /**
      * URLをコピー
      */
     "copyUrl": string;
@@ -4077,6 +4081,10 @@ export interface Locale extends ILocale {
      */
     "cannotUploadBecauseUnallowedFileType": string;
     /**
+     * アップロード先のフォルダが見つかりません。既定アップロード先の設定を確認してください。
+     */
+    "cannotUploadBecauseNoSuchFolder": string;
+    /**
      * ベータ
      */
     "beta": string;
@@ -5226,6 +5234,10 @@ export interface Locale extends ILocale {
      */
     "noDescription": string;
     /**
+     * 一度に選択できるファイルは{max}件までです
+     */
+    "driveFileSelectionLimitReached": ParameterizedString<"max">;
+    /**
      * フォローの際常に確認する
      */
     "alwaysConfirmFollow": string;
@@ -5818,6 +5830,10 @@ export interface Locale extends ILocale {
          */
         "borderThickness": string;
         /**
+         * 角丸
+         */
+        "borderRadius": string;
+        /**
          * ラベルの幅
          */
         "labelThickness": string;
@@ -6290,6 +6306,10 @@ export interface Locale extends ILocale {
          * URLプレビューの埋め込みプレイヤーを自動再生
          */
         "autoplayEmbededPlayerOfUrlPreview": string;
+        /**
+         * URLプレビューを自動展開
+         */
+        "expandUrlPreviewAutomatically": string;
         "_chat": {
             /**
              * 送信者の名前を表示
@@ -6478,6 +6498,10 @@ export interface Locale extends ILocale {
          * 期間に満たない相手から、通知せずに受け入れたフォローの一覧です。同じ相手から何度フォローされても1件にまとめ、最後にフォローされた日時を表示します。
          */
         "silentFollowsDescription": string;
+        /**
+         * 鍵アカウントでは、すべてのフォローがリクエストになります。期間に満たない相手からのリクエストを通知するかどうかは、下の扱いで決まります。「通知せずにフォローを受け入れる」を選んでいても、受け入れずに通知なしのリクエストにします。
+         */
+        "lockedDescription": string;
         /**
          * 通知せずに受け入れたフォローはありません
          */
@@ -11911,6 +11935,10 @@ export interface Locale extends ILocale {
          * ローカルへ戻したファイルのバケットの写しの削除を開始
          */
         "cleanupRestoredDriveFileCopies": string;
+        /**
+         * 利用者の投稿を調査
+         */
+        "viewUserNotes": string;
     };
     "_fileViewer": {
         /**
@@ -13314,6 +13342,14 @@ export interface Locale extends ILocale {
              */
             "pixelate": string;
             /**
+             * ビネット
+             */
+            "vignette": string;
+            /**
+             * ブルーム
+             */
+            "bloom": string;
+            /**
              * 色調補正
              */
             "colorAdjust": string;
@@ -13395,6 +13431,10 @@ export interface Locale extends ILocale {
              * 不透明度
              */
             "opacity": string;
+            /**
+             * 加算合成
+             */
+            "additiveBlend": string;
             /**
              * 正規化
              */
@@ -13900,6 +13940,184 @@ export interface Locale extends ILocale {
          * Elythiaの開発はここで行っています。不具合の報告や提案も受け付けています。
          */
         "elythiaNetworkDescription": string;
+    };
+    "_relayHealth": {
+        /**
+         * リレーからの受信は{date}から数えています。
+         */
+        "trackingSince": ParameterizedString<"date">;
+        /**
+         * {n}日以上何も届いていません。リレーが止まっているか、購読が切れている可能性があります。
+         */
+        "stale": ParameterizedString<"n">;
+        /**
+         * 最後に受け取った日時
+         */
+        "lastReceived": string;
+        /**
+         * 数え始めてから何も届いていません
+         */
+        "neverReceived": string;
+        /**
+         * 今日と過去7日の受信
+         */
+        "received": string;
+        /**
+         * このリレーへの配送の失敗（今日と過去7日）
+         */
+        "deliveryFailures": string;
+        /**
+         * なし
+         */
+        "noDeliveryFailures": string;
+    };
+    "_cronJobs": {
+        /**
+         * 定期処理
+         */
+        "title": string;
+        /**
+         * 定期的に走る処理（後片付けやチャートの集計など）ごとに、最後の実行と次の予定を表示します。queueを回すプロセスが、走るたびに記録します。
+         */
+        "description": string;
+        /**
+         * 定期処理の記録を取得できませんでした。
+         */
+        "unavailable": string;
+        /**
+         * 定期処理の記録がありません。queueを回すプロセスが起動していない可能性があります。
+         */
+        "noJobs": string;
+        /**
+         * {n}件に問題
+         */
+        "problems": ParameterizedString<"n">;
+        /**
+         * すべて予定どおり
+         */
+        "allFine": string;
+        /**
+         * 処理
+         */
+        "job": string;
+        /**
+         * 予定（cron）
+         */
+        "schedule": string;
+        /**
+         * 最後の実行
+         */
+        "lastRun": string;
+        /**
+         * 件数
+         */
+        "processed": string;
+        /**
+         * 最後に何かした日時
+         */
+        "lastActive": string;
+        /**
+         * 次の予定
+         */
+        "nextRun": string;
+        /**
+         * プラグイン: {name}
+         */
+        "plugin": ParameterizedString<"name">;
+        /**
+         * 予定を2回過ぎても始まっていません
+         */
+        "stale": string;
+        /**
+         * 登録してからまだ走っていません
+         */
+        "neverRun": string;
+        /**
+         * 実行中
+         */
+        "running": string;
+        /**
+         * 成功
+         */
+        "success": string;
+        /**
+         * 失敗
+         */
+        "failure": string;
+        /**
+         * 中断（停止・ワーカーの縮小・ロックの喪失による取り消し）
+         */
+        "aborted": string;
+        /**
+         * 予定の時刻は{timeZone}で読みます。最後の実行は同じ種類のジョブの最後の実行で、お知らせの自動アーカイブと引用の送り直しは、期限の時刻ごとのジョブも数えます。件数は処理が報告した数で、報告しない処理は「—」です。最後に何かした日時は、件数が1以上だった最後の回の日時です。
+         */
+        "note": ParameterizedString<"timeZone">;
+    };
+    "_deliveryActivities": {
+        /**
+         * activityの種別ごとの配送（UTC）
+         */
+        "title": string;
+        /**
+         * 今日と過去7日の配送の結果を、activityの種別（Update/Noteなど）ごとに数えています。上の一覧と違い、UTCの日ごとに残ります。
+         */
+        "description": string;
+        /**
+         * 種別ごとの配送を取得できませんでした。
+         */
+        "unavailable": string;
+        /**
+         * 期間
+         */
+        "period": string;
+        /**
+         * 今日と過去7日の合計
+         */
+        "allDays": string;
+        /**
+         * 失敗 {n}
+         */
+        "failedSuffix": ParameterizedString<"n">;
+        /**
+         * {n}件の失敗は、相手ごとの一覧に数えきれませんでした。種別ごとの数には含まれています。
+         */
+        "dropped": ParameterizedString<"n">;
+        /**
+         * 相手ごとの一覧は、1日あたり失敗の多い500行までです。省いた行がある日を含むので、一覧の順位と件数は厳密ではありません。
+         */
+        "omitted": string;
+        /**
+         * この期間の配送はありません。
+         */
+        "noDeliveries": string;
+        /**
+         * 種別
+         */
+        "kind": string;
+        /**
+         * 失敗の内訳
+         */
+        "breakdown": string;
+        /**
+         * 失敗した配送（相手ごと）
+         */
+        "failuresByHost": string;
+        /**
+         * この期間に失敗した配送はありません。
+         */
+        "noFailures": string;
+        /**
+         * 分類
+         */
+        "class": string;
+        /**
+         * 件数
+         */
+        "count": string;
+        /**
+         * 数えているのは送った回数で、送り直した配送は送り直すたびに1件と数えます。日付は、各プロセスが30秒ごとに書き込んだ時刻のUTCの日付です。clientErrorは送り直さずに捨てた配送です。特定の種別だけが落ちる相手は、その種別を受け付けていない可能性があります。unknownは種別を記録する前に積まれた配送です。
+         */
+        "note": string;
     };
     "_federationHealth": {
         /**
@@ -15130,6 +15348,90 @@ export interface Locale extends ILocale {
          */
         "requiresObjectStorage": string;
     };
+    "_inboundIpBlock": {
+        /**
+         * 受信を止めるIP
+         */
+        "label": string;
+        /**
+         * ここに書いたIPアドレスかCIDRの範囲から届く配送 (inboxへのPOST) を断ります。1行に1つ書きます。IPv4で/16、IPv6で/32より広い範囲は書けません。止めるのは受信だけで、こちらからの配送や、アカウントの取得は止めません。
+         */
+        "description": string;
+        /**
+         * 配送を中継するサービスや大きなホスティングでは、多くのサーバーが同じIPから送ってきます。止める前に、そのIPから送ってきたサーバーを確かめてください。
+         */
+        "sharedNote": string;
+        /**
+         * IPアドレスかCIDRの範囲
+         */
+        "entries": string;
+        /**
+         * この一覧から送ってきたサーバーを見る
+         */
+        "preview": string;
+        /**
+         * 記録されたサーバーはありません。
+         */
+        "previewNone": string;
+        /**
+         * 読み込めませんでした。
+         */
+        "previewFailed": string;
+    };
+    "_federationInboundIp": {
+        /**
+         * 配送元のIP
+         */
+        "label": string;
+        /**
+         * このサーバーが配送してきたときの送り元のIPです。IPアドレスの記録が有効なときに、署名を確かめた配送だけを記録し、最後に見てから{n}日で消えます。見られるのは管理者だけです。
+         */
+        "description": ParameterizedString<"n">;
+        /**
+         * IPアドレスの記録が無効なので、新しい配送元のIPは記録していません。残っている記録だけを出しています。
+         */
+        "loggingDisabled": string;
+        /**
+         * 同じIPから送ってくるサーバーが同じ運営者とは限りません。配送を中継するサービスや大きなホスティングでは、多くのサーバーが同じIPから送ってきます。
+         */
+        "sharedNote": string;
+        /**
+         * 記録はありません。
+         */
+        "none": string;
+        /**
+         * 配送元のIPを読み込めませんでした。
+         */
+        "failed": string;
+        /**
+         * 初めて見た日時
+         */
+        "firstSeenAt": string;
+        /**
+         * 最後に見た日時
+         */
+        "lastSeenAt": string;
+        /**
+         * 回数
+         */
+        "count": string;
+        /**
+         * {n}回
+         */
+        "countValue": ParameterizedString<"n">;
+        /**
+         * このIPから送ってきたサーバー
+         */
+        "showHosts": string;
+        /**
+         * このサーバーのほかにはありません。
+         */
+        "noOtherHosts": string;
+        /**
+         * このIPから送ってきたサーバーを読み込めませんでした。
+         */
+        "hostsFailed": string;
+    };
     "_signatureCapability": {
         /**
          * 署名方式
@@ -15189,6 +15491,14 @@ export interface Locale extends ILocale {
          * IPアドレスとアカウントの対応を引けるようにします。IPアドレスを入力してそのアドレスから接続したローカルアカウントを一覧する画面と、任意の利用者について同じIPアドレスを使った他のローカルアカウントを列挙する画面の両方が使えるようになります。既定では管理者だけが使えます。同じIPアドレスを使ったことは同一人物であることを意味しません(家庭・職場・学校・公衆Wi-Fi・携帯回線・VPNではアドレスが共有されます)。調査の手掛かりとして使ってください。
          */
         "canSearchIpHistory_caption": string;
+        /**
+         * ノートを編集できる
+         */
+        "canEditNote": string;
+        /**
+         * 自分が投稿したノートの本文・CW・添付ファイルを、投稿した後に直せるようにします。編集したノートには編集した日時が付きます。
+         */
+        "canEditNote_caption": string;
         /**
          * 自分のアカウントを削除できる
          */
@@ -15473,7 +15783,7 @@ export interface Locale extends ILocale {
              */
             "section": string;
             /**
-             * このサーバーの人を招待して1対1で遊びます。続けて合体させる（2連鎖以上）とおじゃま石が相手に降ります。先に積み上がった方の負けで、5分経ったら得点の高い方の勝ちです。
+             * このサーバーの人を招待して1対1で遊びます。続けて合体させる（3連鎖以上）とおじゃま石が相手に降ります。先に積み上がった方の負けで、5分経ったら得点の高い方の勝ちです。
              */
             "description": string;
             /**
@@ -17834,4 +18144,566 @@ export interface Locale extends ILocale {
      * 前の投稿から引き継いだプラグインの指定のうち、使えなくなったものを外しました。指定を確かめてから投稿してください。
      */
     "pluginNoteOptionsDroppedFromRemembered": string;
+    "_noteEdit": {
+        /**
+         * ノートを編集しています。変えられるのは本文・CW・添付ファイルだけです。公開範囲・返信先・引用先・投票は変わりません。
+         */
+        "editing": string;
+        /**
+         * {date}に編集
+         */
+        "editedAt": ParameterizedString<"date">;
+        /**
+         * 編集した内容を保存せずに閉じますか？
+         */
+        "discardConfirm": string;
+    };
+    "_outbound": {
+        /**
+         * 外向きの通信
+         */
+        "title": string;
+        /**
+         * このサーバーから外へ送る要求の経路（フォワードプロキシ・中継Worker・直接）の状態と、要求の件数を表示します。件数は経路・用途・結果ごとに、UTCの日付で数えています。
+         */
+        "description": string;
+        /**
+         * 再読み込み
+         */
+        "reload": string;
+        /**
+         * 取得できませんでした。
+         */
+        "unavailable": string;
+        /**
+         * 中継Worker
+         */
+        "relay": string;
+        /**
+         * 使用中
+         */
+        "relayActive": string;
+        /**
+         * 止めています
+         */
+        "relayDisabled": string;
+        /**
+         * 今日の件数（UTC）: {count} / 上限 {limit}
+         */
+        "relayTodayCount": ParameterizedString<"count" | "limit">;
+        /**
+         * 中継Workerを止める
+         */
+        "relayDisable": string;
+        /**
+         * 中継Workerを戻す
+         */
+        "relayEnable": string;
+        /**
+         * 中継Workerを止めますか？止めている間は、外向きの要求は次の経路（フォワードプロキシ）を使います。
+         */
+        "relayDisableConfirm": string;
+        /**
+         * 中継Workerを戻しますか？
+         */
+        "relayEnableConfirm": string;
+        /**
+         * 中継Workerは使っていません（設定ファイルのproxiesにworkersがありません）。
+         */
+        "relayNotConfigured": string;
+        /**
+         * 中継Workerを使う用途
+         */
+        "relayPurposes": string;
+        /**
+         * 中継Workerを先に使う
+         */
+        "relayPreferred": string;
+        /**
+         * proxiesの並びのとおりに使う
+         */
+        "relayInOrder": string;
+        /**
+         * 経路の状態
+         */
+        "routes": string;
+        /**
+         * プロセスごとに、設定ファイルのproxiesの並びで表示しています。中継Workerを先に使う用途では、中継Workerを先頭にして試します。各プロセスが15秒ごとに書き込んだ状態です。
+         */
+        "routesCaption": string;
+        /**
+         * 経路の状態を書き込んだプロセスがありません。
+         */
+        "noProcesses": string;
+        /**
+         * {id}（{role}）
+         */
+        "processLabel": ParameterizedString<"id" | "role">;
+        /**
+         * 更新
+         */
+        "updatedAt": string;
+        /**
+         * フォワードプロキシを設定していないので、すべての要求を直接送ります。
+         */
+        "noProxy": string;
+        /**
+         * フォワードプロキシ
+         */
+        "kindProxy": string;
+        /**
+         * 中継Worker
+         */
+        "kindWorkers": string;
+        /**
+         * 直接
+         */
+        "kindDirect": string;
+        /**
+         * 経路なし（送る前に断った要求）
+         */
+        "kindNone": string;
+        /**
+         * 不明な経路
+         */
+        "kindUnknown": string;
+        /**
+         * 使える
+         */
+        "stateUp": string;
+        /**
+         * つながらないので避けています
+         */
+        "stateDown": string;
+        /**
+         * 次に試す時刻
+         */
+        "retryAt": string;
+        /**
+         * 今日の上限に達しました
+         */
+        "stateQuota": string;
+        /**
+         * 管理者が止めています
+         */
+        "stateDisabled": string;
+        /**
+         * 今日の件数（UTC）
+         */
+        "today": string;
+        /**
+         * 今日と過去7日の件数（UTC）
+         */
+        "history": string;
+        /**
+         * 経路
+         */
+        "route": string;
+        /**
+         * 日付
+         */
+        "date": string;
+        /**
+         * 合計
+         */
+        "total": string;
+        /**
+         * 配送
+         */
+        "purposeDeliver": string;
+        /**
+         * 取得
+         */
+        "purposeFetch": string;
+        /**
+         * メディア
+         */
+        "purposeMedia": string;
+        /**
+         * その他
+         */
+        "purposeOther": string;
+        /**
+         * エラー {errors}・送り直し {retried}
+         */
+        "countDetail": ParameterizedString<"errors" | "retried">;
+        /**
+         * 「送り直し」は、その経路で届かず次の経路で送り直した要求です。宛先への要求としては、最後の経路で1件と数えます。
+         */
+        "countsCaption": string;
+        /**
+         * まだ件数がありません。
+         */
+        "noCounts": string;
+    };
+    "_accessTokens": {
+        /**
+         * アクセストークン
+         */
+        "title": string;
+        /**
+         * このサーバーで発行したアクセストークンを、アプリごとの数と、管理の権限を持つものの一覧で表示します。トークンそのものは表示しません。
+         */
+        "description": string;
+        /**
+         * 再読み込み
+         */
+        "reload": string;
+        /**
+         * 取得できませんでした。
+         */
+        "unavailable": string;
+        /**
+         * アプリごとの数
+         */
+        "apps": string;
+        /**
+         * アプリを持たないトークン（MiAuthとOAuthで発行したもの）は、トークンの名前ごとにまとめています。トークンの多い順に、最大200件を表示します。
+         */
+        "appsCaption": string;
+        /**
+         * {groups}件のまとまり、{tokens}個のトークン
+         */
+        "totals": ParameterizedString<"groups" | "tokens">;
+        /**
+         * アクセストークンはありません。
+         */
+        "noTokens": string;
+        /**
+         * （名前なし）
+         */
+        "noName": string;
+        /**
+         * アプリ
+         */
+        "columnApp": string;
+        /**
+         * トークン
+         */
+        "columnTokens": string;
+        /**
+         * 利用者
+         */
+        "columnUsers": string;
+        /**
+         * 最終使用
+         */
+        "columnLastUsed": string;
+        /**
+         * 記録なし
+         */
+        "neverUsed": string;
+        /**
+         * 管理の権限を持つトークン
+         */
+        "adminScoped": string;
+        /**
+         * read:admin:* または write:admin:* の権限を持つトークンを、新しい順に表示します。心当たりのないものは、持ち主に確認してください。
+         */
+        "adminScopedCaption": string;
+        /**
+         * 管理の権限を持つトークンはありません。
+         */
+        "noAdminScoped": string;
+        /**
+         * （見つからない利用者）
+         */
+        "missingUser": string;
+        /**
+         * もっと見る
+         */
+        "loadMore": string;
+        /**
+         * Elythia 2.3.0までは、最終使用日時をトークンを発行したときにしか記録していませんでした。それより前から使っているトークンは、実際より古い日時が出ることがあります。
+         */
+        "lastUsedNote": string;
+        /**
+         * {days}日以上、使った記録がありません
+         */
+        "unusedFor": ParameterizedString<"days">;
+    };
+    "_mkgoAdminUserNotes": {
+        /**
+         * 投稿
+         */
+        "tab": string;
+        /**
+         * 調査用の閲覧です。この利用者にブロックされていても、公開とホームの投稿を表示します。凍結・退会したアカウントへの返信・リノート・引用、センシティブなチャンネルの投稿、「古い投稿を隠す」で隠した投稿も表示します。フォロワー限定とダイレクトの投稿、「古い投稿をフォロワー限定にする」でフォロワー限定になった投稿は表示しません。表示すると、モデレーションログに記録されます(同じ利用者は10分に1回)。
+         */
+        "notice": string;
+        /**
+         * 投稿を表示
+         */
+        "run": string;
+    };
+    "_federationErrors": {
+        /**
+         * 連合のエラー
+         */
+        "title": string;
+        /**
+         * 他のサーバーとの連合の失敗(受信・送信・公開鍵の取得)を新しい順に表示します。同じ相手・同じ理由の1分間の失敗を1行にまとめています。相手が消えたことによる失敗(404・410)、送信の429、ブロックや配信停止による見送りは記録していません。
+         */
+        "description": string;
+        /**
+         * {days}日より古い記録は消えます。記録は最大1分遅れて表示されます。
+         */
+        "retention": ParameterizedString<"days">;
+        /**
+         * 再読み込み
+         */
+        "reload": string;
+        /**
+         * 取得できませんでした。
+         */
+        "unavailable": string;
+        /**
+         * 条件に合う記録はありません。
+         */
+        "empty": string;
+        /**
+         * 絞り込み
+         */
+        "filters": string;
+        /**
+         * 相手
+         */
+        "actor": string;
+        /**
+         * @user@host か、actorのURIを入力します。
+         */
+        "actorCaption": string;
+        /**
+         * こちらの利用者
+         */
+        "localUser": string;
+        /**
+         * 利用者を選ぶ
+         */
+        "selectUser": string;
+        /**
+         * 選択を外す
+         */
+        "clearUser": string;
+        /**
+         * 向き
+         */
+        "direction": string;
+        /**
+         * 理由
+         */
+        "reason": string;
+        /**
+         * すべて
+         */
+        "any": string;
+        /**
+         * 絞り込む
+         */
+        "apply": string;
+        /**
+         * 条件を消す
+         */
+        "clear": string;
+        /**
+         * その利用者はこのサーバーに知られていません。actorのURIで探してください。
+         */
+        "noSuchActor": string;
+        /**
+         * ホストとして読めません。
+         */
+        "invalidHost": string;
+        /**
+         * @user@host か、http(s)のURIを入力してください。
+         */
+        "invalidActor": string;
+        /**
+         * {n}回
+         */
+        "count": ParameterizedString<"n">;
+        /**
+         * 未確認
+         */
+        "unverified": string;
+        /**
+         * 署名を確かめる前の受信です。ホストと相手は送り手の申告で、誰でも名乗れます。そのサーバーが失敗したとは限りません。
+         */
+        "unverifiedNote": string;
+        /**
+         * (相手は不明)
+         */
+        "unknownActor": string;
+        /**
+         * (見つからない利用者)
+         */
+        "missingUser": string;
+        /**
+         * 最初
+         */
+        "firstAt": string;
+        /**
+         * 最後
+         */
+        "lastAt": string;
+        /**
+         * activityの種類
+         */
+        "activityType": string;
+        /**
+         * activityのid
+         */
+        "activityId": string;
+        /**
+         * HTTPのstatus
+         */
+        "httpStatus": string;
+        /**
+         * エラー文
+         */
+        "message": string;
+        /**
+         * もっと見る
+         */
+        "loadMore": string;
+        /**
+         * 直近{days}日で{n}回
+         */
+        "entryCount": ParameterizedString<"days" | "n">;
+        /**
+         * 件数を取得できませんでした
+         */
+        "entryUnavailable": string;
+        /**
+         * この相手との連合のエラー(受信・鍵の取得)
+         */
+        "entryActor": string;
+        /**
+         * {host}との連合のエラー
+         */
+        "entryHost": ParameterizedString<"host">;
+        /**
+         * この利用者が関わる連合のエラー
+         */
+        "entryUser": string;
+        "_direction": {
+            /**
+             * 受信
+             */
+            "inbound": string;
+            /**
+             * 送信
+             */
+            "outbound": string;
+            /**
+             * 鍵の取得
+             */
+            "key_fetch": string;
+        };
+        "_reason": {
+            /**
+             * 署名のヘッダーが無いか、読めない
+             */
+            "signature_malformed": string;
+            /**
+             * 必要なヘッダーが署名されていない
+             */
+            "header_unsigned": string;
+            /**
+             * 署名されたHostがこのサーバーではない
+             */
+            "host_header_mismatch": string;
+            /**
+             * Digestのヘッダーが無い
+             */
+            "digest_missing": string;
+            /**
+             * Digestのヘッダーが読めない
+             */
+            "digest_invalid": string;
+            /**
+             * Digestが本文と一致しない
+             */
+            "digest_mismatch": string;
+            /**
+             * 署名の日時がずれている
+             */
+            "date_skew": string;
+            /**
+             * 署名したヘッダーが多すぎるか、大きすぎる
+             */
+            "signed_headers_too_large": string;
+            /**
+             * activityにactorが無い
+             */
+            "no_actor": string;
+            /**
+             * 相手の公開鍵を取得できない
+             */
+            "key_fetch_failed": string;
+            /**
+             * 鍵のidとactorのホストが違う
+             */
+            "keyid_host_mismatch": string;
+            /**
+             * actorにkeyIdの鍵が無い
+             */
+            "key_not_found": string;
+            /**
+             * 公開鍵の形が読めない
+             */
+            "key_unreadable": string;
+            /**
+             * 署名が正しくない
+             */
+            "signature_invalid": string;
+            /**
+             * 署名した相手とactorが違う
+             */
+            "actor_mismatch": string;
+            /**
+             * activityのidがactorのホストに無い
+             */
+            "activity_id_host_mismatch": string;
+            /**
+             * activityのactorかidが読めない
+             */
+            "invalid_activity": string;
+            /**
+             * LD署名を確かめられない
+             */
+            "ld_signature_failed": string;
+            /**
+             * 受け取ったactivityの処理に失敗した
+             */
+            "processing_failed": string;
+            /**
+             * こちらの署名を拒否された(401)
+             */
+            "unauthorized": string;
+            /**
+             * 拒否された(403)
+             */
+            "forbidden": string;
+            /**
+             * 相手がエラーを返した(4xx)
+             */
+            "client_error": string;
+            /**
+             * Ed25519の署名を拒否され、RSAで送り直した
+             */
+            "ed25519_rejected": string;
+            /**
+             * 相手のサーバーのエラー(5xx)
+             */
+            "server_error": string;
+            /**
+             * 時間切れ
+             */
+            "timeout": string;
+            /**
+             * 接続できない(DNS・TCP・TLS)
+             */
+            "connection_failed": string;
+        };
+    };
 }

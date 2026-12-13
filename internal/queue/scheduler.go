@@ -17,7 +17,13 @@ const MaintenanceQueueName = "maintenance"
 // enqueues tasks per their schedule onto the standard worker queues.
 type Scheduler struct {
 	inner driver.Scheduler
+	// cronRuns は登録した cron の一覧を持つ (#3050)。nil なら持たない。
+	cronRuns *CronRuns
 }
+
+// SetCronRuns wires the registry of the cron jobs (#3050). Call it before any
+// Register*.
+func (s *Scheduler) SetCronRuns(c *CronRuns) { s.cronRuns = c }
 
 // **cron の時刻はどの TZ でも UTC ではない。** Register は cron 式をそのまま
 // driver へ渡し、TZ を指定していない。mkq (既定) は `time.Local` で解釈する
@@ -53,7 +59,15 @@ func (s *Scheduler) register(cronspec, taskType string, payload []byte, opts ...
 		driver.WithKeepCompletedAge(ScheduledJobRetention),
 		driver.WithKeepFailedAge(ScheduledJobRetention),
 	)
-	return s.inner.Register(cronspec, taskType, payload, opts...)
+	// 実行の記録の対象に足す (#3050)。登録に失敗した cron も足す: 前の登録が
+	// mkq に残って発火し続けることがあり (PruneUnregistered は失敗があると何も
+	// 消さない)、一度も登録できていなければ一覧で「走っていない」と見えるべきだから。
+	s.cronRuns.add(taskType, cronspec)
+	if err := s.inner.Register(cronspec, taskType, payload, opts...); err != nil {
+		s.cronRuns.registerFailed()
+		return err
+	}
+	return nil
 }
 
 // RegisterChartJobs registers the 3 chart-related cron jobs.
@@ -163,9 +177,9 @@ func (s *Scheduler) RegisterResendQuoteRequestsJob() error {
 }
 
 // RegisterCleanJob registers the daily generic clean cron (#1563) at 00:00,
-// mirroring upstream `clean`. user_ip 90 日 prune / 期限切れ
-// role_assignment 削除 / reversi outdated game 削除を processors.CleanProcessor
-// が行う。
+// mirroring upstream `clean`. 中身は processors.CleanProcessor にあり、user_ip 90 日
+// prune / 期限切れ role_assignment 削除 / reversi outdated game 削除のほか、
+// 消した利用者の利用者別のチャートの行の削除 (#4335) なども行う。
 func (s *Scheduler) RegisterCleanJob() error {
 	return s.register("0 0 * * *", TaskTypeClean, nil,
 		driver.WithQueue(MaintenanceQueueName),

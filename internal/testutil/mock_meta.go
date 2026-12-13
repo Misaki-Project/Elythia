@@ -325,6 +325,13 @@ func (m *MockMetaRepository) Update(fields map[string]any) error {
 			setStrArr(&m.Meta.ServerRules, k, v)
 		case "bannedEmailDomains":
 			setStrArr(&m.Meta.BannedEmailDomains, k, v)
+		// 受信を止める IP (#4340)。
+		case "inboundBlockedIps":
+			setStrArr(&m.Meta.InboundBlockedIPs, k, v)
+		case "workersRelayDisabled":
+			if b, ok := v.(bool); ok {
+				m.Meta.WorkersRelayDisabled = b
+			}
 		case "preservedUsernames":
 			setStrArr(&m.Meta.PreservedUsernames, k, v)
 		// 新規登録の username の最小文字数 (#3015)。

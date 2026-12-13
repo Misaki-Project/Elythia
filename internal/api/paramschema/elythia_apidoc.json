@@ -1,5 +1,40 @@
 {
 	"endpoints": {
+		"admin/access-tokens/admin-scoped": {
+			"meta": {
+				"requireCredential": true,
+				"requireAdmin": true,
+				"kind": "read:admin:account"
+			},
+			"doc": {
+				"res": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "AdminScopedAccessToken"
+					}
+				}
+			}
+		},
+		"admin/access-tokens/apps": {
+			"meta": {
+				"requireCredential": true,
+				"requireAdmin": true,
+				"kind": "read:admin:account"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "AccessTokenAppSummary"
+				}
+			}
+		},
 		"admin/backup/delete": {
 			"meta": {
 				"requireCredential": true,
@@ -519,6 +554,21 @@
 			},
 			"doc": {}
 		},
+		"admin/federation/delivery-activities": {
+			"meta": {
+				"requireCredential": true,
+				"requireModerator": true,
+				"kind": "read:admin:server-info"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "DeliveryActivitiesReport"
+				}
+			}
+		},
 		"admin/federation/delivery-health": {
 			"meta": {
 				"requireCredential": true,
@@ -531,6 +581,36 @@
 					"optional": false,
 					"nullable": false,
 					"ref": "FederationHealthReport"
+				}
+			}
+		},
+		"admin/federation/errors": {
+			"meta": {
+				"requireCredential": true,
+				"requireModerator": true,
+				"kind": "read:admin:server-info"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "FederationErrors"
+				}
+			}
+		},
+		"admin/federation/errors/summary": {
+			"meta": {
+				"requireCredential": true,
+				"requireModerator": true,
+				"kind": "read:admin:server-info"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "FederationErrorsSummary"
 				}
 			}
 		},
@@ -551,6 +631,21 @@
 						"nullable": false,
 						"ref": "GoneInstance"
 					}
+				}
+			}
+		},
+		"admin/federation/inbound-ips": {
+			"meta": {
+				"requireCredential": true,
+				"requireAdmin": true,
+				"kind": "read:admin:server-info"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "FederationInboundIPs"
 				}
 			}
 		},
@@ -695,6 +790,59 @@
 				}
 			}
 		},
+		"admin/outbound/relay/update": {
+			"meta": {
+				"requireCredential": true,
+				"requireAdmin": true,
+				"kind": "write:admin:meta"
+			},
+			"doc": {}
+		},
+		"admin/outbound/status": {
+			"meta": {
+				"requireCredential": true,
+				"requireAdmin": true,
+				"kind": "read:admin:server-info"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "OutboundStatus"
+				}
+			}
+		},
+		"admin/queue/cron-jobs": {
+			"meta": {
+				"requireCredential": true,
+				"requireModerator": true,
+				"kind": "read:admin:queue"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "CronJobsReport"
+				}
+			}
+		},
+		"admin/relays/health": {
+			"meta": {
+				"requireCredential": true,
+				"requireModerator": true,
+				"kind": "read:admin:relays"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "RelaysHealthReport"
+				}
+			}
+		},
 		"admin/roles/assignment-show": {
 			"meta": {
 				"requireCredential": true,
@@ -752,6 +900,26 @@
 					"optional": false,
 					"nullable": false,
 					"ref": "ServerPluginList"
+				}
+			}
+		},
+		"admin/show-user-notes": {
+			"meta": {
+				"requireCredential": true,
+				"requireModerator": true,
+				"kind": "read:admin:show-user"
+			},
+			"doc": {
+				"res": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "Note"
+					}
 				}
 			}
 		},
@@ -1293,6 +1461,29 @@
 					"optional": false,
 					"nullable": false,
 					"ref": "AccountFederationState"
+				}
+			}
+		},
+		"notes/update": {
+			"meta": {
+				"requireCredential": true,
+				"prohibitMoved": true,
+				"requiredRolePolicy": "canEditNote",
+				"kind": "write:notes"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"properties": {
+						"updatedNote": {
+							"type": "object",
+							"optional": false,
+							"nullable": false,
+							"ref": "Note"
+						}
+					}
 				}
 			}
 		},
@@ -2909,6 +3100,336 @@
 						"nullable": false,
 						"ref": "DeliveryBreakerState"
 					}
+				}
+			}
+		},
+		"DeliveryKindTotal": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"class": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"success",
+						"gone",
+						"rateLimited",
+						"clientError",
+						"serverError",
+						"transport"
+					]
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"DeliveryKindFailure": {
+			"type": "object",
+			"properties": {
+				"host": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"kind": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"class": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"success",
+						"gone",
+						"rateLimited",
+						"clientError",
+						"serverError",
+						"transport"
+					]
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"DeliveryActivitiesDay": {
+			"type": "object",
+			"properties": {
+				"date": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"totals": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "DeliveryKindTotal"
+					}
+				},
+				"failures": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "DeliveryKindFailure"
+					}
+				},
+				"dropped": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"omittedFailures": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"DeliveryActivitiesReport": {
+			"type": "object",
+			"properties": {
+				"days": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "DeliveryActivitiesDay"
+					}
+				}
+			}
+		},
+		"FederationInboundIP": {
+			"type": "object",
+			"properties": {
+				"host": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"ip": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"firstSeenAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"lastSeenAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"FederationInboundIPs": {
+			"type": "object",
+			"properties": {
+				"retentionDays": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"loggingEnabled": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				},
+				"items": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "FederationInboundIP"
+					}
+				}
+			}
+		},
+		"FederationError": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "id"
+				},
+				"createdAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"lastSeenAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"direction": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"inbound",
+						"outbound",
+						"key_fetch"
+					]
+				},
+				"host": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"actorUri": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"localUserId": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "id"
+				},
+				"activityType": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"activityId": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"reason": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"signature_malformed",
+						"header_unsigned",
+						"host_header_mismatch",
+						"digest_missing",
+						"digest_invalid",
+						"digest_mismatch",
+						"date_skew",
+						"signed_headers_too_large",
+						"no_actor",
+						"key_fetch_failed",
+						"keyid_host_mismatch",
+						"key_not_found",
+						"key_unreadable",
+						"signature_invalid",
+						"actor_mismatch",
+						"activity_id_host_mismatch",
+						"invalid_activity",
+						"ld_signature_failed",
+						"processing_failed",
+						"unauthorized",
+						"forbidden",
+						"client_error",
+						"ed25519_rejected",
+						"server_error",
+						"timeout",
+						"connection_failed"
+					]
+				},
+				"httpStatus": {
+					"type": "integer",
+					"optional": false,
+					"nullable": true
+				},
+				"message": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"verified": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"FederationErrors": {
+			"type": "object",
+			"properties": {
+				"retentionDays": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"items": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "FederationError"
+					}
+				}
+			}
+		},
+		"FederationErrorsSummary": {
+			"type": "object",
+			"properties": {
+				"retentionDays": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"rows": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"failures": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
 				}
 			}
 		},
@@ -5087,6 +5608,646 @@
 					"type": "string",
 					"optional": false,
 					"nullable": false,
+					"format": "date-time"
+				}
+			}
+		},
+		"OutboundRoute": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"proxy",
+						"workers",
+						"direct",
+						"none",
+						"unknown"
+					]
+				},
+				"name": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"down": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				},
+				"downSince": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"retryAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"quotaReached": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				},
+				"disabled": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"OutboundProcess": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"role": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"updatedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"routes": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "OutboundRoute"
+					}
+				}
+			}
+		},
+		"OutboundCount": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"proxy",
+						"workers",
+						"direct",
+						"none",
+						"unknown"
+					]
+				},
+				"route": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"purpose": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"deliver",
+						"fetch",
+						"media",
+						"other"
+					]
+				},
+				"result": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"response",
+						"error",
+						"retried"
+					]
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"OutboundDay": {
+			"type": "object",
+			"properties": {
+				"date": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"counts": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "OutboundCount"
+					}
+				}
+			}
+		},
+		"OutboundStatus": {
+			"type": "object",
+			"properties": {
+				"relay": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"properties": {
+						"configured": {
+							"type": "boolean",
+							"optional": false,
+							"nullable": false
+						},
+						"disabled": {
+							"type": "boolean",
+							"optional": false,
+							"nullable": false
+						},
+						"dailyLimit": {
+							"type": "integer",
+							"optional": false,
+							"nullable": false
+						},
+						"todayCount": {
+							"type": "integer",
+							"optional": false,
+							"nullable": false
+						},
+						"purposes": {
+							"type": "array",
+							"optional": false,
+							"nullable": false,
+							"items": {
+								"type": "string",
+								"optional": false,
+								"nullable": false,
+								"enum": [
+									"deliver",
+									"fetch"
+								]
+							}
+						},
+						"preferFor": {
+							"type": "array",
+							"optional": false,
+							"nullable": false,
+							"items": {
+								"type": "string",
+								"optional": false,
+								"nullable": false,
+								"enum": [
+									"deliver",
+									"fetch"
+								]
+							}
+						}
+					}
+				},
+				"processes": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "OutboundProcess"
+					}
+				},
+				"days": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "OutboundDay"
+					}
+				}
+			}
+		},
+		"CronJobRun": {
+			"type": "object",
+			"properties": {
+				"startedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"finishedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"durationMs": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"result": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"running",
+						"success",
+						"failure",
+						"aborted"
+					]
+				},
+				"error": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"processed": {
+					"type": "integer",
+					"optional": false,
+					"nullable": true
+				},
+				"lastSuccessAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"lastActiveAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				}
+			}
+		},
+		"CronJob": {
+			"type": "object",
+			"properties": {
+				"taskType": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"plugin": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"cron": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"registeredAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"nextRunAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"stale": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				},
+				"failed": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				},
+				"last": {
+					"type": "object",
+					"optional": false,
+					"nullable": true,
+					"ref": "CronJobRun"
+				}
+			}
+		},
+		"CronJobsReport": {
+			"type": "object",
+			"properties": {
+				"timeZone": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"jobs": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "CronJob"
+					}
+				}
+			}
+		},
+		"RelayReceiptCount": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"RelayReceiptDay": {
+			"type": "object",
+			"properties": {
+				"date": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"counts": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "RelayReceiptCount"
+					}
+				}
+			}
+		},
+		"RelayDeliveryFailure": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"class": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"success",
+						"gone",
+						"rateLimited",
+						"clientError",
+						"serverError",
+						"transport"
+					]
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"RelayHealth": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"inbox": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"status": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"requesting",
+						"accepted",
+						"rejected"
+					]
+				},
+				"lastReceivedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"acceptedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"received": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "RelayReceiptDay"
+					}
+				},
+				"deliveryFailures": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "RelayDeliveryFailure"
+					}
+				},
+				"stale": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"RelaysHealthReport": {
+			"type": "object",
+			"properties": {
+				"trackingSince": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"staleAfterDays": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"dropped": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"relays": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "RelayHealth"
+					}
+				}
+			}
+		},
+		"AccessTokenAppGroup": {
+			"type": "object",
+			"properties": {
+				"appId": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "id"
+				},
+				"name": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"tokens": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"users": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"lastUsedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				}
+			}
+		},
+		"AccessTokenAppSummary": {
+			"type": "object",
+			"properties": {
+				"totalGroups": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"totalTokens": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"groups": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "AccessTokenAppGroup"
+					}
+				}
+			}
+		},
+		"AdminScopedAccessToken": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "id"
+				},
+				"userId": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "id"
+				},
+				"user": {
+					"type": "object",
+					"optional": false,
+					"nullable": true,
+					"ref": "UserLite"
+				},
+				"appId": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "id"
+				},
+				"name": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"permission": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "string",
+						"optional": false,
+						"nullable": false
+					}
+				},
+				"adminPermission": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "string",
+						"optional": false,
+						"nullable": false
+					}
+				},
+				"createdAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"lastUsedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
 					"format": "date-time"
 				}
 			}

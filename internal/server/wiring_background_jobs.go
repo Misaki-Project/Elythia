@@ -6,6 +6,8 @@ import (
 
 	"log/slog"
 
+	"github.com/redis/go-redis/v9"
+
 	apicharts "github.com/elythia-network/elythia/internal/api/charts"
 	"github.com/elythia-network/elythia/internal/core/chart"
 	"github.com/elythia-network/elythia/internal/core/chart/charthook"
@@ -114,6 +116,14 @@ func (s *Server) wireBackgroundJobs(d backgroundJobsDeps) (*processors.ReactionF
 	cleanGenericProcessor.SetIPLookupLogPruner(repository.NewIPLookupLogRepository(s.db))
 	// 対戦の記録は終局から 30 日で消す (#3232)。
 	cleanGenericProcessor.SetBubbleVersusRecordPruner(bubbleVersusRecordRepo)
+	// 消した利用者の、利用者別のチャートの行を消す (#4335)。この行が無いと、チャートの
+	// 表に消した利用者の行が残り続ける。
+	cleanGenericProcessor.SetDeletedUserChartPurger(repository.NewDeletedUserChartPurger(s.db))
+	// 連合の配送元の IP は、最後に見てから 90 日で消す (#4339)。この行が無いと、IP が
+	// 永久に残る (1 人で運営しているサーバーでは個人の自宅を指すことがある)。
+	cleanGenericProcessor.SetFederationInboundIPPruner(repository.NewFederationInboundIPRepository(s.db))
+	// 連合の失敗の記録は 7 日で消す (#4419)。この行が無いと、記録が永久に残る。
+	cleanGenericProcessor.SetFederationErrorPruner(repository.NewFederationErrorRepository(s.db))
 
 	// Reaction flush (issue #57): buffered writer 使用時は 30 秒ごとに flush。
 	flushProcessor := processors.NewReactionFlushProcessor(reactionCountWriter)
@@ -156,6 +166,32 @@ func (s *Server) wireBackgroundJobs(d backgroundJobsDeps) (*processors.ReactionF
 		s.reactionFlushWorker(ctx, func() error {
 			return reactionFlushTick(cachedMeta, reactionCountWriter, enqueueReactionFlush)
 		})
+	})
+	// 外向きの要求の件数を、用途ごとに 1 時間に 1 行ログへ出す (#4303)。
+	// どの役割も外へ送るので、全部の役割で回す。
+	s.addWorker("outboundRequestLog", func(ctx context.Context) {
+		newOutboundRequestLog(s.outboundRequestCounter()).run(ctx, outboundRequestLogInterval)
+	})
+	// 経路ごとの件数を Redis に足し、経路の状態を書く (#4358)。管理画面の
+	// 「外向きの通信」が、全部のプロセスの分を読む。どの役割も外へ送るので、
+	// 全部の役割で回す。
+	// Redis が無い構成 (テストの一部) でも登録の順を変えないよう、常に登録し、
+	// Redis が無ければ止められるまで何もしない。
+	var outboundRDB *redis.Client
+	if s.redis != nil {
+		outboundRDB = s.redis.Default
+	}
+	prefix := s.config.Redis.KeyPrefix()
+	store := &outboundRouteCountStore{rdb: outboundRDB, prefix: prefix, now: time.Now}
+	s.addWorker("outboundRouteCounts", func(ctx context.Context) {
+		store.run(ctx, s.outboundRequestCounter(), outboundRouteFlushInterval)
+	})
+	publisher := &outboundStatusPublisher{
+		rdb: outboundRDB, prefix: prefix, id: outboundProcessID(), role: string(s.role),
+		states: s.outboundRouteStates, now: time.Now,
+	}
+	s.addWorker("outboundRouteStatus", func(ctx context.Context) {
+		publisher.run(ctx, outboundStatusPublishInterval)
 	})
 
 	// Charts (Phase 4 Step Q / 4.7) — management service. The 12 chart
@@ -219,6 +255,8 @@ func (s *Server) wireBackgroundJobs(d backgroundJobsDeps) (*processors.ReactionF
 		s.addStartStopper(context.Background(), "deliveryHealth", deliveryHealth)
 		inboxProcessor.SetDeliveryTelemetry(inboxHealth)
 		s.addStartStopper(context.Background(), "inboxHealth", inboxHealth)
+		// リレーからの受信の数 (#3059)。数えるのは inbox を処理するこのプロセス。
+		s.addStartStopper(context.Background(), "relayHealth", s.relayHealth)
 	}
 
 	noteCreateService.SetHashtagHook(hashtagService)

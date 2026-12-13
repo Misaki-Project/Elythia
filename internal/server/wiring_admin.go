@@ -37,6 +37,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/passwordguard"
 	"github.com/elythia-network/elythia/internal/core/procstats"
 	corerelay "github.com/elythia-network/elythia/internal/core/relay"
+	"github.com/elythia-network/elythia/internal/core/relayhealth"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/core/selfcheck"
 	"github.com/elythia-network/elythia/internal/core/signup"
@@ -53,6 +54,7 @@ import (
 	miscsmtp "github.com/elythia-network/elythia/internal/misc/smtp"
 	"github.com/elythia-network/elythia/internal/queue/processors"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/safehttp"
 	"github.com/elythia-network/elythia/internal/stream"
 )
 
@@ -243,7 +245,7 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 		// admin/emoji/copy で remote 画像を local drive に保存するための fetcher
 		// (#670)。outboundClient 経由なので SSRF / proxy / outgoing address が他の
 		// outbound 経路と同じ設定で適用される。
-		apiadmin.NewEmojiImageFetcher(s.outboundClient(10*time.Second), driveService, s.config.UserAgent),
+		apiadmin.NewEmojiImageFetcher(s.outboundClient(safehttp.PurposeMedia, 10*time.Second), driveService, s.config.UserAgent),
 	)
 	adminHandler.SetSelfPacker(selfPacker) // #3784: show-users・roles/users・update-proxy-account で自分を MeDetailed に
 	adminHandler.SetPasswordHasher(s.passwordHasher)
@@ -255,6 +257,7 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	adminHandler.SetMetaResponseInvalidator(metaHandler)
 	adminHandler.SetInstanceRepo(instanceRepo)
 	adminHandler.SetDeliveryHealthProvider(deliveryHealth)
+	adminHandler.SetDeliveryKindProvider(deliveryHealth)
 	if deliveryBreaker != nil {
 		adminHandler.SetDeliveryBreaker(deliveryBreaker)
 	}
@@ -263,6 +266,17 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	// 500 を返す** — 空の結果は「その IP を使ったアカウントは無い」という誤った
 	// 事実になり、調査の結論を反転させる。
 	adminHandler.SetIPSearchRepo(repository.NewUserIPSearchRepository(s.db))
+	// 連合の配送元の IP の照会 (#4339)。未配線なら admin/federation/inbound-ips が 500 を返す。
+	adminHandler.SetFederationInboundIPReader(repository.NewFederationInboundIPRepository(s.db))
+	// 連合の失敗の記録の照会 (#4419)。未配線なら admin/federation/errors が 500 を返す。
+	adminHandler.SetFederationErrorReader(repository.NewFederationErrorRepository(s.db))
+	// アクセストークンの棚卸し (#3065)。未配線なら admin/access-tokens/* が 500 を返す。
+	adminHandler.SetAccessTokenReader(repository.NewAccessTokenRepository(s.db))
+	// 外向きの通信の経路の状態と件数 (#4358)。Redis が無ければ配線しない
+	// (admin/outbound/status は 500)。
+	if s.redis != nil && s.redis.Default != nil {
+		adminHandler.SetOutboundMonitor(s.newOutboundMonitor())
+	}
 	adminHandler.SetIPLookupLogRepo(ipLookupLogRepo)
 	// ドライブ使用量の集計 (#3053)。**この行を落とすと admin/drive/usage が
 	// 500 を返す** — 0 バイトを返して「使っていない」と誤認させるよりよい。
@@ -309,14 +323,13 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	// `elythia doctor` の担当で、あちらは同梱ファイルを数えられる)。
 	adminHandler.SetDatabaseHealth(dbHealth)
 	if s.selfCheckRunner == nil {
-		s.selfCheckRunner = &selfCheckAdapter{
-			checker: selfcheck.NewChecker(s.config.URL),
-			deps: selfcheck.LocalDeps{DB: s.db, Redis: s.redis.Default, DBHealth: dbHealth.Report,
-				// doctor と同じく pg_stat_statements の食い違いを見る (#3909)。
-				PgStatStatements: func(ctx context.Context) (pgstat.State, error) { return pgstat.Inspect(ctx, s.db) }},
-		}
+		s.selfCheckRunner = s.newSelfCheckRunner(dbHealth, relaySvc)
 	}
 	adminHandler.SetSelfCheckRunner(s.selfCheckRunner)
+	// 定期処理の記録 (#3050)。Redis が無い構成では渡さず、空の一覧を返す。
+	if s.cronRunStore != nil {
+		adminHandler.SetCronJobLister(s.cronRunStore)
+	}
 	// 連合先との疎通の診断 (#3055)。**通信は SSRF-safe な outboundClient だけ**で、
 	// 上の self-check の client (ガード無し) とは繋がない。自ホストは断る。
 	if s.remoteChecker == nil {
@@ -363,6 +376,7 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	announcementHandler.SetModLogService(modLogService)
 	announcementHandler.SetUserRepo(userRepo)
 	galleryHandler.SetModLog(modLogService) // #1548: moderator による gallery post 削除の監査ログ
+	usersHandler.SetModLog(modLogService)   // #3424: admin/show-user-notes で調べたことの監査ログ
 	flashHandler.SetModLog(modLogService)   // #1548: moderator による flash 削除の監査ログ
 	adminHandler.SetEmojiRepo(emojiRepo)
 	// emoji の add/update/delete を broadcast stream へ流し emoji picker を live-refresh (#2046)。
@@ -385,8 +399,15 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	// 絵文字の host = 相手が決める値**なので、SSRF ガード付きの transport を組む。
 	// **outbound の共通設定を渡す (#3037)。** 渡し忘れるとこの経路だけが
 	// `config.proxy` を通らず、サーバーの素の IP でリモートへ出る (#638)。
-	adminHandler.SetRemoteEmojiMetaFetcher(emojimeta.NewFetcher(s.config.AllowedPrivateNetworks, s.config.UserAgent, s.outboundOpts()...))
+	remoteEmojiMetaFetcher := emojimeta.NewFetcher(s.config.AllowedPrivateNetworks, s.config.UserAgent, s.outboundOpts()...)
+	// 共有の Transport で送り、要求を数える (#3591、#4303)。
+	remoteEmojiMetaFetcher.SetTransport(s.outboundRoundTripperFor(safehttp.PurposeFetch))
+	adminHandler.SetRemoteEmojiMetaFetcher(remoteEmojiMetaFetcher)
 	adminHandler.SetRelayService(relaySvc)
+	// リレーからの受信の記録 (#3059)。Redis が無い構成では渡さず、受信は空で返す。
+	if s.relayHealthStore != nil {
+		adminHandler.SetRelayHealthReader(s.relayHealthStore)
+	}
 	adminHandler.SetSystemWebhookRepo(systemWebhookRepo)
 	// admin/system-webhook/test は webhookService.DispatchSystemTest で real
 	// delivery (queue) を経由する。SSRF-safe transport は配送 processor 側
@@ -465,4 +486,22 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	// 残りうる (伏せる手段が無い。有効なのは 5 分)。
 	s.echo.GET("/backup-download", backupHandler.ServeDownload)
 	return adminHandler, emojiApplicationService, emojiApplicationHandler, backupHandler
+}
+
+// newSelfCheckRunner wires the local checks of admin/self-check (#2463).
+func (s *Server) newSelfCheckRunner(dbHealth *dbhealth.Service, relaySvc *corerelay.Service) *selfCheckAdapter {
+	deps := selfcheck.LocalDeps{DB: s.db, Redis: s.redis.Default, DBHealth: dbHealth.Report,
+		// doctor と同じく pg_stat_statements の食い違いを見る (#3909)。
+		PgStatStatements: func(ctx context.Context) (pgstat.State, error) { return pgstat.Inspect(ctx, s.db) }}
+	// 定期処理の記録 (#3050)。Redis が無い構成では skip になる。
+	if s.cronRunStore != nil {
+		deps.CronJobs = s.cronRunStore.List
+	}
+	// 効いていない設定 (#3056)。読み込んだときに集めたものを返すだけ。
+	deps.ConfigWarnings = s.config.Warnings
+	// リレーからの受信 (#3059)。
+	if s.relayHealthStore != nil {
+		deps.Relays = relayhealth.ReportFor(relaySvc.List, s.relayHealthStore)
+	}
+	return &selfCheckAdapter{checker: selfcheck.NewChecker(s.config.URL), deps: deps}
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/core/deliveryhealth"
 	"github.com/elythia-network/elythia/internal/core/federation"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
 	"github.com/elythia-network/elythia/internal/queue"
 	"github.com/elythia-network/elythia/internal/queue/driver"
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -147,6 +148,8 @@ type DeliverProcessor struct {
 	// keySource は payload に鍵が無いとき (= 新しい job) に引く先。鍵を payload に
 	// 載せなくなったので、無いと全ての AP 配送が POST されないまま失敗する。
 	keySource SigningKeySource
+	// errorLog は配送の失敗を連合の失敗として残す (#4419)。nil なら残さない。
+	errorLog federrlog.Recorder
 }
 
 // NewDeliverProcessor constructs a DeliverProcessor.
@@ -531,6 +534,8 @@ type attempt struct {
 	ctx     context.Context
 	host    string
 	started time.Time
+	// kind は配送した activity の種別 (#3060)。
+	kind string
 	// breakerState は Check の時点でこのホストにブレーカーの状態があったか。
 	// 無ければ成功のたびに Redis を叩かずに済む。
 	breakerState bool
@@ -566,6 +571,7 @@ func (p *DeliverProcessor) recordAttempt(a attempt, class deliveryhealth.Outcome
 			Status:  status,
 			Latency: time.Since(a.started),
 			Err:     errMsg,
+			Kind:    a.kind,
 		})
 	}
 	if p.breaker == nil {
@@ -637,7 +643,11 @@ func (p *DeliverProcessor) Handle(ctx context.Context, t driver.Task) error {
 	// 状態なので、生成側で止めると閉じたときに配送が復活しない。ジョブは作り、
 	// 取り出したときに判断する。Delete も同じ扱いにする (相手が落ちている間は、
 	// 迂回させても届かない)。
-	a := attempt{ctx: ctx, host: host}
+	kind := payload.ActivityKind
+	if kind == "" {
+		kind = activitypub.ActivityKindUnknown
+	}
+	a := attempt{ctx: ctx, host: host, kind: kind}
 	if p.breaker != nil && host != "" {
 		// Ed25519 の degrade の印は、ブレーカーの判定と同じ 1 往復で読む (#4221。
 		// 以前は別々に Redis へ聞いていた)。印を書くのは SetRedis の client なので、
@@ -669,6 +679,7 @@ func (p *DeliverProcessor) Handle(ctx context.Context, t driver.Task) error {
 		// network error / parse error は再投函。詳細は sendOnce 内で log 済。
 		p.recordError(payload.Inbox)
 		a.local = errors.Is(err, errLocalSend)
+		p.recordTransportFailure(payload, host, a.local, err)
 		if hold, held := p.recordAttempt(a, deliveryhealth.ClassTransport, 0, err.Error()); held {
 			return holdOrDrop(payload, err, hold)
 		}
@@ -695,6 +706,7 @@ func (p *DeliverProcessor) Handle(ctx context.Context, t driver.Task) error {
 		slog.Warn("ap deliver: ed25519 4xx, recording failure + retry with RSA",
 			"host", host, "status", resp.StatusCode)
 		p.recordEd25519Failure(host)
+		p.recordDeliverFailure(payload, host, federrlog.ReasonEd25519Rejected, resp.StatusCode, errors.New(resp.Status))
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 		resp = nil // defer の double Close を避ける
@@ -702,6 +714,7 @@ func (p *DeliverProcessor) Handle(ctx context.Context, t driver.Task) error {
 		if retryErr != nil {
 			p.recordError(payload.Inbox)
 			a.local = errors.Is(retryErr, errLocalSend)
+			p.recordTransportFailure(payload, host, a.local, retryErr)
 			if hold, held := p.recordAttempt(a, deliveryhealth.ClassTransport, 0, retryErr.Error()); held {
 				return holdOrDrop(payload, retryErr, hold)
 			}
@@ -761,6 +774,7 @@ func (p *DeliverProcessor) Handle(ctx context.Context, t driver.Task) error {
 		// きているので isNotResponding 状態は解除する。
 		slog.Warn("ap deliver: client error",
 			"inbox", payload.Inbox, "status", resp.StatusCode)
+		p.recordDeliverFailure(payload, host, federrlog.StatusReason(resp.StatusCode), resp.StatusCode, errors.New(resp.Status))
 		p.recordSuccess(payload.Inbox)
 		_, _ = p.recordAttempt(a, deliveryhealth.ClassClientError, resp.StatusCode, resp.Status)
 		return fmt.Errorf("client error (%d): %w", resp.StatusCode, driver.ErrSkipRetry)
@@ -768,6 +782,7 @@ func (p *DeliverProcessor) Handle(ctx context.Context, t driver.Task) error {
 		// 5xx は受信側の一時的な障害。リトライさせる + 不調状態としてマーク。
 		slog.Warn("ap deliver: server error",
 			"inbox", payload.Inbox, "status", resp.StatusCode)
+		p.recordDeliverFailure(payload, host, federrlog.StatusReason(resp.StatusCode), resp.StatusCode, errors.New(resp.Status))
 		p.recordError(payload.Inbox)
 		if hold, held := p.recordAttempt(a, deliveryhealth.ClassServerError, resp.StatusCode, resp.Status); held {
 			return holdOrDrop(payload, fmt.Errorf("server error: %s", resp.Status), hold)

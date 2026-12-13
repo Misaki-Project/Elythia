@@ -1,6 +1,6 @@
 # API互換性状況
 
-対象バージョン: **Misskey 2026.11.0** (Elythia 2.3.0)
+対象バージョン: **Misskey 2026.12.0** (Elythia 2.4.0)
 最終更新: 2026-09-23
 
 本ドキュメントは互換性調査 (#107, #124) と、Playwright Phase 1-4 で発見・修正した drift backlog の**履歴**を集約したもの。
@@ -17,8 +17,8 @@
 
 ## 概要
 
-- **upstream catch-up**: **2026.11.0 まで追従完了**。2026.3.2 → 2026.5.1 → 2026.5.4 → 2026.6.0 → 2026.7.0 → 2026.9.0 → 2026.9.1 → 2026.10.0 → 2026.10.1 → 2026.11.0 と段階的に追従した (**2026.8.0 に stable は無い**)。各 release 差分は [`docs/update/`](update/) を参照 (`<yyyymm><nn>diff.md`。`nn` は**対象 upstream release の patch 番号**で日付ではない。backend に変更が無い release は doc を作らないので番号は飛ぶ。同じディレクトリに `<yyyymmdd>-<issue>-triage.md` 形式の triage note も同居する)
-- **本家 backend e2e**: Misskey 本家の `test/e2e/**` を本家ソースを正本として Elythia に向けて実行する基盤を整備し、**25 ファイル 1256 テストが全通過**。ローカル連合状態は UserLite の期待DTOだけに追加し、ほかの比較を維持する。PR ごとに CI で回る。『通らないことが正しい』23 件は根拠付きで expected-failure として登録している ([`upstream-backend-e2e.md`](upstream-backend-e2e.md))
+- **upstream catch-up**: **2026.12.0 まで追従完了**。2026.3.2 → 2026.5.1 → 2026.5.4 → 2026.6.0 → 2026.7.0 → 2026.9.0 → 2026.9.1 → 2026.10.0 → 2026.10.1 → 2026.11.0 → 2026.11.1 → 2026.12.0 と段階的に追従した (**2026.8.0 に stable は無い**)。各 release 差分は [`docs/update/`](update/) を参照 (`<yyyymm><nn>diff.md`。`nn` は**対象 upstream release の patch 番号**で日付ではない。backend に変更が無い release は doc を作らないので番号は飛ぶ。同じディレクトリに `<yyyymmdd>-<issue>-triage.md` 形式の triage note も同居する)
+- **本家 backend e2e**: Misskey 本家の `test/e2e/**` を本家ソースを正本として Elythia に向けて実行する基盤を整備し、**25 ファイル 1256 テストが全通過**。ローカル連合状態は UserLite の期待DTOだけに追加し、ほかの比較を維持する。PR ごとに CI で回る。『通らないことが正しい』24 件 (`known-divergences.json` の `names` の数) は根拠付きで expected-failure として登録している ([`upstream-backend-e2e.md`](upstream-backend-e2e.md))
 - **Playwright e2e**: 397 spec ファイルを PR ごとに実行。Misskey TS backend に対しては upstream 追従時に実行し、spec が Elythia の挙動に引きずられていないかを検証する
 - **drift backlog**: Phase 1-4 の spec 整備中に発見した 40+ 件の drop-in 互換 drift は fix 済
 
@@ -242,6 +242,7 @@ Misskey TS の `users/show` は **自インスタンスで観測した範囲** �
 - SSRF guard: `safehttp.NewSSRFSafeTransport` 経由 (private IP / metadata service block)
 - host validation: URL injection (`/`, `?`, `#`, `@`, ` ` 混入) を url.Parse で reject
 - 失敗時は silent fallback で local 観測値を維持
+- 利用者のページの HTML に埋める中身 (`misskey_clientCtx`、#4271) は、リモートの利用者には埋めない。HTML の応答がこの取得を待たないようにするため ([divergence/api.md](divergence/api.md#ページのhtmlに埋める中身-misskey_clientctx4271))
 - フォロー一覧 / フォロワー一覧 endpoint は **自インスタンス上に存在する関係のみ** (= 数値だけ remote、一覧は local の非対称設計)
 
 ### mediaproxy のアニメ pass-through (#941)
@@ -282,13 +283,13 @@ TS版の`.config/default.yml`をそのまま使用可能。以下の設定もGo�
 
 ### テーブル
 
-Go側のマイグレーション (000001〜) はTS版テーブルに対して原則追加のみだが、例外が 23 件ある ([migration-from-ts.md](migration-from-ts.md#破壊的なマイグレーション))。TS版のマイグレーションで作成される全テーブルは維持される。
+Go側のマイグレーション (000001〜) はTS版テーブルに対して原則追加のみだが、例外が 55 件ある ([migration-from-ts.md](migration-from-ts.md#破壊的なマイグレーション))。TS版のマイグレーションで作成される全テーブルは維持される。
 
-この22件は本体の系列だけを数える。Misakiのリモートアバターデコレーション削除は`migration/local/`の独立した1本で、CherryPick由来のリモート行を削除し、downで復元できない。旧Misaki版から更新する場合は[移行履歴の照合](misaki-migration-reconciliation.md)も先に確認する。
+この55件は本体の系列だけを数える。Misakiのリモートアバターデコレーション削除は`migration/local/`の独立した1本で、CherryPick由来のリモート行を削除し、downで復元できない。旧Misaki版から更新する場合は[移行履歴の照合](misaki-migration-reconciliation.md)も先に確認する。
 
-**Elythia 固有のテーブル (upstream に対応するものが無い) は 22 件:**
+**Elythia 固有のテーブル (upstream に対応するものが無い) は 25 件:**
 
-> [divergence/db.md](divergence/db.md) §2-1 は同じものを **25** と数えている。差は 3 件で、
+> [divergence/db.md](divergence/db.md) §2-1 は同じものを **28** と数えている。差は 3 件で、
 > あちらは `note_unread` (upstream DB には legacy として残るが 2026.7.0 の `models/` に
 > entity が無く参照 0 件。Elythia はこれを実用している) と bookkeeping 2 件
 > (`migrations` / `schema_migrations`) を加える。CI の
@@ -297,7 +298,7 @@ Go側のマイグレーション (000001〜) はTS版テーブルに対して原
 
 | テーブル | 用途 | migration |
 |---|---|---|
-| `antenna_note_unread` / `channel_note_unread` | アンテナ / チャンネルの未読管理 | `000037` |
+| `antenna_note_unread` / `channel_note_unread` | アンテナの未読管理 (`channel_note_unread` は #4328 から使っていない。行は `000152` で消した) | `000037` |
 | `user_keypair_extra` / `user_publickey_extra` | Ed25519 鍵の保持 (FEP-521a Multikey) | `000049` / `000050` |
 | `chunked_upload_session` | 分割アップロードのセッション (#2313) | `000069` |
 | `relay_observed_user` | リレー経由で観測したユーザー | `000071` |
@@ -317,8 +318,11 @@ Go側のマイグレーション (000001〜) はTS版テーブルに対して原
 | `silent_follow` | 通知を出さずに成立させたフォローの記録 (#3466) | `000120` |
 | `drive_object_storage_migration_failure` | ドライブのファイルをオブジェクトストレージへ写す処理・写したファイルを確かめる処理・ローカルの実体を消す処理・ローカルへ戻す処理の失敗の記録 (#4180 / #4181 / #4182 / #4183) | `000144` |
 | `drive_object_storage_restored_copy` | ローカルへ戻したファイルがオブジェクトストレージに残した写しの記録。写しを消す処理と、戻した後にファイルを消したときに使う (#4197) | `000147` |
+| `hashtag_user` | ハッシュタグを使った利用者の一覧 (ノートで使った / プロフィールに書いた)。本家は `hashtag` の行の配列に持つ (#4333) | `000192` |
+| `federation_inbound_ip` | 連合の配送元の IP (署名を確かめた受信の、送ってきたサーバーと IP の組)。管理者だけが見る。最後に見てから 90 日で消す (#4339) | `000193` |
+| `federation_error` | 連合の失敗 (受信・送信・公開鍵の取得) の記録。同じ相手・同じ理由の失敗を 1 分ごとに 1 行にまとめる。本文と IP は残さない (確かめた相手のホストが IP のときは、サーバーの名前として残す)。7 日で消す (#4419) | `000198` |
 
-Elythia の migration が作るテーブルは 125。上記 22 件と golang-migrate 台帳の
+Elythia の migration が作るテーブルは 128。上記 25 件と golang-migrate 台帳の
 `schema_migrations` を除く **102 はすべて upstream にも存在する** (TypeORM 台帳の
 `migrations` を含む)。
 
@@ -368,7 +372,7 @@ drop-in テスト (#367) で発見した補完カラム:
   upstream に無い additive 拡張になる。
   ただし入力側だけは Elythia に意図的乖離がある — `admin/promo/create` は public
   以外の note を reject する (`docs/divergence/security.md` §7)
-- **upstream 2026.11.0 まで追従済** — `#947` (2026.3.2 → 2026.5.1) / `#1164` (2026.5.1 → 2026.5.4、LD-Signature 初期実装 + 2026.5.4 hardening 含む) を経て 2026.6.0 → 2026.7.0 → 2026.9.0 → 2026.9.1 → 2026.10.0 → 2026.10.1 → 2026.11.0 まで完了。各 release 差分は [`docs/update/`](update/) を参照 (`<yyyymm><nn>diff.md`。`nn` は**対象 upstream release の patch 番号**で日付ではない。backend に変更が無い release は doc を作らないので番号は飛ぶ。同じディレクトリに `<yyyymmdd>-<issue>-triage.md` 形式の triage note も同居する)
+- **upstream 2026.12.0 まで追従済** — `#947` (2026.3.2 → 2026.5.1) / `#1164` (2026.5.1 → 2026.5.4、LD-Signature 初期実装 + 2026.5.4 hardening 含む) を経て 2026.6.0 → 2026.7.0 → 2026.9.0 → 2026.9.1 → 2026.10.0 → 2026.10.1 → 2026.11.0 → 2026.11.1 → 2026.12.0 まで完了。各 release 差分は [`docs/update/`](update/) を参照 (`<yyyymm><nn>diff.md`。`nn` は**対象 upstream release の patch 番号**で日付ではない。backend に変更が無い release は doc を作らないので番号は飛ぶ。同じディレクトリに `<yyyymmdd>-<issue>-triage.md` 形式の triage note も同居する)
 
 詳細は[TS版からの移行ガイド](migration-from-ts.md)の「既知の制限」セクションも参照。
 

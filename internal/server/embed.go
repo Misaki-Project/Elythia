@@ -10,6 +10,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/meta"
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/core/notedelivery"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/frontendutil"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
@@ -108,6 +109,11 @@ func (h *embedHandlers) Note(c *echo.Context) error {
 	if err != nil || note == nil || !embedNoteIsPublic(note) {
 		return h.render(c, nil)
 	}
+	// 退会したローカルの利用者のノート (#3207 で行もノートも残る) は、無いノートと
+	// 同じシェルにする。埋め込みは匿名の閲覧なので、モデレーターの例外は無い。
+	if notesfilter.HasDeletedLocalAuthor(note) {
+		return h.render(c, nil)
+	}
 	// 埋め込みは認証を伴わないので、ログインしていない閲覧者として判定する。
 	if h.deps.NoteDelivery.HiddenFromVisitors(c.Request().Context(), []string{note.ID})[note.ID] {
 		return h.render(c, nil)
@@ -132,10 +138,12 @@ func embedNoteIsPublic(note *model.Note) bool {
 
 // User renders /embed/user-timeline/:user.
 //
-// リモートユーザーは埋め込まない (upstream と同じ)。
+// リモートユーザーは埋め込まない (upstream と同じ)。凍結・退会した利用者も
+// 文脈なしのシェルにする。埋め込みは誰でも読めるので、users/show が
+// モデレーター以外に隠す利用者を、ここから読ませない。
 func (h *embedHandlers) User(c *echo.Context) error {
 	user, err := h.deps.UserRepo.FindByID(c.Param("user"))
-	if err != nil || user == nil || (user.Host != nil && *user.Host != "") {
+	if err != nil || user == nil || (user.Host != nil && *user.Host != "") || user.HiddenFromNonModerators() {
 		return h.render(c, nil)
 	}
 	packed, err := h.deps.PackUser(c, user)
@@ -371,11 +379,15 @@ func (h *embedHandlers) buildHTML(instanceName, iconURL, appleTouchIconURL, them
 // 現状の呼び出し元はどちらも encoding/json 由来で、Go の json.Marshal は
 // 既定で `<` `>` `&` を escape する。つまり二重の防御だが、JSON の生成方法が
 // 変わったときに黙って穴が開かないよう、埋め込む側でも明示的に潰しておく。
+// U+2028 / U+2029 は古い JS エンジンで文字列リテラルの中の改行として扱われるので、
+// 本家の htmlSafeJsonStringify と同じく潰す (#4271)。
 func escapeJSONForScript(s string) string {
 	return strings.NewReplacer(
 		"<", `\u003c`,
 		">", `\u003e`,
 		"&", `\u0026`,
+		"\u2028", `\u2028`,
+		"\u2029", `\u2029`,
 	).Replace(s)
 }
 

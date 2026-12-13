@@ -36,7 +36,7 @@ const props = defineProps<{
 	title: string;
 	component: Component;
 	initialValue: unknown;
-	/** The option's text about the value being edited (#67)。クリアの横に2行まで出す。 */
+	/** The option's text about the value being edited (#4405)。クリアの横に2行まで出す。 */
 	footer?: (value: unknown) => string | null;
 }>();
 

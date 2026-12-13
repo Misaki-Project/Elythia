@@ -34,6 +34,7 @@ import (
 	apiurl "github.com/elythia-network/elythia/internal/api/url"
 	"github.com/elythia-network/elythia/internal/api/userrelation"
 	"github.com/elythia-network/elythia/internal/config"
+	coreaccesstoken "github.com/elythia-network/elythia/internal/core/accesstoken"
 	coreannouncement "github.com/elythia-network/elythia/internal/core/announcement"
 	coreantenna "github.com/elythia-network/elythia/internal/core/antenna"
 	"github.com/elythia-network/elythia/internal/core/avatardecoration"
@@ -46,6 +47,7 @@ import (
 	coreemojiimport "github.com/elythia-network/elythia/internal/core/emojiimport"
 	"github.com/elythia-network/elythia/internal/core/event"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
 	"github.com/elythia-network/elythia/internal/core/fedrule"
 	corefollowing "github.com/elythia-network/elythia/internal/core/following"
 	coreinstance "github.com/elythia-network/elythia/internal/core/instance"
@@ -82,6 +84,7 @@ import (
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/queue/processors"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/safehttp"
 	"github.com/elythia-network/elythia/internal/server/middleware"
 	"github.com/elythia-network/elythia/internal/stream"
 	"github.com/elythia-network/elythia/plugin"
@@ -190,7 +193,6 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	clipFavoriteRepo := w.repos.clipFavorite
 	userListFavoriteRepo := w.repos.userListFavorite
 	retentionRepo := w.repos.retention
-	channelNoteUnreadRepo := w.repos.channelNoteUnread
 	antennaNoteUnreadRepo := w.repos.antennaNoteUnread
 	chunkedUploadSessionRepo := w.repos.chunkedUploadSession
 	publickeyRepo := w.repos.publickey
@@ -509,7 +511,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// i/regenerate-token を使い切れる (passwordguard の package doc)。
 	passwordFailureGuard := passwordguard.NewRedisGuard(s.redis.Default)
 	// proxy account の username。meta / nodeinfo の handler と、frontend の HTML が共有する。
-	proxyAccountResolver := newProxyAccountResolver(systemAccountRepo, userRepo)
+	// 見つかった名前を持つので、キャッシュの一覧に登録する (#4276、wireCacheInvalidation)。
+	proxyAccountNames := newProxyAccountNames(systemAccountRepo, userRepo)
+	proxyAccountResolver := meta.ProxyAccountResolver(proxyAccountNames.Resolve)
 	// DB の健全性 (#3095)。統計はプライマリから読み、1 分キャッシュする。
 	dbHealth := dbhealth.NewService(s.db, s.config.DBReplications && len(s.config.DBSlaves) > 0)
 	// ドライブ使用量の集計 (#3053)。キャッシュの一覧に登録するので (#3738)、管理画面の
@@ -575,6 +579,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	noteDeleteService.SetNoteEventsHook(s.noteEvents)
 	noteQueryService.SetFavoriteRepo(noteFavoriteRepo)
 	noteQueryService.SetThreadMutingRepo(noteThreadMutingRepo)
+	// #4385: 退会した利用者のノートを、個別の読み取り (notes/renotes の起点、
+	// notes/state) でモデレーターにだけ見せる。
+	noteQueryService.SetModeratorChecker(roleService)
 	userService.SetMainStreamPublisher(mainStreamPublisher)
 	// PinNote の上限を role policy `pinLimit` で override 可能にする (#1029)。
 	userService.SetRolePolicyProvider(roleService)
@@ -631,9 +638,6 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// channels/update の moderator bypass (#1540): owner でなくても moderator
 	// なら他人の channel を編集できる upstream 互換のため roleService を inject。
 	channelService.SetModeratorChecker(roleService)
-	// Phase 7-2 follow-up (#271): channel note 着信時に follower ごとの
-	// unread row を作成して /api/i の hasUnreadChannel に反映する。
-	channelService.SetUnreadRepo(channelNoteUnreadRepo)
 	noteCreateService.SetChannelHook(corechannel.NewNoteCreateHook(channelService))
 
 	// Antennas (Phase 4.3)
@@ -780,7 +784,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// Web Push delivery: webpush-go の HTTPClient field に SSRF-safe client
 	// を注入して FCM / Mozilla / Apple endpoint への配送も outbound 政策
 	// (forward proxy / outgoingAddress 等) に従わせる (#638)。
-	webPushSender := processors.LibraryWebPushSender{HTTPClient: s.outboundClient(30 * time.Second)}
+	webPushSender := processors.LibraryWebPushSender{HTTPClient: s.outboundClient(safehttp.PurposeOther, 30*time.Second)}
 	webPushProcessor := processors.NewWebPushProcessor(
 		webPushCache, swSubRepo, metaRepo, webPushSender, s.config.URL,
 	)
@@ -799,7 +803,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// Webhook delivery: SSRF-safe transport + forward proxy 経由で user-supplied
 	// URL に POST する (#638)。Timeout は processors 側の DefaultWebhookTimeout
 	// に揃える。
-	webhookProcessor := processors.NewWebhookProcessor(webhookRepo, systemWebhookRepo, s.outboundClient(processors.DefaultWebhookTimeout), s.config.Host)
+	webhookProcessor := processors.NewWebhookProcessor(webhookRepo, systemWebhookRepo, s.outboundClient(safehttp.PurposeOther, processors.DefaultWebhookTimeout), s.config.Host)
 
 	// Blocking & Muting
 	blockingService.SetRelationReloadPublisher(relationReloadPublisher)
@@ -887,7 +891,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 			if timeout <= 0 {
 				timeout = coredrive.DefaultHTTPDetectorTimeout
 			}
-			nsfwDetector = coredrive.NewHTTPDetectorWithOptions(url, s.outboundClient(timeout), coredrive.HTTPDetectorOptions{
+			nsfwDetector = coredrive.NewHTTPDetectorWithOptions(url, s.outboundClient(safehttp.PurposeOther, timeout), coredrive.HTTPDetectorOptions{
 				AuthHeader: s.config.NSFWDetectorAuthHeader,
 				Timeout:    timeout,
 			})
@@ -898,7 +902,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		// 駆動 (コントロールパネルから変更可) なので live provider で渡す。
 		// timeout は per-request に meta 値を context で適用するため、client
 		// 自体の Timeout は掛けない (0 = transport 側 SSRF guard のみ)。
-		driveService.SetOfficialSensitiveDetector(coredrive.NewOfficialDetector(s.outboundClient(0)))
+		driveService.SetOfficialSensitiveDetector(coredrive.NewOfficialDetector(s.outboundClient(safehttp.PurposeOther, 0)))
 		driveService.SetSensitiveSettingsProvider(func() coredrive.SensitiveSettings {
 			m, err := metaRepo.Fetch()
 			if err != nil || m == nil {
@@ -948,7 +952,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		// SSRF-safe client で download して zip 化する (#1217)。画像取得は最大
 		// 60s/個、cap 8 MiB。
 		EmojiRepo:         emojiRepo,
-		EmojiImageFetcher: coretransfer.NewHTTPEmojiImageFetcher(s.outboundClient(60*time.Second), s.config.UserAgent, 0),
+		EmojiImageFetcher: coretransfer.NewHTTPEmojiImageFetcher(s.outboundClient(safehttp.PurposeOther, 60*time.Second), s.config.UserAgent, 0),
 	})
 	// storedInternal=true な行 (object storage 有効化より前に保存されたファイル)
 	// はローカル FS にあるので、import がそちらも読めるようにする (#2315)。
@@ -999,6 +1003,8 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// それを使い、そうでなければ SQL ILIKE フォールバック。
 	searchService := coresearch.NewService(buildSearchProvider(s.config, noteRepo, followingRepo, idGen))
 	noteCreateService.SetIndexHook(coresearch.NewNoteIndexHook(searchService))
+	// ノートの編集 (#4319) を、表示中の利用者の note の stream へ流す。
+	noteCreateService.SetNoteEventPublisher(noteEventPub)
 	noteDeleteService.SetIndexHook(coresearch.NewNoteIndexHook(searchService))
 
 	// ActivityPub。apURLs と apRenderer は buildFederation で作る (#3688)。
@@ -1050,8 +1056,8 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// AP outbound client: SSRF-safe transport を適用 (#323)。
 	// config.AllowedPrivateNetworks で開発時の self-loop を許可できる。
 	// config.Proxy / ProxyBypassHosts も #485 で wire 済み。
-	apHTTPClient := s.outboundClient(30 * time.Second)
-	apClient := activitypub.NewClient(apHTTPClient, s.config.UserAgent)
+	// 配送は取得と別の client で送る (#4303、apClients)。
+	apClient, deliverAPClient := s.apClients()
 	// meta.allowExternalApRedirect は外向きの取得には使わない。upstream と同じく、
 	// 自分が返す外部への 3xx を止める設定 (apHandler.SetExternalRedirectPolicy)。
 	// instance actor の秘密鍵は世代に 1 つだけ持ち、AP の取得とプラグインの peer の両方へ
@@ -1061,9 +1067,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	apFetcher := corefederation.NewAPFetcher(apClient)
 	// AP attachment の先頭取得 (#461 / #3243) 用 outbound HTTP client。
 	// SSRF-safe transport で内部 IP / cloud metadata エンドポイントへの
-	// アクセスを拒否する。timeout は先頭だけの単発 fetch なので apHTTPClient
+	// アクセスを拒否する。timeout は先頭だけの単発 fetch なので AP の client
 	// (30s) より短めの 10s にする。
-	attachmentProbeClient := s.outboundClient(10 * time.Second)
+	attachmentProbeClient := s.outboundClient(safehttp.PurposeMedia, 10*time.Second)
 	// 構築子で渡す依存 (#3833):
 	//   - ホワイトリスト連合 (federation: specified) / blockedHosts に対する gate を
 	//     resolver の入口 (fetchActor / resolveNoteOnce / IngestNoteWithCreated) に
@@ -1097,6 +1103,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 流して投票として記録する (#690)。これがないとリモートからの投票が
 	// 通常 reply として扱われ frontend に DM のように表示される。
 	federationResolver.SetPollVoter(pollService)
+	// 受信したノートの返信先 (ローカル) を、送り手が見られるかの判定に使う。
+	// 無いとフォロワー限定のノートへのフォロワーからの返信も受けなくなる。
+	federationResolver.SetFollowingRepo(followingRepo)
 	federationResolver.SetEmojiRepo(emojiRepo)
 	federationResolver.SetDriveFileRepo(driveFileRepo)
 	federationResolver.SetAttachmentProbeClient(attachmentProbeClient)
@@ -1128,7 +1137,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// を引いてから federationResolver.ResolveActor で User row を upsert する。
 	// redirect 追跡必須のため apClient とは *http.Client を分離する。Timeout は
 	// user-facing API 経由で呼ばれるので応答性優先で 10s に設定する。
-	webfingerClient := activitypub.NewWebFingerClient(s.outboundClient(10*time.Second), s.config.UserAgent)
+	webfingerClient := activitypub.NewWebFingerClient(s.outboundClient(safehttp.PurposeFetch, 10*time.Second), s.config.UserAgent)
 	// notes/create の DB に無いリモートの利用者へのメンションも同じ経路で取りに行く
 	// (本家 NoteCreateService.extractMentionedUsers → RemoteUserResolveService、#3330)。
 	// 連合しないホストには WebFinger を投げない (hostBlocker は下の
@@ -1184,6 +1193,12 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	instanceTouchBuffer := coreinstance.NewTouchBuffer(instanceService, time.Second)
 	s.addStartCloser(context.Background(), "instanceTouchBuffer", instanceTouchBuffer)
 
+	// app access token の最終使用日時 (#3065)。認証はすべてのリクエストで走るので、
+	// 同じトークンは 1 分に 1 回までにし、1 秒ためて 1 文でまとめて書く。
+	tokenLastUsed := coreaccesstoken.NewLastUsedBuffer(accessTokenRepo, coreaccesstoken.DefaultTouchInterval, coreaccesstoken.DefaultFlushInterval)
+	s.addStartCloser(context.Background(), "tokenLastUsed", tokenLastUsed)
+	s.auth.SetLastUsedRecorder(tokenLastUsed)
+
 	// 署名方式の観測 (#2393)。inbound は同一 host から高頻度に来るので、
 	// TouchBuffer と同じ縮退方式で per-host per系統 1 UPDATE にまとめる。
 	//
@@ -1192,10 +1207,19 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// UPDATE が増え、instance touch の書き込み負荷を実質倍にしてしまう。相手の
 	// 署名方式はそう頻繁に変わらないので、60s 窓で十分に追随できる。
 	sigCapBuffer := coreinstance.NewCapabilityBuffer(sigCapRepo, time.Minute)
+	// 署名を確かめた受信の送り元の IP も、同じ窓でまとめて書く (#4339)。
+	// 記録するのは IP の記録 (enableIpLogging) が有効なときだけ。
+	sigCapBuffer.SetInboundIPTarget(repository.NewFederationInboundIPRepository(s.db), metaRepo)
 	s.addStartCloser(context.Background(), "sigCapBuffer", sigCapBuffer)
-	// 宣言 (assertionMethod の Ed25519) は actor resolve 経路で同期に書く。
-	// inbound ほど高頻度ではないので buffer を挟まない。
-	federationResolver.SetSignatureCapabilityDeclarer(sigCapRepo)
+	// 宣言 (assertionMethod の Ed25519) も buffer に通す。actor を取り直すたびに
+	// 同じホストの行へ時刻だけを書き直していたため (#4334)。
+	federationResolver.SetSignatureCapabilityDeclarer(sigCapBuffer)
+	// 連合の失敗 (受信・送信・公開鍵の取得) の記録 (#4419)。受信・送信の処理の中で
+	// 呼ばれるので DB には書かずに溜め、同じ相手・同じ理由の失敗を 1 分ごとに 1 行に
+	// まとめて書く。
+	fedErrBuffer := federrlog.NewBuffer(repository.NewFederationErrorRepository(s.db), idGen, time.Minute)
+	s.addStartCloser(context.Background(), "fedErrBuffer", fedErrBuffer)
+	federationResolver.SetFederationErrorRecorder(fedErrBuffer)
 
 	// AP delivery: DeliverService + フック登録 + queue processor 登録。
 	// deliverService と配送の hook は buildFederation で作る (#3688)。host のブロックの
@@ -1234,6 +1258,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 
 	noteDeliveryHook.SetRelayBroadcaster(relaySvc)
 	noteCreateService.SetFederationHook(noteDeliveryHook)
+	noteCreateService.SetEditFederationHook(noteDeliveryHook)
 	followingService.SetFederationHook(followingDeliveryHook)
 	// inbound Follow に対する Accept 返送は processor から直接呼ぶ (original
 	// Follow の id を保持したまま相手に返すため、service 層を経由しない)。
@@ -1280,10 +1305,13 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// local user が remote user を (un)block した際に Block / Undo(Block) を
 	// 相手 inbox へ配信する (#1560)。
 	blockingService.SetFederationHook(corefederation.NewBlockingDeliveryHook(deliverService, userRepo, apRenderer))
+	noteDeleteRunner := newAsyncHookRunner(s.background, s.config.NoteHookConcurrency)
 	noteDeleteService.SetFederationHook(asyncNoteDeleteFederationHook{
 		inner:  noteDeleteHook,
-		runner: newAsyncHookRunner(s.background, s.config.NoteHookConcurrency),
+		runner: noteDeleteRunner,
 	})
+	// elythia cherrypick convert が、削除の配送を積み終わるのを待つ (#4248)。
+	s.noteDeleteRunner = noteDeleteRunner
 	// suspend / block されたインスタンスへは dispatch 時に配送を止める (#1404。第 2 引数)。
 	// enqueue 時の isBlockedInbox を通り抜ける retry-backoff 中・積み残しジョブも弾く。
 	// **署名鍵は payload に載せず、配送時に引く (第 3 引数)。** queue の job は
@@ -1293,7 +1321,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 空なら配線せず、後から設定しても再起動するまで効かなかった)。
 	// 配送に成功した相手の nodeinfo を取り直す (#3564。第 5・第 6 引数)。本家と同じく
 	// enableStatsForFederatedInstances が有効なときだけ。
-	deliverProcessor := processors.NewDeliverProcessor(apClient,
+	deliverProcessor := processors.NewDeliverProcessor(deliverAPClient,
 		instanceService,
 		processors.NewRepoSigningKeySource(keypairRepo, keypairExtraRepo),
 		corefederation.NewSuspendedChecker(metaRepo, instanceRepo),
@@ -1308,6 +1336,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// Ed25519 署名の配送が 2xx を返した (= 同期的には拒否されなかった) ことを
 	// 記録する (#2393)。
 	deliverProcessor.SetSignatureCapabilityRecorder(sigCapBuffer)
+	// 401・403・そのほかの 4xx・5xx・タイムアウト・接続の失敗と、Ed25519 から RSA への
+	// 切り替えを残す (#4419)。404・410・429 は残さない。
+	deliverProcessor.SetFederationErrorRecorder(fedErrBuffer)
 
 	// Inbox (#534 / #565): HTTP handler は body+signature 関連 header を
 	// payload に詰めて 202 即返し。worker 側 (本 processor) で signature
@@ -1319,20 +1350,29 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 第 5 引数で、受信のたびに相手の nodeinfo を取り直す (#3564)。受信を拒否した相手も
 	// 取り直し、拒否の判定を新しい版で行えるようにする。
 	// 第 6 引数は処理済み activity の再投函を弾く guard。署名の Date に窓を入れても、
-	// 窓の内側はまだ投げ直せる。**Default インスタンスを使う** — 2FA の replay guard と
-	// 同じ用途 (短命の使用済みマーカー) で、timelines / reactions のような
-	// 用途別インスタンスに載せる理由が無い。
+	// 窓の内側はまだ投げ直せる。記録の期限は inbox のジョブの再試行の回数から決める。
+	// **Default インスタンスを使う** — 2FA の replay guard と同じ用途 (短命の使用済み
+	// マーカー) で、timelines / reactions のような用途別インスタンスに載せる理由が無い。
 	inboxProcessor := processors.NewInboxProcessor(federationProcessor,
 		federationResolver,
 		instanceService,
 		inboxSoftwareChecker,
 		metadataRefresher,
-		processors.NewRedisInboxReplayGuard(s.redis.Default))
+		processors.NewRedisInboxReplayGuard(s.redis.Default, inboxMaxRetryDelay(s.config)))
 	inboxProcessor.SetChartHook(chartHooks)
 	// LD-Signature 検証で解決する著者に「リレー由来」の印を付ける (#2340)。
 	inboxProcessor.SetRelayActorChecker(relaySvc)
+	// リレーからの受信を数える (#3059)。承認された時刻も残し、承認の直後の
+	// リレーを、まだ何も届いていないことで止まったと判定しない。
+	inboxProcessor.SetRelayReceipts(relaySvc, s.relayHealth)
+	relaySvc.SetAcceptedHook(s.markRelayAccepted)
 	inboxProcessor.SetInstanceTracker(instanceTouchBuffer)
 	inboxProcessor.SetSignatureCapabilityRecorder(sigCapBuffer)
+	// 署名を確かめられない受信と、処理の失敗を残す (#4419)。
+	inboxProcessor.SetFederationErrorRecorder(fedErrBuffer)
+	// 記録に残す個人の inbox の持ち主は、受付で確かめた参照のキャッシュにある利用者だけに
+	// する (#4419)。失敗のたびに DB は引かない。
+	inboxProcessor.SetFederationErrorLocalUsers(federationResolver)
 	// LD-Signature verifier (#1164 Phase D)。inbound activity body に signature
 	// field があれば RsaSignature2017 + 2026.5.4 hardening を実行する。signature
 	// 無し / verify pass の activity は素通し、verify fail は drop。
@@ -1386,7 +1426,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 認証は付かない (Prometheus 慣例) ので、operator は nginx / LB ACL で
 	// access 制限する想定。詳細は docs/design/auto-scale-job-workers.md §6.1。
 	if s.config.EnableMetrics {
-		if err := wireMetricsEndpoint(s.echo, s.queueMetrics); err != nil {
+		if err := wireMetricsEndpoint(s.echo, s.queueMetrics, newOutboundRequestCollector(s.outboundRequestCounter())); err != nil {
 			slog.Error("server: failed to register queue metrics", "err", err)
 		}
 	}
@@ -1545,7 +1585,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// update-meta で無効化される。
 	urlPreviewFetcher := coreurlpreview.NewFetcher(coreurlpreview.Config{}, s.config.AllowedPrivateNetworks, s.outboundOpts()...)
 	// 同じ相手への接続を他の外向きの経路と使い回す (#3591)。
-	urlPreviewFetcher.SetTransport(s.outboundTransport())
+	urlPreviewFetcher.SetTransport(s.outboundRoundTripperFor(safehttp.PurposeOther))
 	urlPreviewFetcher.SetConfigProvider(func() (coreurlpreview.Config, error) {
 		m, err := metaRepo.Fetch()
 		if err != nil {
@@ -1598,7 +1638,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 			"err", captchaMetaErr)
 		captchaMeta = &model.Meta{}
 	}
-	captchaSvc := corecaptcha.NewServiceWithClient(captchaMeta, s.outboundClient(10*time.Second))
+	captchaSvc := corecaptcha.NewServiceWithClient(captchaMeta, s.outboundClient(safehttp.PurposeOther, 10*time.Second))
 
 	// Signup (public)
 	signupService.SetUserPendingRepo(userPendingRepo)
@@ -1617,7 +1657,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	}
 	// verifymail / truemail SaaS API への outbound を SSRF-safe transport +
 	// forward proxy 経由にする (#638)。
-	signupHandler.SetEmailValidationClient(s.outboundClient(10 * time.Second))
+	signupHandler.SetEmailValidationClient(s.outboundClient(safehttp.PurposeOther, 10*time.Second))
 	// signupTicketRepo は repository.RegistrationTicketRepository で、
 	// apisignup.TicketStore (FindByCode + MarkUsed) を superset として満たす。
 	// 旧 gormTicketStore wrapper を直接 repo に置き換え (#610 item 1)。
@@ -1823,7 +1863,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 			return "", false, nil
 		}
 		return *m.DeeplAuthKey, m.DeeplIsPro, nil
-	}, s.outboundClient(10*time.Second)))
+	}, s.outboundClient(safehttp.PurposeOther, 10*time.Second)))
 	// Notes extra endpoints (Phase 6)
 	notesHandler.SetFavoriteRepo(noteFavoriteRepo)
 	notesHandler.SetAchievementGranter(achievementService)
@@ -1994,7 +2034,6 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		chatRepo:                   chatRepo,
 		clipFavoriteRepo:           clipFavoriteRepo,
 		userListFavoriteRepo:       userListFavoriteRepo,
-		channelNoteUnreadRepo:      channelNoteUnreadRepo,
 		antennaNoteUnreadRepo:      antennaNoteUnreadRepo,
 		signinRepo:                 signinRepo,
 		avatarDecorationRepo:       avatarDecorationRepo,
@@ -2092,7 +2131,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// drive へ保存後 urlUploadFinished を main stream に流す (#1217)。download は
 	// 大きめになりうるので 60s timeout、cap は cfg.MaxFileSize に揃える。
 	driveURLUploader := drive.NewURLUploader(
-		s.outboundClient(60*time.Second), driveService, mainStreamPublisher,
+		s.outboundClient(safehttp.PurposeMedia, 60*time.Second), driveService, mainStreamPublisher,
 		idGen, s.config.UserAgent, s.config.MaxFileSize,
 		entityPacker, // #3796: urlUploadFinished のファイルを包む
 	)
@@ -2128,7 +2167,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// (GOMAXPROCS / 2、最低 1)。**配線しないと設定キーが黙って効かない。**
 	proxyService.SetCPUConcurrency(s.config.MediaProxyConcurrency)
 	// 同じ相手への接続を他の外向きの経路と使い回す (#3591)。
-	proxyService.SetTransport(s.outboundTransport())
+	proxyService.SetTransport(s.outboundRoundTripperFor(safehttp.PurposeMedia))
 	// Local drive file の thumbnail / webpublic 変種を proxy 側で再 encode
 	// せず直接返せるようにする (#637 M1)。
 	proxyService.SetDriveLookup(driveFileLookupAdapter{repo: driveFileRepo})
@@ -2152,6 +2191,13 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// ActivityPub のリソースと、同じ path の SSR・フィード、discovery、OAuth、inbox の登録と、
 	// 連合の API の配線 (#3901 で関数へ移した。呼ぶ位置と中の文の順は元のまま。作った
 	// handler は同じ名前で受ける)。
+	// ページの HTML に埋める中身は、未ログインの notes/show・users/show・clips/show と
+	// 同じ関数で組む (#4271)。
+	pageClientCtx := ssrClientCtx{
+		Note: func(ctx context.Context, noteID string) (any, bool) { return notesHandler.ShowForVisitor(ctx, noteID) },
+		User: usersHandler.ShowForVisitor,
+		Clip: func(clipID string) (any, bool) { return clipsHandler.ShowForVisitor(clipID) },
+	}
 	ssrMeta, feedH, twemojiBadge, oauthHandler, inboxHandler := s.wireFederationRoutes(federationRoutesDeps{
 		idGen:                   idGen,
 		userRepo:                userRepo,
@@ -2188,6 +2234,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		federationResolver:      federationResolver,
 		federationProcessor:     federationProcessor,
 		sigCapBuffer:            sigCapBuffer,
+		fedErrBuffer:            fedErrBuffer,
 		rateLimiter:             rateLimiter,
 		setupDetector:           setupDetector,
 		adRepo:                  adRepo,
@@ -2198,6 +2245,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		wellknownHandler:        wellknownHandler,
 		nodeinfoHandler:         nodeinfoHandler,
 		federationHandler:       federationHandler,
+		pageClientCtx:           pageClientCtx,
 	})
 
 	// Channels endpoints (Phase 4.2)
@@ -2240,6 +2288,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 
 	// Pages endpoints (Phase 4.5)
 	pagesHandler.SetMainStreamPublisher(mainStreamPublisher)
+	pagesHandler.SetModeratorChecker(roleService) // #4385: 退会した利用者の Page をモデレーターにだけ見せる
 
 	// Flash endpoints (Phase 4.5)
 	flashHandler.SetRoleChecker(roleService) // #1548: flash/delete モデレータ削除
@@ -2259,6 +2308,16 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	notificationPublisher := streamSvcs.notificationPublisher
 	broadcastPublisher := streamSvcs.broadcastPublisher
 	chatPublisher := streamSvcs.chatPublisher
+
+	// サーバーの統計の publisher (#344)。無効のあいだは集めも流しもしない (本家
+	// ServerStatsService と同じ)。判定は構築子の必須の引数で渡す (#3827)。無効の間は
+	// tick を止め、meta の更新で Reevaluate を呼んで切り替えるので、管理画面での
+	// 切り替えは再起動を待たずに効く。その配線 (wireCacheInvalidation) より前に作る
+	// (#4276)。起動の登録と、channel の factory への受け渡しは wireStreaming で行う。
+	serverStatsPub := stream.NewServerStatsPublisher(streamPubSub, 0, func() bool {
+		m, err := metaRepo.Fetch()
+		return err == nil && m != nil && m.EnableServerMachineStats
+	})
 
 	// cross-worker のキャッシュの無効化と、キャッシュの一覧への登録 (#3901 で関数へ移した。
 	// 呼ぶ位置と中の文の順は元のまま)。
@@ -2294,7 +2353,11 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		channelsHandler:          channelsHandler,
 		antennasHandler:          antennasHandler,
 		clipsHandler:             clipsHandler,
+		notificationsHandler:     notificationsHandler,
 		notePublisher:            notePublisher,
+		serverStatsPub:           serverStatsPub,
+		adRepo:                   adRepo,
+		proxyAccountNames:        proxyAccountNames,
 	})
 
 	// 取り消したリノート / 削除した引用の通知を消す (#3201)。**配線しないと build も
@@ -2304,13 +2367,13 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// ストリーミングの接続の管理と publisher、reversi・バブルゲームの対戦・chat の service
 	// とチャンネル、/streaming の登録 (#3901 で関数へ移した。呼ぶ位置と中の文の順は元のまま。
 	// 購読を始める位置も変わらない。作った service は同じ名前で受ける)。
-	abuseCreatedNotifier, serverStatsPub, reversiService, bubbleVersusPublisher, bubbleVersusService, chatService, chatRoomFactory := s.wireStreaming(streamingDeps{
+	abuseCreatedNotifier, reversiService, bubbleVersusPublisher, bubbleVersusService, chatService, chatRoomFactory := s.wireStreaming(streamingDeps{
 		idGen:                        idGen,
 		streamPubSub:                 streamPubSub,
 		mainStreamPublisher:          mainStreamPublisher,
 		userRepo:                     userRepo,
 		noteRepo:                     noteRepo,
-		metaRepo:                     metaRepo,
+		serverStatsPub:               serverStatsPub,
 		followingRepo:                followingRepo,
 		piningRepo:                   piningRepo,
 		reactionRepo:                 reactionRepo,
@@ -2564,6 +2627,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		selfPacker:                   selfPacker,
 		announcementHandler:          announcementHandler,
 	})
+	// elythia cherrypick convert が同じ削除の処理を呼べるように残す (#4248)。
+	s.migratedAccounts = adminHandler
+	s.migratedNotes = noteDeleteService
 
 	// --- Phase 7.6b: chat/*, auth/*, ap/*, sw/*, reversi/*, bubble-game/*, misc ---
 
@@ -2590,7 +2656,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// (既存の webfingerClient と同じ設定を流用)。
 	reversiHandler.SetFederationChecker(corereversi.NewFederationChecker(
 		s.redis.Default,
-		s.outboundClient(10*time.Second),
+		s.outboundClient(safehttp.PurposeFetch, 10*time.Second),
 	))
 	// #417 P3: /match の acct 引数で未キャッシュのリモートユーザーを
 	// WebFinger 経由で取り込めるようにする。users/show / notes/create と同じ
@@ -2652,12 +2718,12 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// fetch-external-resources — external JSON resource を hash 検証付きで取得
 	// (#1222)。外部 theme/plugin 等を integrity-check して返す。SSRF-safe client
 	// 経由、upstream requireCredential 相当で RequireAuth を要求する。
-	fetchExternalHandler := apifetchexternal.New(s.outboundClient(apifetchexternal.FetchTimeout), s.config.UserAgent)
+	fetchExternalHandler := apifetchexternal.New(s.outboundClient(safehttp.PurposeOther, apifetchexternal.FetchTimeout), s.config.UserAgent)
 
 	// fetch-rss — RSS / Atom feed プロキシ。frontend RSS / RSSTicker ウィジェット
 	// が GET で叩く実装になっているため Misskey TS と同じく allowGet 相当で
 	// GET / POST の両方を受け付ける。
-	fetchRSSHandler := apifetchrss.New(s.outboundClient(apifetchrss.FetchTimeout), s.config.UserAgent)
+	fetchRSSHandler := apifetchrss.New(s.outboundClient(safehttp.PurposeOther, apifetchrss.FetchTimeout), s.config.UserAgent)
 
 	// /api のルートを登録する (#3697)。登録は領域ごとの routes_<領域>.go の関数にあり、
 	// 引数には setupRoutes の同じ名前の変数をそのまま渡す (docs/architecture.md 4.2)。
@@ -2675,7 +2741,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	registerMetaRoutes(api, metaHandler, statsHandler, endpointsHandler, echoTestHandler)
 	registerAuthRoutes(api, signupHandler, signinHandler, resetHandler, authHandler, appHandler, inviteHandler, roleService)
 	registerEmojisRoutes(api, emojisHandler, emojiApplicationHandler, avatarDecorationsHandler, roleService)
-	registerNotesRoutes(api, notesHandler, promoHandler)
+	registerNotesRoutes(api, notesHandler, promoHandler, roleService)
 	registerUsersRoutes(api, usersHandler, userListHandler, roleService)
 	registerIRoutes(api, iHandler, webhookHandler, notificationsHandler, pagesHandler, flashHandler, announcementHandler, roleService, rateLimiter)
 	registerNotificationsRoutes(api, notificationsHandler, swHandler)
@@ -2713,12 +2779,12 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// プラグイン同士の通信 (#2537)。**署名・解決・ブロック判定は本体のものを
 	// そのまま使う** — inbox と同じ厳しさにするため、専用の実装を作らない。
 	// 相手のプラグイン一覧はキャッシュの一覧に登録するので (#3776)、変数に取り出す。
-	pluginPeers := newNodeInfoPeerLister(s.outboundClient(peerLookupTimeout), peered)
+	pluginPeers := newNodeInfoPeerLister(s.outboundClient(safehttp.PurposeFetch, peerLookupTimeout), peered)
 	// 依存は構築子の必須の引数で渡す (#3827)。instanceService はブロックリストと連合の
 	// ポリシーの判定。
 	s.peerDeps = newPluginPeerDeps(
 		s.config.Host,
-		s.outboundClient(peerTimeout),
+		s.outboundClient(safehttp.PurposeFetch, peerTimeout),
 		federationResolver,
 		activitypub.NewPublicKeyCache(256),
 		instanceService,
@@ -2786,6 +2852,14 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		reversiHandler.SetInviteObserver(d)
 		federationProcessor.SetReversiInviteObserver(d)
 	}
+	// 通報の作成と解決をプラグインへ届ける (#3182)。通知と同じく**ロールを問わず
+	// 配線する** — 通報は API (ローカルの通報と解決) でも連合の受信 (Flag) でも
+	// 作られる。作成は abuseCreatedNotifier (ローカルと Flag が合流する地点) に、
+	// 解決は admin の handler に足す。受け取るプラグインが居なければ nil。
+	if d := newPluginAbuseReportDispatcher(registeredPlugins, s.config.Plugins, s.queueClient, idGen); d != nil {
+		abuseCreatedNotifier.SetPluginObserver(d)
+		adminHandler.SetAbuseReportResolvedObserver(d)
+	}
 	// 消したプラグインのデータが残っていないかを知らせる (#2479)。
 	// 自動では消さないので、残っていること自体を見えるようにする。
 	s.warnOrphanPluginData(context.Background(), registeredPlugins)
@@ -2794,6 +2868,10 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	adminHandler.SetRestoredCopyReleaser(driveStorageMigrator)
 	adminHandler.SetServerPlugins(serverPluginInfos(registeredPlugins, s.config.Plugins))
 	adminHandler.SetPluginOrphanSchemas(s.pluginOrphanSchemaLister(registeredPlugins))
+	// 管理者がローカルの人のアイコン・バナーを外したら、本人の画面とリモートの
+	// フォロワーに伝える (本家 2026.11.1、#18175)。i/update と同じ部品を使う。
+	adminHandler.SetMeUpdatedPublisher(iHandler)
+	adminHandler.SetProfileUpdateHook(profileUpdateHook)
 
 	// API catchall。
 	//
@@ -2806,9 +2884,12 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 実装が出揃うまで pass-through にしている。実装漏れは warn ログで検知する。
 	api.Group.Match(anyMethods, "/*", apiCatchall)
 
-	// clear-browser-cache — 本家が endpoint の仕組みの外で fastify.all に直接
-	// 登録する route (ApiServerService.ts)。どのメソッドでも受け、GET と POST
-	// 以外は handler が 405 を返す。endpoint ではないので、本文の検査
+	// clear-browser-cache — 本家が endpoint の仕組みの外で直接登録する route
+	// (ApiServerService.ts)。本家は 2026.11.1 (#18190) から fastify.route で GET と POST
+	// だけを登録する。HEAD は fastify の exposeHeadRoutes (既定で有効) が同じ handler に
+	// 届けて 405 になり、それ以外のメソッドは fastify の既定の 404 になる。Elythia は
+	// どのメソッドでも受け、GET と POST 以外は handler が 405 を返す
+	// (docs/divergence/api.md)。endpoint ではないので、本文の検査
 	// (apiRoutes の requireObjectBody) と引数の検証を通さない (#3926)。
 	api.Group.Match(anyMethods, "/clear-browser-cache", meta.ClearBrowserCache)
 

@@ -5,6 +5,7 @@
     { "key": "avatarDecorationLimit", "kind": "number" },
     { "key": "canCreateChannel", "kind": "boolean" },
     { "key": "canDeleteAccount", "kind": "boolean" },
+    { "key": "canEditNote", "kind": "boolean" },
     { "key": "canHideAds", "kind": "boolean" },
     { "key": "canImportAntennas", "kind": "boolean" },
     { "key": "canImportBlocking", "kind": "boolean" },

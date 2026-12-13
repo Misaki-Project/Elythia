@@ -129,6 +129,8 @@ func (h *Handler) Reactions(c *echo.Context) error {
 		}
 		return apierr.JSONInternalError(c)
 	}
+	// 退会したローカルの利用者のリアクションは、repository が LIMIT の前に
+	// 除く (#4385)。
 
 	// 本家 NoteReactionEntityService.packMany は利用者を packMany (UserLite) で組む
 	// ので、リモートの利用者の instance と絵文字をまとめて埋める (#3330)。

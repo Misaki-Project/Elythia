@@ -213,7 +213,49 @@ id: 'aidx'
 # are refused, since the proxy may read them as 127.0.0.1.
 #proxy: http://127.0.0.1:3128
 
-# Hosts that bypass `proxy` (exact hostname match).
+# Several proxies for HTTP/HTTPS (Elythia only, not in upstream Misskey).
+# When set, this list is used instead of `proxy` (a warning is logged at
+# startup if both are set). Requests go to the first proxy that is up; when a
+# connection to a proxy fails, it is skipped for 30 seconds and the next one
+# is used, then it is tried again. A request whose connection to the proxy
+# failed is resent through the next proxy (only when the request has not
+# reached the proxy yet). When every proxy is down, requests fail as with a
+# single proxy: they are never sent directly. The destination check above
+# applies whichever proxy is used. Every entry must be a valid proxy URL; an
+# empty entry stops the startup. Status changes are logged (a warning when a
+# proxy is considered down, an info line when it answers again).
+#proxies:
+#  - http://proxy-a.example:3128
+#  - http://proxy-b.example:3128
+
+# The relay Worker (Elythia only, #4304): a Cloudflare Worker that sends a
+# request to its destination, used as one more route when `proxies` lists
+# `workers` (the position is the order in which it is tried; list at least
+# one proxy too). See tools/workers-relay/README.md for deploying it. Only
+# https requests of `purposes` (deliver and/or fetch; default: deliver) use
+# it; a request it could not send is resent through the next route. The destination is checked as
+# for a proxy before it is sent. Requests are counted per UTC day in Redis,
+# and the relay is not used after `dailyLimit` until 00:00 UTC.
+# `preferFor` (#4413; purposes of `purposes`; default: none) lists the
+# purposes whose requests try the relay before every proxy; when the relay
+# cannot be used, they try the proxies in the order of `proxies`. The other
+# purposes try the relay at its position in `proxies`. For example, with the
+# `proxies` below, changing the example to `purposes: [deliver, fetch]` and
+# `preferFor: [deliver]` sends deliveries through the relay first and fetches
+# through proxy-a first (with `preferFor: []` as below, nothing moves).
+#proxies:
+#  - http://proxy-a.example:3128
+#  - workers
+#workersRelay:
+#  endpoint: https://elythia-relay.example.workers.dev
+#  secrets:
+#    - <the RELAY_SECRET of the Worker>
+#  purposes: [deliver]
+#  preferFor: []
+#  dailyLimit: 90000
+#  viaProxy: false
+
+# Hosts that bypass `proxy` / `proxies` (exact hostname match).
 proxyBypassHosts:
   - api.deepl.com
   - api-free.deepl.com
@@ -246,11 +288,26 @@ proxyBypassHosts:
 #maxFileSize: 262144000
 
 #logging:
+#  # Log output format: "pretty" (default) or "json" (one JSON object per line).
+#  format: pretty
+#  # Minimum level: debug, info (default), warn, error, fatal, or off.
+#  level: info
+#  # Per-logger thresholds; the longest matching name wins. A name comes from
+#  # the Go package that logs (internal/queue/processors -> queue.processors,
+#  # GORM -> db), so upstream's domain names do not match.
+#  domains:
+#    activitypub: debug
+#    db: error
+#  # Status classes to record in the access log. When `access` is omitted,
+#  # Elythia records every request (upstream records nothing).
+#  access:
+#    statusClasses: ['2xx', '3xx', '4xx', '5xx']
 #  sql:
 #    enableQueryParamLogging: false
 #    disableQueryTruncation: false
 
-# Expose the Prometheus /metrics endpoint with job-queue metrics.
+# Expose the Prometheus /metrics endpoint with job-queue metrics and the
+# outbound request counts (mk_outbound_requests_total).
 # Unauthenticated; restrict access via nginx / LB ACL if exposed outside
 # the cluster. See docs/design/auto-scale-job-workers.md §6.1.
 #enableMetrics: false
