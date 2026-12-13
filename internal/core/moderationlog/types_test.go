@@ -82,6 +82,7 @@ func TestLogTypeValues(t *testing.T) {
 		{LogRestoreMigratedDriveFiles, "restoreMigratedDriveFiles"},
 		{LogCleanupRestoredDriveFileCopies, "cleanupRestoredDriveFileCopies"},
 		{LogPluginAction, "pluginAction"},
+		{LogViewUserNotes, "viewUserNotes"},
 	}
 	for _, tc := range cases {
 		if string(tc.got) != tc.want {

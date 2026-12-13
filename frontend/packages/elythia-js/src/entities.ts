@@ -443,6 +443,37 @@ export type ElythiaUserDetailedFields = {
 export type UserDetailed = Misskey.entities.UserDetailed & ElythiaUserDetailedFields;
 
 /**
+ * Elythia-specific fields that a packed note adds to the upstream response.
+ *
+ * 古い版のサーバーでは欠けるので省略可能にしてある。
+ */
+export type ElythiaNoteFields = {
+	/**
+	 * When the note was last edited (ISO 8601, same format as `createdAt`).
+	 * Present only on notes that have been edited.
+	 */
+	updatedAt?: string;
+};
+
+export type Note = Misskey.entities.Note & ElythiaNoteFields;
+
+/**
+ * The `noteUpdated` stream event Elythia sends when a note is edited (#4319).
+ * The body carries only the new edit time; read the note again to get its
+ * content.
+ *
+ * 本家の 2023.10.0-beta の `updated` ({cw, text}) と取り違えないよう、型の名前を変えてある。
+ */
+export type NoteEditedEvent = {
+	id: Note['id'];
+	type: 'edited';
+	body: {
+		/** The new value of the note's `updatedAt`. */
+		updatedAt: string;
+	};
+};
+
+/**
  * Who can see a Page (#3479). `private` Pages are visible only to the author.
  *
  * 本家の列は public / followers / specified だが、Elythia は派生版の一つに揃えて
@@ -559,6 +590,288 @@ export type RemoteCheckReport = SelfCheckReport & {
 	host: string;
 };
 
+/** A source IP a remote server delivered from, recorded after the delivery's signature was verified (#4339). */
+export type FederationInboundIP = {
+	host: string;
+	ip: string;
+	firstSeenAt: string;
+	lastSeenAt: string;
+	/** How many deliveries with a verified signature came from this pair. Retries after a processing failure count, and so do resends in the cases the replay check does not cover (blocked servers, unsupported activities). */
+	count: number;
+};
+
+/** One group of access tokens in `admin/access-tokens/apps` (#3065). */
+export type AccessTokenAppGroup = {
+	/** null for the tokens without an app (MiAuth and OAuth), which are grouped by name. */
+	appId: string | null;
+	/** The app's name, or the token name for the tokens without an app. null when neither is known. */
+	name: string | null;
+	tokens: number;
+	/** How many users hold a token of the group. */
+	users: number;
+	/** The latest lastUsedAt of the group's tokens. */
+	lastUsedAt: string | null;
+};
+
+/** What `admin/access-tokens/apps` returns (#3065). */
+export type AccessTokenAppSummary = {
+	totalGroups: number;
+	totalTokens: number;
+	/** Most tokens first, at most 200 groups. */
+	groups: AccessTokenAppGroup[];
+};
+
+/** An access token holding a read:admin:* or write:admin:* permission, in `admin/access-tokens/admin-scoped` (#3065). The token itself is not returned. */
+export type AdminScopedAccessToken = {
+	id: string;
+	userId: string;
+	/** null when the user cannot be found. */
+	user: Misskey.entities.UserLite | null;
+	appId: string | null;
+	/** The token name, or the app's name when the token has none. */
+	name: string | null;
+	/** Every permission the token has. */
+	permission: string[];
+	/** The read:admin:* and write:admin:* part of permission, sorted. */
+	adminPermission: string[];
+	createdAt: string | null;
+	lastUsedAt: string | null;
+};
+
+/** What `admin/federation/inbound-ips` returns. */
+export type FederationInboundIPs = {
+	/** Days a record is kept after it was last seen. Older deliveries are not listed. */
+	retentionDays: number;
+	/** Whether IP logging (enableIpLogging) is on. When off, nothing new is recorded and only the rows left are listed. */
+	loggingEnabled: boolean;
+	/** Most recently seen first. */
+	items: FederationInboundIP[];
+};
+
+/** The direction of a recorded federation failure (#4419). `key_fetch` is a fetch of a remote actor's public key. */
+export type FederationErrorDirection = 'inbound' | 'outbound' | 'key_fetch';
+
+/** Why a federation failure was recorded (#4419). */
+export type FederationErrorReason =
+	| 'signature_malformed'
+	| 'header_unsigned'
+	| 'host_header_mismatch'
+	| 'digest_missing'
+	| 'digest_invalid'
+	| 'digest_mismatch'
+	| 'date_skew'
+	| 'signed_headers_too_large'
+	| 'no_actor'
+	| 'key_fetch_failed'
+	| 'keyid_host_mismatch'
+	| 'key_not_found'
+	| 'key_unreadable'
+	| 'signature_invalid'
+	| 'actor_mismatch'
+	| 'activity_id_host_mismatch'
+	| 'invalid_activity'
+	| 'ld_signature_failed'
+	| 'processing_failed'
+	| 'unauthorized'
+	| 'forbidden'
+	| 'client_error'
+	| 'ed25519_rejected'
+	| 'server_error'
+	| 'timeout'
+	| 'connection_failed';
+
+/** Failures of federation with the same remote server, actor, local user and reason within one minute (#4419). */
+export type FederationError = {
+	id: string;
+	/** When the first failure of the minute happened. */
+	createdAt: string;
+	lastSeenAt: string;
+	/** How many failures the minute had. */
+	count: number;
+	direction: FederationErrorDirection;
+	/** The remote server. For an inbound failure before the signature was verified, the host the keyId claims. */
+	host: string;
+	/** The remote actor, when known. For an inbound failure whose signature was not verified, the actor the keyId resolved to, or else the keyId without its fragment (a claim, see verified). Null for outbound deliveries. */
+	actorUri: string | null;
+	/** The local user involved: the signer of an outbound delivery, or the owner of the personal inbox of an inbound one (only when that user exists). */
+	localUserId: string | null;
+	/** The type of the activity of the last failure, when known. */
+	activityType: string | null;
+	activityId: string | null;
+	reason: FederationErrorReason;
+	/** The remote server's response status, when there was a response. */
+	httpStatus: number | null;
+	/** A short error message, without IP addresses or control characters. */
+	message: string;
+	/** Whether host and actorUri were verified (a verified signature, or a delivery or key fetch this server made). When false they are what an unverified request claimed, which anyone can forge; the row does not mean that server failed. activityType and activityId of inbound rows are read from the body the sender sent and are not verified. */
+	verified: boolean;
+};
+
+/** What `admin/federation/errors` returns. */
+export type FederationErrors = {
+	/** Days a record is kept. Older failures are not listed. */
+	retentionDays: number;
+	/** Newest first (oldest first when only sinceId is given). Rows are written up to a minute late, per process, so tailing with sinceId can miss rows written later with older ids. */
+	items: FederationError[];
+};
+
+/** What `admin/federation/errors/summary` returns (#4421). */
+export type FederationErrorsSummary = {
+	/** Days counted: the failures first seen within them. */
+	retentionDays: number;
+	/** How many records (one per remote, reason and minute) match. */
+	rows: number;
+	/** The sum of their counts. */
+	failures: number;
+};
+
+/** The kind of an outbound route (#4358). `none` counts requests refused before a route was chosen. */
+export type OutboundRouteKind = 'proxy' | 'workers' | 'direct' | 'none' | 'unknown';
+
+/** The state of one outbound route as one process sees it (#4358). */
+export type OutboundRoute = {
+	kind: OutboundRouteKind;
+	/** The forward proxy's host:port (without credentials). Empty for the other kinds. */
+	name: string;
+	/** The route failed and is avoided until `retryAt`. */
+	down: boolean;
+	downSince: string | null;
+	retryAt: string | null;
+	/** The relay Worker reached its daily limit and is not used until 00:00 UTC. */
+	quotaReached: boolean;
+	/** An administrator turned the relay Worker off. */
+	disabled: boolean;
+};
+
+/** The routes of one running process, in the order of `proxies` (the purposes of `relay.preferFor` try the relay Worker first). */
+export type OutboundProcess = {
+	/** host/pid of the process. */
+	id: string;
+	/** The process role (`both`, `server` or `queue`). */
+	role: string;
+	updatedAt: string;
+	/** Empty when no forward proxy is configured: every request goes direct. */
+	routes: OutboundRoute[];
+};
+
+/** One cell of the outbound request counts. */
+export type OutboundCount = {
+	kind: OutboundRouteKind;
+	/** The forward proxy's host:port for `proxy`, empty for the other kinds. */
+	route: string;
+	purpose: 'deliver' | 'fetch' | 'media' | 'other';
+	/** `retried`: the route did not deliver the request, which was sent again through the next route. */
+	result: 'response' | 'error' | 'retried';
+	count: number;
+};
+
+/** The outbound request counts of one UTC day. */
+export type OutboundDay = {
+	/** YYYY-MM-DD (UTC). */
+	date: string;
+	counts: OutboundCount[];
+};
+
+/** What `admin/outbound/status` returns (#4358). */
+export type OutboundStatus = {
+	relay: {
+		/** `proxies` names the relay Worker. */
+		configured: boolean;
+		/** Turned off from the admin page (`admin/outbound/relay/update`). */
+		disabled: boolean;
+		dailyLimit: number;
+		/** Requests sent to the relay Worker today (UTC), every process together. */
+		todayCount: number;
+		/** The purposes whose requests may use the relay Worker (`workersRelay.purposes`). Empty when it is not configured. */
+		purposes: ('deliver' | 'fetch')[];
+		/** The purposes that try the relay Worker before every forward proxy (`workersRelay.preferFor`, #4413). */
+		preferFor: ('deliver' | 'fetch')[];
+	};
+	/** The processes that reported their routes in the last minute. */
+	processes: OutboundProcess[];
+	/** Today first, then the 7 days before (UTC). */
+	days: OutboundDay[];
+};
+
+/** The last run of a cron job (#3050). */
+export type CronJobRun = {
+	startedAt: string;
+	/** `null` while the run is in progress (or when the process stopped during it). */
+	finishedAt: string | null;
+	/** 0 while the run is in progress. */
+	durationMs: number;
+	/** `aborted` is a run whose context was canceled (the process stopped, the workers were scaled down, or the job lost its lock); not counted as a failure. */
+	result: 'running' | 'success' | 'failure' | 'aborted';
+	/** The error of a failed run, shortened. */
+	error: string | null;
+	/** What the job reported it did (rows deleted, items sent). `null` when the job does not report a count. */
+	processed: number | null;
+	/** When the last successful run finished. */
+	lastSuccessAt: string | null;
+	/** When the last run that reported a positive count finished. */
+	lastActiveAt: string | null;
+};
+
+/** A registered cron job (#3050). */
+export type CronJob = {
+	taskType: string;
+	/** The plugin that registered the job, or `null` for a built-in job. */
+	plugin: string | null;
+	/** The cron expression, read in `timeZone`. */
+	cron: string;
+	/** When this expression was first registered. */
+	registeredAt: string;
+	/** `null` when the expression cannot be read. */
+	nextRunAt: string | null;
+	/** The job has not started for two scheduled runs since it last started (or since it was registered). */
+	stale: boolean;
+	/** The last finished run failed. */
+	failed: boolean;
+	/** `null` when the job has not run since it was registered. */
+	last: CronJobRun | null;
+};
+
+/** What `admin/queue/cron-jobs` returns (#3050). */
+export type CronJobsReport = {
+	/** The time zone the cron expressions are read in. */
+	timeZone: string;
+	jobs: CronJob[];
+};
+
+/** What a relay delivered on one UTC day, by activity kind (#3059). */
+export type RelayReceiptDay = {
+	/** YYYY-MM-DD (UTC). */
+	date: string;
+	counts: { kind: string; count: number }[];
+};
+
+/** A registered relay with what it delivered and what failed to reach it (#3059). */
+export type RelayHealth = {
+	id: string;
+	inbox: string;
+	status: 'requesting' | 'accepted' | 'rejected';
+	/** `null` when nothing was received since the counting started. */
+	lastReceivedAt: string | null;
+	/** When the subscription was last accepted, if recorded. */
+	acceptedAt: string | null;
+	/** Today first, then the 7 days before (UTC). */
+	received: RelayReceiptDay[];
+	/** Deliveries from this server to the relay that failed in the same days, by kind and class, the most first. */
+	deliveryFailures: { kind: string; class: DeliveryOutcomeClass; count: number }[];
+	/** An accepted relay that delivered nothing for `staleAfterDays`. */
+	stale: boolean;
+};
+
+/** What `admin/relays/health` returns (#3059). */
+export type RelaysHealthReport = {
+	/** When the counting started, or `null` before any process counted. */
+	trackingSince: string | null;
+	staleAfterDays: number;
+	/** Receipts of the read days dropped over the per-flush cap. */
+	dropped: number;
+	relays: RelayHealth[];
+};
+
 /** A goneSuspended instance and the follow relations left with it. */
 export type GoneInstance = {
 	host: string;
@@ -613,6 +926,39 @@ export type FederationHostHealth<C extends DeliveryOutcomeClass | InboxOutcomeCl
 		status: number;
 		message: string;
 	};
+};
+
+/** Deliveries of one activity kind and class on one day, every host together (#3060). */
+export type DeliveryKindTotal = {
+	/** The activity type, and the object's type after a slash for Create / Update / Delete / Undo / Accept / Reject (`Update/Note`, `Accept/QuoteRequest`). `unknown` for jobs queued before the kind was recorded, `other` when the type could not be read. */
+	kind: string;
+	class: DeliveryOutcomeClass;
+	count: number;
+};
+
+/** Failed deliveries to one host of one activity kind and class on one day (#3060). */
+export type DeliveryKindFailure = DeliveryKindTotal & {
+	host: string;
+};
+
+/** The deliveries of one UTC day by activity kind (#3060). */
+export type DeliveryActivitiesDay = {
+	/** YYYY-MM-DD (UTC). */
+	date: string;
+	/** Every delivery by kind and class, successes included. */
+	totals: DeliveryKindTotal[];
+	/** The failed deliveries by host, kind and class, the most first. */
+	failures: DeliveryKindFailure[];
+	/** Failures left out of `failures` over the caps. `totals` still counts them. */
+	dropped: number;
+	/** Failure rows past the per-day limit (500, the most first) that were not returned. */
+	omittedFailures: number;
+};
+
+/** What `admin/federation/delivery-activities` returns (#3060). */
+export type DeliveryActivitiesReport = {
+	/** Today first, then the 7 days before (UTC). */
+	days: DeliveryActivitiesDay[];
 };
 
 /** A host whose deliveries are stopped by the breaker or spaced out after 429. */

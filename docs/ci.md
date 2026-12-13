@@ -19,12 +19,12 @@ PR を出すと十数個の check が走る。**どれが何を見ていて、�
 |---|---|---|---|
 | `build` | CI | 全パッケージがコンパイルできるか + 同梱プラグインの `go vet` + 同梱サンプルが既定無効か（`rolelevel`だけはallowlistで既定有効） + 同梱サンプル入りの統合バイナリ | `go build ./...` / `make plugin-vet` / `make plugins-all && go build -o /dev/null ./cmd/elythia` |
 | `lint` | CI | `go vet` + **actionlint** + `gofmt -s -d` の差分 + 重複 fixture ID + **golangci-lint** | `make lint` / `make actionlint` / `make fmt` / `make golangci-lint` |
-| `test` | CI | 4-way shard、Python delivery artifact test、A/B harness helper test、ベンチのデータの生成器のテストの集約。どれか 1 つでも落ちれば赤 | `make test` / `python3 -m unittest discover -s tests/bench/queue/common -p 'test_*.py' -v` / `bash tests/bench/ab/test_run_helpers.sh` / `python3 -m unittest discover -s tests/bench/data -p 'test_*.py' -v` |
+| `test` | CI | 4-way shard、Python delivery artifact test、A/B harness helper test、ベンチのデータの生成器のテスト、中継Worker のテスト (`workers-relay` job、#4304) の集約。どれか 1 つでも落ちれば赤 | `make test` / `python3 -m unittest discover -s tests/bench/queue/common -p 'test_*.py' -v` / `bash tests/bench/ab/test_run_helpers.sh` / `python3 -m unittest discover -s tests/bench/data -p 'test_*.py' -v` / `make workers-relay-test` |
 | `frontend` | frontend | `frontend-lint` (10 workspace の eslint、typecheck、check-dts、SPDX ヘッダー、Elythia のファイルの import、en-US の語の抜け、Elythia の語が書き換える本家の語の一覧、日本語の直書き、ルートと Playwright の spec の対応付け、設定のページの `prefer.model` のキーと Playwright の設定の表の対応付け、管理画面の `admin/update-meta` のキーとロールのポリシーのキーと Playwright の管理画面の表の対応付け、locale、misskey-js の API レポート、`emoji-regex-check`) と `frontend-test` (本番設定のビルド、frontend の vitest、misskey-js のテスト) の集約。frontend に関係しない差分では両方を skip して成功する | 下の「`frontend` が落ちたとき」 |
 
 ### `test` が落ちたとき
 
-実体は `test-shards (1)` 〜 `(4)`。集約 job のログではなく**失敗した shard のログ**を見る。
+実体は `test-shards (1)` 〜 `(4)` と、`bench-helpers`、`workers-relay`。集約 job のログではなく**失敗した job のログ**を見る。`workers-relay` (中継 Worker のテスト、#4304) は手元の `make workers-relay-test` で再現する (Node 22.18 以上)。
 
 主な原因は 3 つ。
 
@@ -107,6 +107,7 @@ PR を出すと十数個の check が走る。**どれが何を見ていて、�
 | `e2e (1/4)` 〜 `4/4` | Upstream backend e2e | **本家の backend e2e 1256 テスト**が Elythia に対して通るか | 3-7 min | `make upstream-e2e` |
 | `diff` | Diff e2e | Elythia と TS の**レスポンスの値**が一致するか (endpoint 比較 35 件) | 4 min | `make diff-check` |
 | `upgrade` | Upgrade from the previous release | **前のリリースの image で作った DB を、今のコードで`migrate up`して引き継げるか** (#4123)。サーバーのコードか migration を変えた PR と、リリースの前の手動実行で回る | 未計測 | `make upgrade-test` |
+| `cherrypick` | Move from CherryPick | **CherryPick 4.18.0-beta.1 で作った DB を、今のコードで運営者の手順どおりに移せるか** (#4249)。サーバーのコードか migration を変えた PR と、手動実行で回る | 未計測 | `make cherrypick-test` |
 | `swap-test` | Drop-in e2e | TS→mk 切替で state が保たれるか | 5 min | `make dropin-swap-test` |
 | `elythia-born` | Drop-in e2e | **Elythia 生まれの DB を TS に引き渡せるか** (測る対象。保証はしない、#3191) | 5 min | `make dropin-elythia-born-test` |
 | `ed25519-verify` | Drop-in e2e | Fedibird-like mock との Ed25519 双方向 verify | 5 min | `make dropin-fedibird-test` |

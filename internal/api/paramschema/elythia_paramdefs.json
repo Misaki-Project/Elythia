@@ -1,5 +1,31 @@
 {
 	"endpoints": {
+		"admin/access-tokens/admin-scoped": {
+			"paramDef": {
+				"type": "object",
+				"properties": {
+					"limit": {
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 100
+					},
+					"untilId": {
+						"type": "string",
+						"format": "misskey:id",
+						"nullable": true
+					}
+				},
+				"required": []
+			},
+			"meta": {}
+		},
+		"admin/access-tokens/apps": {
+			"paramDef": {
+				"type": "object",
+				"properties": {}
+			},
+			"meta": {}
+		},
 		"admin/backup/delete": {
 			"paramDef": {
 				"type": "object",
@@ -606,6 +632,13 @@
 			},
 			"meta": {}
 		},
+		"admin/federation/delivery-activities": {
+			"paramDef": {
+				"type": "object",
+				"properties": {}
+			},
+			"meta": {}
+		},
 		"admin/federation/delivery-health": {
 			"paramDef": {
 				"type": "object",
@@ -620,11 +653,191 @@
 			},
 			"meta": {}
 		},
+		"admin/federation/errors": {
+			"paramDef": {
+				"type": "object",
+				"properties": {
+					"host": {
+						"type": "string"
+					},
+					"actor": {
+						"type": "string"
+					},
+					"userId": {
+						"type": "string",
+						"format": "misskey:id",
+						"nullable": true
+					},
+					"direction": {
+						"type": "string",
+						"enum": [
+							"inbound",
+							"outbound",
+							"key_fetch"
+						]
+					},
+					"reason": {
+						"type": "string",
+						"enum": [
+							"signature_malformed",
+							"header_unsigned",
+							"host_header_mismatch",
+							"digest_missing",
+							"digest_invalid",
+							"digest_mismatch",
+							"date_skew",
+							"signed_headers_too_large",
+							"no_actor",
+							"key_fetch_failed",
+							"keyid_host_mismatch",
+							"key_not_found",
+							"key_unreadable",
+							"signature_invalid",
+							"actor_mismatch",
+							"activity_id_host_mismatch",
+							"invalid_activity",
+							"ld_signature_failed",
+							"processing_failed",
+							"unauthorized",
+							"forbidden",
+							"client_error",
+							"ed25519_rejected",
+							"server_error",
+							"timeout",
+							"connection_failed"
+						]
+					},
+					"sinceId": {
+						"type": "string",
+						"format": "misskey:id",
+						"nullable": true
+					},
+					"untilId": {
+						"type": "string",
+						"format": "misskey:id",
+						"nullable": true
+					},
+					"limit": {
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 100
+					}
+				},
+				"required": []
+			},
+			"meta": {}
+		},
+		"admin/federation/errors/summary": {
+			"paramDef": {
+				"type": "object",
+				"properties": {
+					"host": {
+						"type": "string"
+					},
+					"actor": {
+						"type": "string"
+					},
+					"userId": {
+						"type": "string",
+						"format": "misskey:id",
+						"nullable": true
+					},
+					"direction": {
+						"type": "string",
+						"enum": [
+							"inbound",
+							"outbound",
+							"key_fetch"
+						]
+					},
+					"reason": {
+						"type": "string",
+						"enum": [
+							"signature_malformed",
+							"header_unsigned",
+							"host_header_mismatch",
+							"digest_missing",
+							"digest_invalid",
+							"digest_mismatch",
+							"date_skew",
+							"signed_headers_too_large",
+							"no_actor",
+							"key_fetch_failed",
+							"keyid_host_mismatch",
+							"key_not_found",
+							"key_unreadable",
+							"signature_invalid",
+							"actor_mismatch",
+							"activity_id_host_mismatch",
+							"invalid_activity",
+							"ld_signature_failed",
+							"processing_failed",
+							"unauthorized",
+							"forbidden",
+							"client_error",
+							"ed25519_rejected",
+							"server_error",
+							"timeout",
+							"connection_failed"
+						]
+					}
+				},
+				"required": []
+			},
+			"meta": {}
+		},
 		"admin/federation/gone-instances": {
 			"paramDef": {
 				"type": "object",
 				"properties": {},
 				"required": []
+			},
+			"meta": {}
+		},
+		"admin/federation/inbound-ips": {
+			"paramDef": {
+				"anyOf": [
+					{
+						"type": "object",
+						"properties": {
+							"host": {
+								"type": "string",
+								"minLength": 1
+							},
+							"ip": {
+								"type": "string"
+							},
+							"limit": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 100
+							}
+						},
+						"required": [
+							"host"
+						]
+					},
+					{
+						"type": "object",
+						"properties": {
+							"host": {
+								"type": "string"
+							},
+							"ip": {
+								"type": "string",
+								"minLength": 1
+							},
+							"limit": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 100
+							}
+						},
+						"required": [
+							"ip"
+						]
+					}
+				]
 			},
 			"meta": {}
 		},
@@ -938,6 +1151,41 @@
 			},
 			"meta": {}
 		},
+		"admin/outbound/relay/update": {
+			"paramDef": {
+				"type": "object",
+				"properties": {
+					"disabled": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"disabled"
+				]
+			},
+			"meta": {}
+		},
+		"admin/outbound/status": {
+			"paramDef": {
+				"type": "object",
+				"properties": {}
+			},
+			"meta": {}
+		},
+		"admin/queue/cron-jobs": {
+			"paramDef": {
+				"type": "object",
+				"properties": {}
+			},
+			"meta": {}
+		},
+		"admin/relays/health": {
+			"paramDef": {
+				"type": "object",
+				"properties": {}
+			},
+			"meta": {}
+		},
 		"admin/roles/assignment-show": {
 			"paramDef": {
 				"type": "object",
@@ -979,6 +1227,52 @@
 				"type": "object",
 				"properties": {},
 				"required": []
+			},
+			"meta": {}
+		},
+		"admin/show-user-notes": {
+			"paramDef": {
+				"type": "object",
+				"properties": {
+					"userId": {
+						"type": "string",
+						"format": "misskey:id"
+					},
+					"withReplies": {
+						"type": "boolean"
+					},
+					"withRenotes": {
+						"type": "boolean"
+					},
+					"withChannelNotes": {
+						"type": "boolean"
+					},
+					"limit": {
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 100
+					},
+					"sinceId": {
+						"type": "string",
+						"format": "misskey:id"
+					},
+					"untilId": {
+						"type": "string",
+						"format": "misskey:id"
+					},
+					"sinceDate": {
+						"type": "integer"
+					},
+					"untilDate": {
+						"type": "integer"
+					},
+					"withFiles": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"userId"
+				]
 			},
 			"meta": {}
 		},
@@ -1828,6 +2122,42 @@
 				},
 				"required": [
 					"federationStatus"
+				]
+			},
+			"meta": {}
+		},
+		"notes/update": {
+			"paramDef": {
+				"type": "object",
+				"properties": {
+					"noteId": {
+						"type": "string",
+						"format": "misskey:id"
+					},
+					"text": {
+						"type": "string",
+						"nullable": true,
+						"minLength": 1,
+						"maxLength": 3000
+					},
+					"cw": {
+						"type": "string",
+						"nullable": true,
+						"minLength": 1,
+						"maxLength": 100
+					},
+					"fileIds": {
+						"type": "array",
+						"uniqueItems": true,
+						"maxItems": 16,
+						"items": {
+							"type": "string",
+							"format": "misskey:id"
+						}
+					}
+				},
+				"required": [
+					"noteId"
 				]
 			},
 			"meta": {}

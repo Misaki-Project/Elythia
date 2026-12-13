@@ -13,6 +13,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/api/pagination"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/core/notification"
 	"github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/entity"
@@ -137,10 +138,6 @@ func (h *Handler) ChangePassword(c *echo.Context) error {
 func (h *Handler) DeleteAccount(c *echo.Context) error {
 	u := middleware.GetUser(c)
 
-	// Resolve the effective canDeleteAccount policy before touching credentials
-	// or 2FA. Checked resolution fails closed: an unwired provider or a provider
-	// error yields 500, never an implicit allow. No administrator bypass — a
-	// resolved deny (or a non-bool / missing value) is 403 for everyone.
 	checked, ok := h.roleProvider.(checkedRoleProvider)
 	if !ok {
 		slog.Error("i/delete-account: checked role provider is not wired")
@@ -155,12 +152,8 @@ func (h *Handler) DeleteAccount(c *echo.Context) error {
 	if !valid || !allowed {
 		return apierr.JSONRolePermissionDenied(c)
 	}
-	// canPurgeAccount も同じ 1 回の解決結果から取得する (resolver を 2 回叩かない)。
-	// 明示的な bool true だけが user 行の物理削除を許す。false / 欠落 / 非 bool は
-	// 保持側 (PreserveAccount=true) に倒す。processor は payload の値だけを見、
-	// 再解決しないので、この判断は enqueue 時点で確定させる必要がある。
 	preserveAccount := true
-	if canPurge, isBool := policies[role.PolicyCanPurgeAccount].(bool); isBool && canPurge {
+	if canPurge, valid := policies[role.PolicyCanPurgeAccount].(bool); valid && canPurge {
 		preserveAccount = false
 	}
 
@@ -247,19 +240,21 @@ func (h *Handler) DeleteAccount(c *echo.Context) error {
 		h.streamRevoker.RevokeUserStreams(u.ID)
 	}
 
-	// #2230: 論理削除フラグを立てるだけでは notes / drive / following が purge されず、user 行も
-	// 残るので「凍結状態のまま消えない」。admin/delete-account と同様に (1) sharedInbox へ
-	// Delete(actor) を配信し、(2) cascade 削除 job を enqueue する。Delete(actor) deliver は
+	// #2230: 論理削除フラグを立てるだけでは following が消えず配送が続く。admin/delete-account
+	// と同様に (1) sharedInbox へ Delete(actor) を配信し、(2) cascade 削除 job を enqueue する。
+	// ノート・ページ・ドライブと user 行を消すのは canPurgeAccount が true のときだけで、
+	// false なら残す (#3207 / #4385)。Delete(actor) deliver は
 	// cascade より先に enqueue し、cascade も note purge を先に行うため実運用では署名鍵が生存した
 	// 状態で配信される (別 queue ゆえ厳密な順序保証は無い best-effort、upstream も同構造)。
 	if h.accountDeletionFed != nil {
 		h.accountDeletionFed.OnUserDeleted(u)
 	}
 	if h.deleteAccountEnqueuer != nil {
-		// 自己削除は常に local user なので、cascade job の Soft は false にする (#2230)。
-		// canPurgeAccount が true のときだけ PreserveAccount=false (物理削除)、
-		// それ以外は PreserveAccount=true で user 行と profile を残す。
-		if err := h.deleteAccountEnqueuer.EnqueueDeleteAccount(queue.DeleteAccountPayload{UserID: u.ID, Soft: false, PreserveAccount: preserveAccount}); err != nil {
+		// 自己削除は常に local user。Soft=false は cleanup を行うが、
+		// PreserveAccount=true の場合は user/profile 行を物理削除しない。
+		if err := h.deleteAccountEnqueuer.EnqueueDeleteAccount(queue.DeleteAccountPayload{
+			UserID: u.ID, Soft: false, PreserveAccount: preserveAccount,
+		}); err != nil {
 			// enqueue 失敗は user 可視のエラーにしない (フラグは既に立っている)。
 			// 次回手動 retry / 再ログイン不可状態は維持されるため 204 を返す。
 			slog.Warn("i/delete-account: enqueue cascade failed", "userId", u.ID, "err", err)
@@ -271,8 +266,10 @@ func (h *Handler) DeleteAccount(c *echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
-// DeleteAccountEnqueuer schedules the background cascade deletion of an account
-// (notes / drive / following purge), mirroring admin/delete-account (#2230).
+// DeleteAccountEnqueuer schedules the background cascade deletion of an account,
+// mirroring admin/delete-account (#2230). The job always removes the follow rows;
+// notes, pages, drive files and the user row are removed only when the payload
+// does not preserve the account (#3207 / #4385).
 type DeleteAccountEnqueuer interface {
 	EnqueueDeleteAccount(payload queue.DeleteAccountPayload) error
 }
@@ -386,6 +383,16 @@ func (h *Handler) Favorites(c *echo.Context) error {
 	// PackNotes 経由で renote / reply の embed まで含めて Instance / emoji
 	// 解決を一括適用する。favorite を NoteEntity と対応づけるために note ID
 	// → index の map を作り、後段の favorite イテレートで参照する (#416)。
+	// 退会したローカルの利用者のノート (#3207 で行もノートも残る) のお気に入りは
+	// 出さない。物理削除なら note_favorite ごと消えていた行なので、項目ごと落とす。
+	kept := favs[:0:0]
+	for _, f := range favs {
+		if f.Note != nil && notesfilter.HasDeletedLocalAuthor(f.Note) {
+			continue
+		}
+		kept = append(kept, f)
+	}
+	favs = kept
 	notes := make([]*model.Note, 0, len(favs))
 	for _, f := range favs {
 		if f.Note != nil {

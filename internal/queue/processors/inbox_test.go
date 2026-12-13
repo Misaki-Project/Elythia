@@ -1036,32 +1036,13 @@ func TestInboxProcessor_RetryOfTheSameJobPassesItsMark(t *testing.T) {
 	stub := &stubFedProcessor{}
 	guard := newMemReplayGuard()
 	// 落ちたジョブ 7 が残した印。
-	for _, key := range []string{digestReplayKeyOf(payload.Headers["Date"], payload.Headers["Digest"]), replayKeyOf(payload.Headers["Date"], payload.Body)} {
-		guard.claims[key] = "job:7"
-	}
+	guard.claims[digestReplayKeyOf(payload.Headers["Date"], payload.Headers["Digest"])] = "job:7"
 	p := processors.NewInboxProcessor(stub, verifier, nil, nil, nil, guard)
 
 	require.NoError(t, p.Handle(driver.WithJobID(context.Background(), "8"), task))
 	assert.Empty(t, stub.calls, "another job is a replay")
 	require.NoError(t, p.Handle(driver.WithJobID(context.Background(), "7"), task))
 	assert.Len(t, stub.calls, 1, "the same job's retry is processed")
-}
-
-// **一部の鍵だけを取れたときは、取った印を外して再投函として扱う。** 外さないと、
-// 取った鍵に印が残り、印の期限まで同じリクエストを処理し直せない。
-func TestInboxProcessor_PartialClaimReleasesTheMarksItTook(t *testing.T) {
-	body := []byte(`{"id":"https://remote.example/follows/p","type":"Follow","actor":"https://remote.example/users/alice"}`)
-	verifier, payload := signedReplayFixture(t, body)
-	task := driver.RawTask{TypeName: queue.TaskTypeInbox, Body: mustEncode(t, payload)}
-	stub := &stubFedProcessor{}
-	guard := newMemReplayGuard()
-	// 前の形の鍵 (2 つ目) だけが処理済み。
-	guard.seen[replayKeyOf(payload.Headers["Date"], payload.Body)] = true
-	p := processors.NewInboxProcessor(stub, verifier, nil, nil, nil, guard)
-
-	require.NoError(t, p.Handle(driver.WithJobID(context.Background(), "1"), task))
-	assert.Empty(t, stub.calls, "a request processed under the previous key is a replay")
-	assert.Empty(t, guard.claims, "the mark on the first key was left behind")
 }
 
 // **処理が失敗したら、印を外す。** 外さないと、印の期限まで同じリクエストを処理し
@@ -1585,7 +1566,7 @@ func TestInboxProcessor_ActorlessBodyIsRejectedBeforeTheReplayGuard(t *testing.T
 
 // **同じ id で中身の違う活動は再投函ではない。** 本家 Misskey の Undo(Follow) は
 // `<Follow の id>/undo` の決定的な id を使い、違うのは `published` だけ。id を鍵に
-// すると 15 分以内の 2 回目のフォロー解除が捨てられ、フォロワーのまま残る
+// すると記録の期限の内側の 2 回目のフォロー解除が捨てられ、フォロワーのまま残る
 // (2026-10-31 の監査)。鍵は署名が覆った本文のダイジェストにする。
 func TestInboxProcessor_SameIDWithDifferentBodyIsNotAReplay(t *testing.T) {
 	undo := func(published string) []byte {
@@ -1615,7 +1596,7 @@ func TestInboxProcessor_SameIDWithDifferentBodyIsNotAReplay(t *testing.T) {
 }
 
 // **同じ本文でも Date が違えば再投函ではない。** Elythia 自身の Follow は決定的な
-// id で `published` を持たないので、解除してから 15 分以内の再フォローは本文が
+// id で `published` を持たないので、解除してから記録の期限の内側の再フォローは本文が
 // 同じバイト列になる。鍵に署名された Date を含めるので、送り直しは通り、捕まえた
 // リクエストの再投函 (Date も同じ) は捨てる (2026-10-31 の監査のレビュー)。
 func TestInboxProcessor_SameBodyWithNewDateIsNotAReplay(t *testing.T) {

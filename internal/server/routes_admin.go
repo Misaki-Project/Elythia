@@ -210,11 +210,33 @@ func registerAdminRoutes(api apiRoutes, adminHandler *apiadmin.Handler, announce
 	// mk-go 独自 (#2471)。送信側と同じ scope を再利用する。
 	api.POST("/admin/federation/inbox-health", adminHandler.FederationInboxHealth, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
 	api.POST("/admin/federation/delivery-health", adminHandler.FederationDeliveryHealth, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
+	// Elythia 独自 (#3060)。配送の結果を activity の種別ごとに日ごとで返す。
+	// delivery-health と同じ観測なので、同じ権限と scope にする。
+	api.POST("/admin/federation/delivery-activities", adminHandler.FederationDeliveryActivities, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
 	// mk-go 独自 (#3055)。指定したホストとの疎通を 1 回だけ検査する。相手へ GET を
 	// 送るだけで状態を変えないので、観測系と同じ scope。
 	api.POST("/admin/federation/check-host", adminHandler.FederationCheckHost, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
 	// mk-go 独自 (#3067)。消えたインスタンスと、残っているフォロー関係の件数。
 	api.POST("/admin/federation/gone-instances", adminHandler.FederationGoneInstances, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
+	// 連合の配送元の IP (#4339、Elythia 独自)。**管理者だけ** — IP は 1 人で運営している
+	// サーバーでは個人の自宅を指すことがあるので、モデレーターには開かない。scope は
+	// 連合の読み取りの既存のもの (`internal/misc/permissions` は misskey-js と一致させる契約)。
+	api.POST("/admin/federation/inbound-ips", adminHandler.FederationInboundIPs, middleware.RequireAdmin(roleService), middleware.RequireScope("read:admin:server-info"))
+	// 連合の失敗の記録 (#4419、Elythia 独自)。モデレーター以上。IP と本文は残していない
+	// ので、ほかの連合の読み取り (check-host など) と同じ権限と scope にする。
+	api.POST("/admin/federation/errors", adminHandler.FederationErrors, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
+	// 同じ絞り込みでの件数 (#4421)。利用者・サーバーの画面が入り口を出すかを決める。
+	api.POST("/admin/federation/errors/summary", adminHandler.FederationErrorsSummary, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
+	// アクセストークンの棚卸し (#3065、Elythia 独自)。**管理者だけ** — どの利用者が
+	// 管理の権限を持つトークンを持っているかは、アカウントの機微に当たる。scope は本家で
+	// 管理者だけのアカウントの読み取り (admin/accounts/find-by-email) と同じものを使う
+	// (`internal/misc/permissions` は misskey-js と一致させる契約で、新しい scope を足さない)。
+	api.POST("/admin/access-tokens/apps", adminHandler.AccessTokenApps, middleware.RequireAdmin(roleService), middleware.RequireScope("read:admin:account"))
+	api.POST("/admin/access-tokens/admin-scoped", adminHandler.AccessTokensAdminScoped, middleware.RequireAdmin(roleService), middleware.RequireScope("read:admin:account"))
+	// 外向きの通信の経路の状態と件数 (#4358、Elythia 独自)。**管理者だけ** — プロキシの
+	// ホストを返すので、モデレーターには開かない。中継 Worker を止める・戻す操作も同じ。
+	api.POST("/admin/outbound/status", adminHandler.OutboundStatus, middleware.RequireAdmin(roleService), middleware.RequireScope("read:admin:server-info"))
+	api.POST("/admin/outbound/relay/update", adminHandler.UpdateOutboundRelay, middleware.RequireAdmin(roleService), middleware.RequireScope("write:admin:meta"))
 	// mk-go 独自 (#3067)。消えたインスタンスとのフォロー関係を片付ける。取り返しが
 	// つかない書き込みなので、既存の admin/federation/* の書き込み系と同じ scope。
 	api.POST("/admin/federation/clean-gone-instance", adminHandler.FederationCleanGoneInstance, middleware.RequireModerator(roleService), middleware.RequireScope("write:admin:federation"))
@@ -242,6 +264,9 @@ func registerAdminRoutes(api apiRoutes, adminHandler *apiadmin.Handler, announce
 	api.POST("/admin/relays/add", adminHandler.RelaysAdd, middleware.RequireModerator(roleService), middleware.RequireScope("write:admin:relays"))
 	api.POST("/admin/relays/list", adminHandler.RelaysList, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:relays"))
 	api.POST("/admin/relays/remove", adminHandler.RelaysRemove, middleware.RequireModerator(roleService), middleware.RequireScope("write:admin:relays"))
+	// Elythia 独自 (#3059)。リレーごとの受信と、リレーへ送った配送の失敗。
+	// 一覧と同じ権限と scope にする。
+	api.POST("/admin/relays/health", adminHandler.RelaysHealth, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:relays"))
 	api.POST("/admin/system-webhook/create", adminHandler.SystemWebhookCreate, middleware.RequireModerator(roleService), middleware.RequireSecure(), middleware.RequireScope("write:admin:system-webhook"))
 	api.POST("/admin/system-webhook/delete", adminHandler.SystemWebhookDelete, middleware.RequireModerator(roleService), middleware.RequireSecure(), middleware.RequireScope("write:admin:system-webhook"))
 	api.POST("/admin/system-webhook/list", adminHandler.SystemWebhookList, middleware.RequireModerator(roleService), middleware.RequireSecure(), middleware.RequireScope("write:admin:system-webhook"))
@@ -257,6 +282,9 @@ func registerAdminRoutes(api apiRoutes, adminHandler *apiadmin.Handler, announce
 	api.POST("/admin/queue/deliver-delayed", adminHandler.QueueDeliverDelayed, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:queue"))
 	api.POST("/admin/queue/inbox-delayed", adminHandler.QueueInboxDelayed, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:queue"))
 	api.POST("/admin/queue/jobs", adminHandler.QueueJobs, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:queue"))
+	// Elythia 独自 (#3050)。定期処理 (cron) の最後の実行。ほかの queue の参照と
+	// 同じ権限と scope にする。
+	api.POST("/admin/queue/cron-jobs", adminHandler.QueueCronJobs, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:queue"))
 	api.POST("/admin/queue/promote-jobs", adminHandler.QueuePromoteJobs, middleware.RequireModerator(roleService), middleware.RequireScope("write:admin:queue"))
 	api.POST("/admin/queue/pause", adminHandler.QueuePause, middleware.RequireModerator(roleService), middleware.RequireScope("write:admin:queue"))   // #2069 #17436
 	api.POST("/admin/queue/resume", adminHandler.QueueResume, middleware.RequireModerator(roleService), middleware.RequireScope("write:admin:queue")) // #2069 #17436

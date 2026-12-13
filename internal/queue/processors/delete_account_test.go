@@ -273,16 +273,22 @@ func TestDeleteAccountProcessor_SoftPreserveAccountTruthTable(t *testing.T) {
 	}
 }
 
-func TestDeleteAccountProcessor_PreserveStillRunsAllCleanup(t *testing.T) {
+// A deletion that preserves the account (canPurgeAccount=false) keeps the
+// notes, pages and drive files with the user row (#3207). Only the follow
+// graph is removed, so nothing is delivered to the deleted account.
+func TestDeleteAccountProcessor_PreserveKeepsContent(t *testing.T) {
 	noteRepo := testutil.NewMockNoteRepository()
 	driveRepo := testutil.NewMockDriveFileRepository()
 	followingRepo := testutil.NewMockFollowingRepository()
 	pageRepo := &recordingPageRepo{MockPageRepository: testutil.NewMockPageRepository()}
 	userRepo := testutil.NewMockUserRepository()
+	objects := &recordingDriveObjectDeleter{driveRepo: driveRepo}
+	forgetter := &recordingUserForgetter{noteRepo: noteRepo}
 	uid := "target"
 	noteRepo.Notes["n-target"] = &model.Note{ID: "n-target", UserID: uid}
 	driveRepo.Files["f-target"] = &model.DriveFile{ID: "f-target", UserID: &uid}
 	followingRepo.Followings["fo-target"] = &model.Following{ID: "fo-target", FollowerID: uid, FolloweeID: "other"}
+	followingRepo.Followings["fo-other"] = &model.Following{ID: "fo-other", FollowerID: "other", FolloweeID: uid}
 	pageRepo.Pages["pg-target"] = &model.Page{ID: "pg-target", UserID: uid}
 	name := "Retained Name"
 	description := "Retained profile description"
@@ -291,16 +297,21 @@ func TestDeleteAccountProcessor_PreserveStillRunsAllCleanup(t *testing.T) {
 	userRepo.Profiles[uid] = &model.UserProfile{UserID: uid, Description: &description, Email: &email}
 	p := processors.NewDeleteAccountProcessor(noteRepo, driveRepo, followingRepo, pageRepo, nil)
 	p.SetUserRepo(userRepo)
+	p.SetDriveFileObjectDeleter(objects)
+	p.SetNoteDeliveryForgetter(forgetter)
 
 	require.NoError(t, p.Handle(context.Background(), deleteAccountTask(t, queue.DeleteAccountPayload{
 		UserID: uid, PreserveAccount: true,
 	})))
 
-	assert.NotContains(t, noteRepo.Notes, "n-target")
-	assert.NotContains(t, driveRepo.Files, "f-target")
-	assert.NotContains(t, followingRepo.Followings, "fo-target")
-	assert.NotContains(t, pageRepo.Pages, "pg-target")
-	assert.Equal(t, []string{"pg-target"}, pageRepo.deleted, "#3293 page repository cleanup must still run")
+	assert.Contains(t, noteRepo.Notes, "n-target", "notes are kept")
+	assert.Contains(t, driveRepo.Files, "f-target", "drive file rows are kept")
+	assert.Empty(t, objects.deleted, "drive file objects are kept")
+	assert.Contains(t, pageRepo.Pages, "pg-target", "pages are kept")
+	assert.Empty(t, pageRepo.deleted)
+	assert.Empty(t, forgetter.users, "the NoteDelivery conditions of kept notes are kept")
+	assert.NotContains(t, followingRepo.Followings, "fo-target", "the follow graph is removed")
+	assert.NotContains(t, followingRepo.Followings, "fo-other", "the follow graph is removed")
 	require.Contains(t, userRepo.Users, uid)
 	require.Contains(t, userRepo.Profiles, uid)
 	assert.Equal(t, "retained", userRepo.Users[uid].Username, "preserve is retention, not anonymization")
@@ -309,100 +320,54 @@ func TestDeleteAccountProcessor_PreserveStillRunsAllCleanup(t *testing.T) {
 	assert.Equal(t, &email, userRepo.Profiles[uid].Email, "preserve must leave identifying profile fields unchanged")
 }
 
+// Only a local deletion that preserves the account keeps the content. A
+// purge, a remote deletion, and a remote deletion carrying the preserve flag
+// all delete it.
+func TestDeleteAccountProcessor_ContentDeletionTruthTable(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		soft        bool
+		preserve    bool
+		wantDeleted bool
+	}{
+		{"local purge", false, false, true},
+		{"local preserve", false, true, false},
+		{"remote", true, false, true},
+		{"remote with preserve flag", true, true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			noteRepo := testutil.NewMockNoteRepository()
+			driveRepo := testutil.NewMockDriveFileRepository()
+			pageRepo := &recordingPageRepo{MockPageRepository: testutil.NewMockPageRepository()}
+			userRepo := testutil.NewMockUserRepository()
+			uid := "u"
+			userRepo.Users[uid] = &model.User{ID: uid}
+			userRepo.Profiles[uid] = &model.UserProfile{UserID: uid}
+			noteRepo.Notes["n"] = &model.Note{ID: "n", UserID: uid}
+			driveRepo.Files["f"] = &model.DriveFile{ID: "f", UserID: &uid}
+			pageRepo.Pages["pg"] = &model.Page{ID: "pg", UserID: uid}
+			p := processors.NewDeleteAccountProcessor(noteRepo, driveRepo, testutil.NewMockFollowingRepository(), pageRepo, nil)
+			p.SetUserRepo(userRepo)
+
+			require.NoError(t, p.Handle(context.Background(), deleteAccountTask(t, queue.DeleteAccountPayload{
+				UserID: uid, Soft: tt.soft, PreserveAccount: tt.preserve,
+			})))
+
+			_, noteLeft := noteRepo.Notes["n"]
+			_, fileLeft := driveRepo.Files["f"]
+			_, pageLeft := pageRepo.Pages["pg"]
+			assert.Equal(t, !tt.wantDeleted, noteLeft, "note")
+			assert.Equal(t, !tt.wantDeleted, fileLeft, "drive file")
+			assert.Equal(t, !tt.wantDeleted, pageLeft, "page")
+		})
+	}
+}
+
 // #2230: userRepo 未配線なら hard delete を skip する (従来の soft 挙動)。
 func TestDeleteAccountProcessor_NoUserRepoSkipsHardDelete(t *testing.T) {
 	p := processors.NewDeleteAccountProcessor(testutil.NewMockNoteRepository(), testutil.NewMockDriveFileRepository(), testutil.NewMockFollowingRepository(), nil, nil)
 	task := deleteAccountTask(t, queue.DeleteAccountPayload{UserID: "x", Soft: false})
 	require.NoError(t, p.Handle(context.Background(), task))
-}
-
-// canPurgeAccount=false (PreserveAccount=true) でも user 行は残す。
-// MockUserRepository.HardDeleteUser は Users と Profiles の両方を消すので、
-// profile 側の assertion も load-bearing。
-func TestDeleteAccountProcessor_PreserveAccountKeepsUserRow(t *testing.T) {
-	noteRepo := testutil.NewMockNoteRepository()
-	userRepo := testutil.NewMockUserRepository()
-	userRepo.Users["target"] = &model.User{ID: "target"}
-	userRepo.Profiles["target"] = &model.UserProfile{UserID: "target"}
-
-	p := processors.NewDeleteAccountProcessor(noteRepo, testutil.NewMockDriveFileRepository(), testutil.NewMockFollowingRepository(), nil, nil)
-	p.SetUserRepo(userRepo)
-
-	task := deleteAccountTask(t, queue.DeleteAccountPayload{UserID: "target", Soft: false, PreserveAccount: true})
-	require.NoError(t, p.Handle(context.Background(), task))
-
-	assert.Contains(t, userRepo.Users, "target", "preserveAccount must keep the user row")
-	assert.Contains(t, userRepo.Profiles, "target", "hard delete is what cascades the profile away")
-}
-
-// Soft/PreserveAccount の 4 通りの組み合わせ truth-table。user 行の生死だけを見る。
-func TestDeleteAccountProcessor_SoftPreserveAccountUserRowTruthTable(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		soft     bool
-		preserve bool
-		wantKept bool
-	}{
-		{"local delete", false, false, false},
-		{"local preserve", false, true, true},
-		{"remote delete", true, false, true},
-		{"remote preserve", true, true, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			userRepo := testutil.NewMockUserRepository()
-			userRepo.Users["u"] = &model.User{ID: "u"}
-			p := processors.NewDeleteAccountProcessor(testutil.NewMockNoteRepository(), testutil.NewMockDriveFileRepository(), testutil.NewMockFollowingRepository(), nil, nil)
-			p.SetUserRepo(userRepo)
-
-			task := deleteAccountTask(t, queue.DeleteAccountPayload{UserID: "u", Soft: tc.soft, PreserveAccount: tc.preserve})
-			require.NoError(t, p.Handle(context.Background(), task))
-
-			if tc.wantKept {
-				assert.Contains(t, userRepo.Users, "u")
-			} else {
-				assert.NotContains(t, userRepo.Users, "u")
-			}
-		})
-	}
-}
-
-// preserve でも note / drive / following の cleanup は必ず回る。
-func TestDeleteAccountProcessor_PreserveAccountStillCleansUp(t *testing.T) {
-	noteRepo := testutil.NewMockNoteRepository()
-	driveRepo := testutil.NewMockDriveFileRepository()
-	followingRepo := testutil.NewMockFollowingRepository()
-
-	noteRepo.Notes["n-target"] = &model.Note{ID: "n-target", UserID: "target"}
-	noteRepo.Notes["n-other"] = &model.Note{ID: "n-other", UserID: "other"}
-	uid := "target"
-	other := "other"
-	driveRepo.Files["f-target"] = &model.DriveFile{ID: "f-target", UserID: &uid}
-	driveRepo.Files["f-other"] = &model.DriveFile{ID: "f-other", UserID: &other}
-	followingRepo.Followings["fo-1"] = &model.Following{ID: "fo-1", FollowerID: "target", FolloweeID: "x"}
-	followingRepo.Followings["fo-3"] = &model.Following{ID: "fo-3", FollowerID: "y", FolloweeID: "z"}
-
-	userRepo := testutil.NewMockUserRepository()
-	userRepo.Users["target"] = &model.User{ID: "target"}
-	p := processors.NewDeleteAccountProcessor(noteRepo, driveRepo, followingRepo, nil, nil)
-	p.SetUserRepo(userRepo)
-
-	task := deleteAccountTask(t, queue.DeleteAccountPayload{UserID: "target", Soft: false, PreserveAccount: true})
-	require.NoError(t, p.Handle(context.Background(), task))
-
-	assert.NotContains(t, noteRepo.Notes, "n-target")
-	assert.Contains(t, noteRepo.Notes, "n-other")
-	assert.NotContains(t, driveRepo.Files, "f-target")
-	assert.Contains(t, driveRepo.Files, "f-other")
-	assert.NotContains(t, followingRepo.Followings, "fo-1")
-	assert.Contains(t, followingRepo.Followings, "fo-3")
-	assert.Contains(t, userRepo.Users, "target")
-}
-
-// A local preserved account requires credential revocation before cleanup.
-func TestDeleteAccountProcessor_NoUserRepoWithPreserveAccountFailsClosed(t *testing.T) {
-	p := processors.NewDeleteAccountProcessor(testutil.NewMockNoteRepository(), testutil.NewMockDriveFileRepository(), testutil.NewMockFollowingRepository(), nil, nil)
-	task := deleteAccountTask(t, queue.DeleteAccountPayload{UserID: "x", Soft: false, PreserveAccount: true})
-	require.Error(t, p.Handle(context.Background(), task))
 }
 
 type credentialUserRepo struct {
@@ -733,13 +698,28 @@ type recordingDriveObjectDeleter struct {
 	deleted     []string
 	rowsPresent []bool
 	err         error
+	// batches are the sizes of the batches passed (#4267).
+	batches []int
+	// errs, when set, is returned for the batch instead of err for each file.
+	errs []error
 }
 
-func (d *recordingDriveObjectDeleter) DeleteFileObjects(f *model.DriveFile) error {
-	d.deleted = append(d.deleted, f.ID)
-	_, ok := d.driveRepo.Files[f.ID]
-	d.rowsPresent = append(d.rowsPresent, ok)
-	return d.err
+func (d *recordingDriveObjectDeleter) DeleteFilesObjects(files []*model.DriveFile) []error {
+	d.batches = append(d.batches, len(files))
+	if d.errs != nil {
+		for _, f := range files {
+			d.deleted = append(d.deleted, f.ID)
+		}
+		return d.errs
+	}
+	errs := make([]error, len(files))
+	for i, f := range files {
+		d.deleted = append(d.deleted, f.ID)
+		_, ok := d.driveRepo.Files[f.ID]
+		d.rowsPresent = append(d.rowsPresent, ok)
+		errs[i] = d.err
+	}
+	return errs
 }
 
 // Deleting an account deletes the stored objects of its drive files before
@@ -778,6 +758,8 @@ func TestDeleteAccountProcessor_DeletesDriveObjectsAcrossBatches(t *testing.T) {
 	start := time.Now()
 	require.NoError(t, p.Handle(context.Background(), deleteAccountTask(t, queue.DeleteAccountPayload{UserID: "target"})))
 	assert.Len(t, objects.deleted, n)
+	// 戻した写しの表と移す処理の lock をバッチごとにまとめて引けるよう、バッチを 1 回で渡す (#4267)。
+	assert.Equal(t, []int{100, 100, 50}, objects.batches, "the files were not passed a batch at a time")
 	assert.Empty(t, driveRepo.Files)
 	// 3 batches with a pause (deleteAccountBatchSleep, 250ms) after each full one.
 	assert.GreaterOrEqual(t, time.Since(start), 500*time.Millisecond, "batches are paced like the note deletion")
@@ -796,6 +778,26 @@ func TestDeleteAccountProcessor_DriveObjectFailureStillDeletesRows(t *testing.T)
 	require.NoError(t, p.Handle(context.Background(), deleteAccountTask(t, queue.DeleteAccountPayload{UserID: "target"})))
 	assert.Equal(t, []string{"f-target"}, objects.deleted)
 	assert.Empty(t, driveRepo.Files)
+}
+
+// A deleter returning fewer errors than files (a broken implementation) does
+// not crash the job, the rows are still deleted, and the mismatch is logged.
+func TestDeleteAccountProcessor_ShortDriveObjectErrors(t *testing.T) {
+	logs := captureLogs(t)
+	driveRepo := testutil.NewMockDriveFileRepository()
+	uid := "target"
+	driveRepo.Files["f-1"] = &model.DriveFile{ID: "f-1", UserID: &uid}
+	driveRepo.Files["f-2"] = &model.DriveFile{ID: "f-2", UserID: &uid}
+	objects := &recordingDriveObjectDeleter{driveRepo: driveRepo, errs: []error{errors.New("storage down")}}
+	p := processors.NewDeleteAccountProcessor(nil, driveRepo, nil, nil, nil)
+	p.SetDriveFileObjectDeleter(objects)
+
+	require.NoError(t, p.Handle(context.Background(), deleteAccountTask(t, queue.DeleteAccountPayload{UserID: "target"})))
+	assert.Len(t, objects.deleted, 2)
+	assert.Empty(t, driveRepo.Files)
+	rec := findLogRecord(t, logs, "returned errors for another number of files")
+	assert.EqualValues(t, 2, rec["files"])
+	assert.EqualValues(t, 1, rec["errors"])
 }
 
 // A batch whose rows are not deleted fails the job instead of reading the
@@ -839,9 +841,9 @@ type cancelingDriveObjectDeleter struct {
 	cancel context.CancelFunc
 }
 
-func (d *cancelingDriveObjectDeleter) DeleteFileObjects(f *model.DriveFile) error {
+func (d *cancelingDriveObjectDeleter) DeleteFilesObjects(files []*model.DriveFile) []error {
 	d.cancel()
-	return d.recordingDriveObjectDeleter.DeleteFileObjects(f)
+	return d.recordingDriveObjectDeleter.DeleteFilesObjects(files)
 }
 
 // A job canceled while deleting the drive files stops between batches and

@@ -32,7 +32,7 @@ func newSSRTestHandler(t *testing.T) (*ssrMetaHandler, *testutil.MockUserReposit
 	h := newSSRMetaHandler(
 		&config.Config{URL: "https://example.test", Host: "example.test"},
 		metaRepo, nil, nil, nil, nil,
-		ssrMetaDeps{User: userRepo, Note: noteRepo, IDGen: testIDGen(t)}, nil, nil)
+		ssrMetaDeps{User: userRepo, Note: noteRepo, IDGen: testIDGen(t)}, nil, nil, ssrClientCtx{})
 
 	return h, userRepo, noteRepo
 }
@@ -251,7 +251,7 @@ func TestPrefersHTML(t *testing.T) {
 func TestSSRHandlers_NilReposServeShell(t *testing.T) {
 	metaRepo := testutil.NewMockMetaRepository()
 	metaRepo.Meta = &model.Meta{ID: "x"}
-	h := newSSRMetaHandler(&config.Config{URL: "https://example.test"}, metaRepo, nil, nil, nil, nil, ssrMetaDeps{IDGen: testIDGen(t)}, nil, nil)
+	h := newSSRMetaHandler(&config.Config{URL: "https://example.test"}, metaRepo, nil, nil, nil, nil, ssrMetaDeps{IDGen: testIDGen(t)}, nil, nil, ssrClientCtx{})
 
 	for name, handler := range map[string]echo.HandlerFunc{
 		"user":    h.UserPage,
@@ -1307,4 +1307,80 @@ func TestSSRNotePage_RemoteNoteDoesNotAskThePlugins(t *testing.T) {
 
 	assert.Contains(t, body, `<meta name="misskey:note-id" content="n2">`)
 	assert.Empty(t, asked)
+}
+
+// The user page of a local user who deleted their account carries no meta,
+// even without the suspension flag (#4385).
+func TestSSRUserPage_DeletedLocalUserHasNoMeta(t *testing.T) {
+	h, userRepo, _ := newSSRTestHandler(t)
+	alice := ssrTestUser("u1", "alice")
+	alice.IsDeleted = true
+	userRepo.Users["u1"] = alice
+
+	body := ssrGet(t, h.UserPage, "/@alice", map[string]string{"acct": "alice"}).Body.String()
+
+	assert.NotContains(t, body, "misskey:user-id")
+}
+
+// The note page of a note kept after its local author deleted their account
+// carries no meta, so crawlers and link previews get nothing (#4385).
+func TestSSRNotePage_DeletedLocalAuthorHasNoMeta(t *testing.T) {
+	h, userRepo, noteRepo := newSSRTestHandler(t)
+	alice := ssrTestUser("u1", "alice")
+	alice.IsDeleted = true
+	userRepo.Users["u1"] = alice
+	text := "retained"
+	noteRepo.Notes["n1"] = &model.Note{
+		ID: "n1", UserID: "u1", User: alice, Text: &text,
+		Visibility: model.NoteVisibilityPublic,
+	}
+
+	body := ssrGet(t, h.NotePage, "/notes/n1", map[string]string{"id": "n1"}).Body.String()
+
+	assert.NotContains(t, body, "misskey:note-id")
+	assert.NotContains(t, body, "retained")
+}
+
+// The quote or reply summary of an active user's note does not carry the text
+// of a note kept after its local author deleted their account (#4385).
+func TestSSRNotePage_SummaryHidesDeletedLocalAuthor(t *testing.T) {
+	h, userRepo, noteRepo := newSSRTestHandler(t)
+	alice := ssrTestUser("u1", "alice")
+	userRepo.Users["u1"] = alice
+	gone := ssrTestUser("u2", "gone")
+	gone.IsDeleted = true
+	userRepo.Users["u2"] = gone
+	kept := "retained body"
+	noteRepo.Notes["kept"] = &model.Note{ID: "kept", UserID: "u2", User: gone, Text: &kept, Visibility: model.NoteVisibilityPublic}
+	keptID := "kept"
+	quoting, replying := "quoting", "replying"
+	noteRepo.Notes["q1"] = &model.Note{ID: "q1", UserID: "u1", User: alice, Text: &quoting, RenoteID: &keptID, Visibility: model.NoteVisibilityPublic}
+	noteRepo.Notes["r1"] = &model.Note{ID: "r1", UserID: "u1", User: alice, Text: &replying, ReplyID: &keptID, Visibility: model.NoteVisibilityPublic}
+
+	quote := ssrGet(t, h.NotePage, "/notes/q1", map[string]string{"id": "q1"}).Body.String()
+	assert.Contains(t, quote, "misskey:note-id", "the active user's note keeps its meta")
+	assert.NotContains(t, quote, kept)
+	assert.Contains(t, quote, "RN: (⛔)")
+
+	reply := ssrGet(t, h.NotePage, "/notes/r1", map[string]string{"id": "r1"}).Body.String()
+	assert.NotContains(t, reply, kept)
+	assert.Contains(t, reply, "RE: (⛔)")
+}
+
+// The page of a gallery post kept after its local author deleted their account
+// carries no title, description, image or author (#4385).
+func TestSSRGalleryPage_DeletedLocalAuthorHasNoMeta(t *testing.T) {
+	h, userRepo, _ := newSSRTestHandler(t)
+	gone := ssrTestUser("u1", "gone")
+	gone.IsDeleted = true
+	userRepo.Users["u1"] = gone
+	galleryRepo := testutil.NewMockGalleryRepository()
+	desc := "retained description"
+	galleryRepo.Posts["p1"] = &model.GalleryPost{ID: "p1", UserID: "u1", Title: "retained title", Description: &desc, FileIDs: []string{}}
+	h.galleryRepo = galleryRepo
+
+	body := ssrGet(t, h.GalleryPage, "/gallery/p1", map[string]string{"post": "p1"}).Body.String()
+	assert.NotContains(t, body, "retained title")
+	assert.NotContains(t, body, desc)
+	assert.NotContains(t, body, "misskey:gallery-post-id")
 }

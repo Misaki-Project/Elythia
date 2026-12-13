@@ -68,11 +68,22 @@ type Fetcher struct {
 func NewFetcher(allowedPrivateNetworks []string, userAgent string, opts ...safehttp.Option) *Fetcher {
 	return &Fetcher{
 		client: &http.Client{
-			Transport: safehttp.NewSSRFSafeTransport(allowedPrivateNetworks, opts...),
+			// プロキシへの接続で失敗した要求を次のプロキシで送り直す (#4291)。
+			// プロキシが 1 つ以下なら何もしないので、常に重ねる。
+			Transport: safehttp.ProxyFailover(safehttp.NewSSRFSafeTransport(allowedPrivateNetworks, opts...)),
 			Timeout:   fetchTimeout,
 		},
 		userAgent: userAgent,
 	}
+}
+
+// SetTransport replaces the transport of the fetcher, keeping its timeout.
+// The transport must apply the same SSRF guard (safehttp.NewSSRFSafeTransport).
+//
+// サーバーは外向きの共有の Transport を渡す。同じ相手への接続を他の経路と
+// 使い回し (#3591)、要求を用途ごとに数える (#4303) ため。
+func (f *Fetcher) SetTransport(rt http.RoundTripper) {
+	f.client = &http.Client{Transport: rt, Timeout: f.client.Timeout}
 }
 
 // NewFetcherWithClient is a test-only constructor.

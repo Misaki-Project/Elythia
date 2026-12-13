@@ -116,6 +116,21 @@ var (
 	ErrNotFound     = errors.New("mediaproxy: resource not found")
 	ErrBadRequest   = errors.New("mediaproxy: bad request")
 	ErrTooLarge     = errors.New("mediaproxy: file too large")
+	// ErrRemoteNotFound is the ErrNotFound returned when the remote answered
+	// 404 or 410 (#3960). It wraps ErrNotFound, so errors.Is(err, ErrNotFound)
+	// still holds.
+	//
+	// 404 はローカルのファイルが無い・変換できない形式などからも返るので、
+	// handler がリモートの 404 だけをログに残せるよう印を分ける。
+	ErrRemoteNotFound = fmt.Errorf("%w: remote returned 404 or 410", ErrNotFound)
+	// ErrRemoteNotUsable is the ErrNotFound returned when the remote answered
+	// 2xx but the body cannot be served in the requested mode: a MIME that is
+	// not a convertible image (an HTML challenge or login page, for example)
+	// or a badge that cannot be told apart (#3960). It wraps ErrNotFound.
+	//
+	// リモートの 404 と同じく 1 日キャッシュされるので、アバターが消える原因の
+	// 候補として handler がログに残せるよう、ローカルの同じ 404 と分ける。
+	ErrRemoteNotUsable = fmt.Errorf("%w: remote content cannot be served in this mode", ErrNotFound)
 	// ErrUpstreamUnavailable はリモートからバイト列を取れなかったことを表す
 	// (#3034)。**「無い」とは言えない**ので `ErrNotFound` と分ける — DNS
 	// 失敗・接続拒否・TLS エラー・タイムアウトはどれもリモート側の一時障害
@@ -259,6 +274,8 @@ type ProxyResult struct {
 	// 応答が chunked になり、受け手は全体の大きさを知らずに読むことになる。
 	// 0 を「不明」に使うのは、Size を埋めずに作った結果 (テストの stub など)
 	// に Content-Length: 0 を付けて本文を切り捨てないため。
+	// ただし gzip の対象の型 (SVG・ICO など。internal/server/gzip_media.go) を
+	// 圧縮して返すときは、middleware が Content-Length を外す。
 	Size int64
 }
 
@@ -528,17 +545,15 @@ func (s *Service) resolveLocal(ctx context.Context, rawURL, filesPrefix string, 
 	// resize する。default mode で DB を引かないようにする (#637 review
 	// UR-014)。
 	if s.driveLookup != nil && isResizeMode(mode) {
-		if swapped, mt, ok := s.swapToVariant(primaryKey, mode); ok {
+		// swap しないが lookup は成功している場合、stored MIME を後段の
+		// MIME 判定で活用する (HEIC/AVIF/JXL の DetectContentType 誤判定対策、
+		// #637 review UR-017)。swapToVariant がそのとき引いた行の MIME を返す
+		// ので、同じ行をもう一度引かない (#4269)。
+		swapped, mt, ok := s.swapToVariant(primaryKey, mode)
+		if ok {
 			accessKey = swapped
-			storedMIME = mt
-		} else {
-			// swap しないが lookup は成功している場合、stored MIME を後段
-			// MIME 判定で活用する (HEIC/AVIF/JXL の DetectContentType
-			// 誤判定対策、#637 review UR-017)。
-			if v, err := s.driveLookup.FindByAccessKey(primaryKey); err == nil {
-				storedMIME = v.MimeType
-			}
 		}
+		storedMIME = mt
 	}
 
 	body, err := s.driveStorage.Get(accessKey)
@@ -612,10 +627,10 @@ func (s *Service) resolveLocal(ctx context.Context, rawURL, filesPrefix string, 
 }
 
 // swapToVariant looks up the DriveFile by access key and returns the
-// thumbnail / webpublic access key when one matches the requested mode,
-// along with the variant's expected MIME (which `http.DetectContentType`
-// can sniff but stored MIME is more reliable). Returns (key, mime, true)
-// on swap, ("", "", false) otherwise.
+// thumbnail / webpublic access key when one matches the requested mode.
+// Returns (key, "", true) on swap. Otherwise it returns ("", mime, false),
+// where mime is the stored MIME of the looked-up row, or "" when the lookup
+// failed, so the caller can use it without looking the row up again.
 func (s *Service) swapToVariant(accessKey string, mode ProxyMode) (string, string, bool) {
 	v, err := s.driveLookup.FindByAccessKey(accessKey)
 	if err != nil {
@@ -624,7 +639,7 @@ func (s *Service) swapToVariant(accessKey string, mode ProxyMode) (string, strin
 	// 既に primary 以外 (= 既に variant の access key) を要求されているなら
 	// 二重に swap しない。
 	if v.AccessKey == nil || *v.AccessKey != accessKey {
-		return "", "", false
+		return "", v.MimeType, false
 	}
 	// Variant の MIME は driveFile 上に直接持たないので空文字を返し、
 	// 呼び出し側で `http.DetectContentType` フォールバックさせる。stored
@@ -647,7 +662,7 @@ func (s *Service) swapToVariant(accessKey string, mode ProxyMode) (string, strin
 			return *v.WebpublicAccessKey, "", true
 		}
 	}
-	return "", "", false
+	return "", v.MimeType, false
 }
 
 // fetchRemote downloads a file from a remote URL.
@@ -702,7 +717,15 @@ func (s *Service) fetchRemote(ctx context.Context, rawURL string, mode ProxyMode
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
-		return nil, ErrNotFound
+		// リダイレクトの先で 404 になったのかを見分けられるよう、最後に取りに
+		// 行ったホストも入れる。handler の host は元の URL のホストのまま。
+		// 自前の RoundTripper は resp.Request を埋めないことがあるので確かめる
+		// (標準の client.go も同じ検査をしている)。
+		finalHost := req.URL.Host
+		if resp.Request != nil && resp.Request.URL != nil {
+			finalHost = resp.Request.URL.Host
+		}
+		return nil, fmt.Errorf("%w (%d from %s)", ErrRemoteNotFound, resp.StatusCode, finalHost)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("mediaproxy: remote returned %d", resp.StatusCode)
@@ -739,7 +762,11 @@ func (s *Service) fetchRemote(ctx context.Context, rawURL string, mode ProxyMode
 		contentType = http.DetectContentType(data)
 	}
 
-	return s.processAndReturn(ctx, data, contentType, mode, out, rawURL, animated)
+	res, err := s.processAndReturn(ctx, data, contentType, mode, out, rawURL, animated)
+	if err != nil && errors.Is(err, ErrNotFound) {
+		return nil, fmt.Errorf("%w (%s)", ErrRemoteNotUsable, contentType)
+	}
+	return res, err
 }
 
 // OutputFormat selects the encoder used by resize-class processing modes.

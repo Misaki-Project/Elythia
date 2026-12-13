@@ -30,14 +30,17 @@ import (
 	"github.com/elythia-network/elythia/internal/core/pluginaccount"
 	"github.com/elythia-network/elythia/internal/core/pluginsecret"
 	corereaction "github.com/elythia-network/elythia/internal/core/reaction"
+	"github.com/elythia-network/elythia/internal/core/relayhealth"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/misc/password"
 	"github.com/elythia-network/elythia/internal/misc/redact"
 	"github.com/elythia-network/elythia/internal/queue"
+	"github.com/elythia-network/elythia/internal/queue/cronruns"
 	"github.com/elythia-network/elythia/internal/queue/driver"
 	queuemetrics "github.com/elythia-network/elythia/internal/queue/metrics"
 	"github.com/elythia-network/elythia/internal/queue/runtimestats"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/safehttp"
 	mksentry "github.com/elythia-network/elythia/internal/sentry"
 	"github.com/elythia-network/elythia/internal/server/middleware"
 	"github.com/elythia-network/elythia/internal/stream"
@@ -73,6 +76,17 @@ type Server struct {
 	queueServer    *queue.Server
 	queueScheduler *queue.Scheduler
 	queueInspector *queue.Inspector
+	// cronRuns は cron の job の実行の記録 (#3050)。queueServer と queueScheduler
+	// が共有し、registerSchedulerJobs が登録の後に一覧を書く。
+	cronRuns *queue.CronRuns
+	// cronRunStore は cron の記録を読む口 (管理 API と self-check)。Redis が無い
+	// 構成では nil。
+	cronRunStore *cronruns.Store
+	// relayHealth はリレーからの受信を数える (#3059)。queue を回すプロセスで
+	// 起動し、inbox の処理が数える。relayHealthStore はその記録を読む口で、Redis
+	// が無い構成では nil。
+	relayHealth      *relayhealth.Service
+	relayHealthStore *relayhealth.Store
 	// queueMetrics は /metrics endpoint と auto-scale controller の双方が
 	// 共有する Prometheus metric bundle (#1122 で declare、#1125 で
 	// controller が ScaleEventsTotal を increment)。EnableMetrics=false でも
@@ -122,6 +136,14 @@ type Server struct {
 	// noteEvents はノートの作成と削除を知りたいプラグイン (#93)。世代の
 	// グループ (background) で呼ぶので、New で background と一緒に作る。
 	noteEvents *noteevents.Registry
+	// migratedAccounts / migratedNotes are what "elythia cherrypick convert"
+	// deletes with (#4248, migration.go). setupRoutes が組み立てた管理 API の
+	// ハンドラと投稿の削除のサービスで、HTTP の経路と同じ処理を通す。
+	migratedAccounts migratedAccountDeleter
+	migratedNotes    migratedNoteDeleter
+	// noteDeleteRunner runs the federation hook of note deletes; convert waits
+	// for it (WaitNoteDeletes).
+	noteDeleteRunner *asyncHookRunner
 	// roleService は HTTP と queue が共有する process-local policy registry。
 	// 有効な plugin provider の登録は起動時だけ行い、enabled の変更には
 	// 再起動を要求する。
@@ -209,6 +231,33 @@ type Server struct {
 	// (outboundTransport)。初めて使うときに 1 度だけ作る (#3591)。
 	outboundTrOnce sync.Once
 	outboundTr     *http.Transport
+	// outboundRT は outboundTr に、プロキシが複数あれば送り直しを重ねたもの
+	// (outboundRoundTripper、#4291)。
+	outboundRTOnce sync.Once
+	outboundRT     http.RoundTripper
+	// outboundRoutesV は外向きの経路の並び (outboundRoutes)。proxies に workers
+	// があるとき (#4304) と、プロキシが 1 つ以上あるとき (#4358) に作る。外向きの
+	// Transport はすべて、これのプロキシの状態を共有する。outboundRelayV はその
+	// 中継 Worker (outboundRelay)。
+	outboundRoutesOnce sync.Once
+	outboundRoutesV    *safehttp.Routes
+	outboundRelayOnce  sync.Once
+	outboundRelayV     *safehttp.WorkersRelay
+	// outboundByPurpose は outboundRT に、数える層と用途の印を重ねたもの
+	// (outboundRoundTripperFor、#4303)。用途ごとに 1 つ作って使い回す。
+	outboundByPurposeOnce sync.Once
+	outboundByPurpose     map[safehttp.Purpose]http.RoundTripper
+	// outboundRequests は外向きの要求の件数 (#4303)。世代ごとに持ち、グローバルに
+	// しない。初めて使うときに作る (outboundRequestCounter)。
+	outboundRequestsOnce sync.Once
+	outboundRequests     *safehttp.RequestCounter
+	// outboundMeta は中継 Worker を管理者が止めたか (meta.workersRelayDisabled、
+	// #4358) を読むためのキャッシュ付きの meta。repository を組むときに入れる。
+	// 入る前 (nil) は止めていないとみなす。
+	outboundMeta *repository.CachedMetaRepository
+	// outboundRelayDisabled は outboundMeta から読んだ workersRelayDisabled の
+	// 写し (#4358)。中継 Worker が要求ごとに読む (workersRelayDisabled)。
+	outboundRelayDisabled relayDisabledFlag
 
 	// reactionFlushWorkerは全部の役割で回すリアクションのtickのloop。tickごとに
 	// metaから設定を読み直し、flushを積むのはqueue roleだけ(#3663)。field化は
@@ -660,7 +709,12 @@ func corsMiddleware() echo.MiddlewareFunc {
 // 出力先を引数に取るのはテストと共有するため。`gzipConfig` と同じ意図だが、
 // `RequestLoggerConfig` は `Output` を持たず `LogValuesFunc` の中で自分で書くので
 // writer を渡す形になる。
-func accessLogConfig(out io.Writer) echomw.RequestLoggerConfig {
+//
+// opts は `logging` の設定 (#3089)。`logging.access.statusClasses` で書く応答を絞り、
+// `logging.format: json` なら 1 行 1 件の JSON で書く。`logging.level` は見ない
+// (本家もアクセスログは level と別に statusClasses だけで決める)。
+func accessLogConfig(out io.Writer, opts *config.LoggingOptions) echomw.RequestLoggerConfig {
+	asJSON := opts.LogJSON()
 	return echomw.RequestLoggerConfig{
 		LogMethod:  true,
 		LogStatus:  true,
@@ -675,6 +729,12 @@ func accessLogConfig(out io.Writer) echomw.RequestLoggerConfig {
 		// `c.Request().RequestURI` を読んでも同じだが、フラグと使う値を対応させておく。
 		LogURI: true,
 		LogValuesFunc: func(_ *echo.Context, v echomw.RequestLoggerValues) error {
+			if !opts.AccessLogged(v.Status) {
+				return nil
+			}
+			if asJSON {
+				return writeJSONAccessLog(out, v)
+			}
 			// 旧 `LoggerWithConfig` の
 			// `${time_rfc3339} ${method} ${custom} ${status} ${latency_human}` と
 			// 同じ並び・同じ書式。**時刻は `v.StartTime` ではなく `time.Now()`** —
@@ -690,6 +750,64 @@ func accessLogConfig(out io.Writer) echomw.RequestLoggerConfig {
 			return err
 		},
 	}
+}
+
+// accessLogMiddleware writes the access log to out as cfg's `logging`
+// settings ask (#3089).
+//
+// 設定は accessLogConfig() に集約してテストと共有する (gzipConfig と同じ形)。
+//
+// **エラーを上位へ返さない。** 旧 `LoggerWithConfig` は名前付き戻り値が後続の
+// 代入で上書きされる副作用で handler のエラーを飲んでいた。
+// `RequestLoggerWithConfig` は `return err` するので、そのままだと外側の Sentry
+// middleware が 404 / 405 まで capture し始める — **未認証で誰でも叩ける経路**
+// なので、存在しないパスへ POST を投げるだけで quota を焼ける (`sampleRate` の
+// 既定は 1.0 で全部送る)。`HandleError: true` でレスポンスは確定させたうえで、
+// ここで握って旧挙動に揃える。**飲むこと自体の是非は別途** — 直すなら
+// Sentry 側を「5xx だけ capture」にするのが筋で、この移行の範囲ではない。
+func accessLogMiddleware(out io.Writer, cfg *config.Config) echo.MiddlewareFunc {
+	accessLog := echomw.RequestLoggerWithConfig(accessLogConfig(out, cfg.Logging))
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		logged := accessLog(next)
+		return func(c *echo.Context) error {
+			_ = logged(c)
+			return nil
+		}
+	}
+}
+
+// jsonAccessLog is one access log line in `logging.format: json`.
+//
+// 名前は本家の JSON のアクセスログ (JsonConsoleBackend) に合わせる。本家の route は
+// ルートの型 (`/notes/:id` の形) だが、Elythia はテキストの形式と同じく、秘密を
+// 伏せた URI を書く。
+type jsonAccessLog struct {
+	Type       string  `json:"type"`
+	Timestamp  string  `json:"timestamp"`
+	Method     string  `json:"method"`
+	URI        string  `json:"uri"`
+	StatusCode int     `json:"statusCode"`
+	DurationMs float64 `json:"durationMs"`
+}
+
+// jsonAccessLogTime is the form of JavaScript's toISOString, which upstream
+// uses (UTC, milliseconds).
+const jsonAccessLogTime = "2006-01-02T15:04:05.000Z"
+
+func writeJSONAccessLog(out io.Writer, v echomw.RequestLoggerValues) error {
+	line, err := json.Marshal(jsonAccessLog{
+		Type:       "access",
+		Timestamp:  time.Now().UTC().Format(jsonAccessLogTime),
+		Method:     v.Method,
+		URI:        redact.URI(v.URI),
+		StatusCode: v.Status,
+		DurationMs: float64(v.Latency.Microseconds()) / 1000,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(append(line, '\n'))
+	return err
 }
 
 // selfEncodedRoutes are the routes whose handlers negotiate Content-Encoding
@@ -872,24 +990,7 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 	// Recover に巻き戻し、5xx の最終整形は echo に任せる。
 	e.Use(mksentry.Middleware(cfg))
 	e.Use(echomw.RequestID())
-	// 設定は accessLogConfig() に集約してテストと共有する (gzipConfig と同じ形)。
-	//
-	// **エラーを上位へ返さない。** 旧 `LoggerWithConfig` は名前付き戻り値が後続の
-	// 代入で上書きされる副作用で handler のエラーを飲んでいた。
-	// `RequestLoggerWithConfig` は `return err` するので、そのままだと外側の Sentry
-	// middleware が 404 / 405 まで capture し始める — **未認証で誰でも叩ける経路**
-	// なので、存在しないパスへ POST を投げるだけで quota を焼ける (`sampleRate` の
-	// 既定は 1.0 で全部送る)。`HandleError: true` でレスポンスは確定させたうえで、
-	// ここで握って旧挙動に揃える。**飲むこと自体の是非は別途** — 直すなら
-	// Sentry 側を「5xx だけ capture」にするのが筋で、この移行の範囲ではない。
-	accessLog := echomw.RequestLoggerWithConfig(accessLogConfig(os.Stdout))
-	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
-		logged := accessLog(next)
-		return func(c *echo.Context) error {
-			_ = logged(c)
-			return nil
-		}
-	})
+	e.Use(accessLogMiddleware(os.Stdout, cfg))
 	// ここから内側では、GET のルートへ振り分けた HEAD を GET として見せる
 	// (#3925)。アクセスログより内側に置くので、ログには HEAD と出る。
 	e.Use(headRouting.presentAsGET)
@@ -897,7 +998,8 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 	// gzip response compression (#413 Phase 3 #12)。Misskey TS は nginx
 	// 前段で gzip するのが定石だが、mk-go は単体運用も想定するので app 側
 	// で提供する。設定は gzipConfig() と gzipMiddleware() に集約してテストと
-	// 共有。画像・動画・音声と 206 は圧縮しない (#3966)。
+	// 共有。画像・動画・音声 (SVG と ICO を除く) と 206 は圧縮しない
+	// (#3966, #4268)。
 	e.Use(gzipMiddleware())
 
 	// CachedUserRepository を一度だけ構築して auth middleware と
@@ -967,6 +1069,20 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 	queueServer := queue.NewServer(queueDriver)
 	queueScheduler := queue.NewScheduler(queueDriver)
 	queueInspector := queue.NewInspector(queueDriver)
+	// cron の job の実行を記録する (#3050)。cron と handler の登録より前に繋ぐ
+	// (プラグインの cron は下の setupPlugins で登録される)。
+	var cronRunStore *cronruns.Store
+	if redis != nil && redis.Default != nil {
+		cronRunStore = cronruns.NewStore(redis.Default, cfg.Redis.KeyPrefix())
+	}
+	cronRuns := queue.NewCronRuns(cronRunStore)
+	// リレーからの受信の記録 (#3059)。
+	var relayHealthStore *relayhealth.Store
+	if redis != nil && redis.Default != nil {
+		relayHealthStore = relayhealth.NewStore(redis.Default, cfg.Redis.KeyPrefix())
+	}
+	queueServer.SetCronRuns(cronRuns)
+	queueScheduler.SetCronRuns(cronRuns)
 
 	s := &Server{
 		echo:           e,
@@ -982,6 +1098,8 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 		queueServer:    queueServer,
 		queueScheduler: queueScheduler,
 		queueInspector: queueInspector,
+		cronRuns:       cronRuns,
+		cronRunStore:   cronRunStore,
 		queueMetrics:   newQueueMetrics(queueDriver),
 		noteDelivery:   notedelivery.NewForServer(cfg.URL),
 
@@ -1001,6 +1119,9 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 		passwordHasher:      passwordHasher,
 	}
 	s.noteEvents = noteevents.New(s.background)
+	// リレーからの受信の記録 (#3059)。上の一覧に並べると全行の桁揃えが変わるので分ける。
+	s.relayHealth = relayhealth.NewService(relayHealthStore, 0)
+	s.relayHealthStore = relayHealthStore
 	for _, fn := range beforeSetup {
 		fn(s)
 	}
@@ -1232,6 +1353,10 @@ func (s *Server) registerSchedulerJobs() {
 	}
 	if err != nil {
 		slog.Warn("scheduler prune failed", "err", err)
+	}
+	// 登録した cron の一覧を書き、外した cron の記録を消す (#3050)。
+	if err := s.cronRuns.Publish(context.Background()); err != nil {
+		slog.Warn("cron runs: publish schedules failed", "err", err)
 	}
 	if err := s.queueScheduler.Start(); err != nil {
 		slog.Warn("scheduler start failed", "err", err)

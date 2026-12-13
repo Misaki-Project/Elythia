@@ -245,6 +245,13 @@ type Meta struct {
 	// InboxSuspendedSoftware is the list of software whose activities the inbox
 	// refuses (Elythia 独自、#3362)。形は DeliverSuspendedSoftware と同じ。
 	InboxSuspendedSoftware datatypes.JSON `gorm:"column:inboxSuspendedSoftware;type:jsonb;default:'[]'" json:"inboxSuspendedSoftware"`
+	// InboundBlockedIPs is the addresses and CIDR ranges an inbox refuses
+	// deliveries from (Elythia specific, #4340).
+	InboundBlockedIPs StringArray `gorm:"column:inboundBlockedIps;type:varchar(64)[];default:'{}'" json:"inboundBlockedIps"`
+	// WorkersRelayDisabled reports that an administrator turned the relay
+	// Worker off from the admin page (Elythia specific, #4358). While true,
+	// outbound requests skip the relay and use the next route.
+	WorkersRelayDisabled bool `gorm:"column:workersRelayDisabled;not null;default:false" json:"workersRelayDisabled"`
 
 	// Relations
 	RootUser *User `gorm:"foreignKey:RootUserID" json:"rootUser,omitempty"`

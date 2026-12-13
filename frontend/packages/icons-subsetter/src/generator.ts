@@ -10,7 +10,7 @@ import { generateSubsettedFont } from './subsetter.js';
 const filesToScan: Record<string, string[]> = {
 	// Elythia: ビルドに取り込むサーバープラグインの frontend (`plugins/*/frontend`) も
 	// frontend のチャンクに入れる。入れないと、プラグインだけが使うアイコンは
-	// class に content が付かず、何も描かれない (#67)。
+	// class に content が付かず、何も描かれない (#4405)。
 	frontend: ['packages/frontend/src/**/*.{ts,vue}', '../plugins/*/frontend/**/*.{ts,vue}'],
 	//frontendShared: 'packages/frontend-shared/js/**/*.{ts}',  // 現時点では該当がないのでスキップ。ここをコメントアウトするときは、各フロントエンドにこのチャンクのCSSのimportを追加すること
 	frontendEmbed: ['packages/frontend-embed/src/**/*.{ts,vue}'],

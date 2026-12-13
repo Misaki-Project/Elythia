@@ -157,6 +157,7 @@ const mkGoRolePolicyKeys: string[] = [
 	'canRequestCustomEmojis',
 	'canUseEmojiAsAvatarDecoration',
 	'canSearchIpHistory',
+	'canEditNote',
 	'canDeleteAccount',
 	'canPurgeAccount',
 	'canUseChunkedUpload',

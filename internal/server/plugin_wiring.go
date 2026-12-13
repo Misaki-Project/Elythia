@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +23,7 @@ import (
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
 	coremodlog "github.com/elythia-network/elythia/internal/core/moderationlog"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
+	"github.com/elythia-network/elythia/internal/pluginjson"
 	"github.com/elythia-network/elythia/internal/pluginstore"
 	"github.com/elythia-network/elythia/internal/queue"
 	"github.com/elythia-network/elythia/internal/queue/driver"
@@ -93,6 +93,8 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 				slog.String("plugin", def.Name),
 				slog.String("pluginVersion", def.Version),
 			),
+			// **名前はここで固定する (#4398)。** 呼ばれたルートは、この名前で
+			// 呼び出し元のプラグインを確かめる。
 			api:    &pluginAPI{echo: s.echo, userRepo: s.userRepo, host: requestHostFor(s.config.URL), name: def.Name},
 			config: pluginConfig(settings),
 			// **名前はここで固定する (#3468)。** 他のプラグインのアカウントを
@@ -271,6 +273,13 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 				return fmt.Errorf("plugin %q: 通知の handler の登録に失敗しました: %w", def.Name, err)
 			}
 		}
+		// 通報のイベントの handler (#3182) も同じく queue ロールでだけ登録する。
+		// 積むのはどのロールでも行う (router の pluginabuse.Dispatcher)。
+		if def.AbuseReports != nil && s.role.RunsQueue() {
+			if err := s.registerPluginAbuseReports(def, pctx); err != nil {
+				return fmt.Errorf("plugin %q: 通報のイベントの handler の登録に失敗しました: %w", def.Name, err)
+			}
+		}
 
 		// schema も出す。プラグインのデータがどこにあるかを、運営者が
 		// ログだけで辿れるようにする (消したあとの残存データの説明に要る)。
@@ -303,6 +312,7 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 			"secrets", len(def.Secrets),
 			"jobs", def.Jobs != nil && s.role.RunsQueue(),
 			"notifications", def.Notifications != nil && s.role.RunsQueue(),
+			"abuseReports", def.AbuseReports != nil && s.role.RunsQueue(),
 			"noteDelivery", def.NoteDelivery != nil,
 			"noteEvents", def.NoteEvents != nil,
 			"migrations", len(def.Migrations),
@@ -972,36 +982,13 @@ type pluginRequest struct {
 }
 
 func (r *pluginRequest) Context() context.Context { return r.c.Request().Context() }
+func (r *pluginRequest) Bind(v any) error         { return json.NewDecoder(r.c.Request().Body).Decode(v) }
 
-// InternalCaller reports the plugin that dispatched this request in-process.
-func (r *pluginRequest) InternalCaller() (string, bool) {
-	return middleware.InternalCaller(r.c.Request().Context())
-}
-func (r *pluginRequest) Bind(v any) error { return json.NewDecoder(r.c.Request().Body).Decode(v) }
-
-// BindStrict decodes exactly one JSON value from the request body.
-//
-// **空 body は成功にしない。** 「JSON 値を 1 つ要求する」ルートで値が無いのは
-// 失敗であって、既定値を通す取引ではない — 必須項目を落としたリクエストが 200
-// になってしまう。未知のフィールド / 2 つ目の値 / 壊れた JSON と同じくエラー
-// にして、プラグインが 400 に写せるようにする (plugintest も同じ形)。
+// BindStrict decodes exactly one JSON value from the request body, rejecting
+// unknown fields and trailing values. The top-level access token "i" is
+// ignored. The rules live in pluginjson.DecodeStrict, shared with plugintest.
 func (r *pluginRequest) BindStrict(v any) error {
-	dec := json.NewDecoder(r.c.Request().Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		if err == io.EOF {
-			return errors.New("リクエストボディが空です")
-		}
-		return err
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return fmt.Errorf("trailing JSON value")
-		}
-		return err
-	}
-	return nil
+	return pluginjson.DecodeStrict(r.c.Request().Body, v)
 }
 func (r *pluginRequest) Param(name string) string { return r.c.Param(name) }
 func (r *pluginRequest) Query(name string) string { return r.c.QueryParam(name) }
@@ -1056,6 +1043,14 @@ func (r *pluginRequest) CheckedRolePolicies(keys ...string) (map[string]any, err
 
 var _ plugin.CheckedRolePolicyRequest = (*pluginRequest)(nil)
 
+// InternalCaller returns the name of the plugin that called this route
+// in-process. ok is false for requests from the network.
+func (r *pluginRequest) InternalCaller() (string, bool) {
+	return middleware.InternalCaller(r.Context())
+}
+
+var _ plugin.InternalCallerRequest = (*pluginRequest)(nil)
+
 func projectCheckedRolePolicies(policies map[string]any, keys ...string) map[string]any {
 	projected := make(map[string]any, len(keys))
 	for _, key := range keys {
@@ -1072,8 +1067,7 @@ type pluginAPI struct {
 	echo     *echo.Echo
 	userRepo repository.UserRepository
 	host     string
-	// name は呼び出し元のプラグイン名。内部呼び出しの印に載せ、呼ばれた側の
-	// plugin.InternalCaller で読めるようにする。
+	// name は呼び出し元のプラグインの名前。本体が使う口では空。
 	name string
 }
 
@@ -1130,6 +1124,7 @@ func (c *pluginCaller) Call(ctx context.Context, endpoint string, params any) (j
 	// **ただしこの IP は実在しない。** そのままだと利用者の `user_ip` に
 	// `127.0.0.1` が入って関連アカウント検索の材料が汚れ、レート制限の
 	// IP バケットも全利用者で共有される。印を付けて両方から外す。
+	// 印には呼び出し元のプラグインの名前も載せる (#4398)。
 	req = middleware.MarkInternalCallFrom(req, c.api.name)
 
 	if c.userID != "" {
@@ -1243,8 +1238,9 @@ func (j *pluginJobs) Handle(name string, h plugin.JobHandler) {
 		j.err = fmt.Errorf("ジョブ %q を登録できません (queue server が未配線です)", name)
 		return
 	}
-	// **`_` で始まる名前は本体の予約 (#3369)。** `_peer` と `_notification` は、
-	// 本体が同じプラグインの peer と通知の handler を登録する種別と同じになり、
+	// **`_` で始まる名前は本体の予約 (#3369)。** `_peer`・`_notification`・
+	// `_abuseReport` (#3182) は、本体が同じプラグインの peer・通知・通報の
+	// イベントの handler を登録する種別と同じになり、
 	// queue の登録が同じ種別の 2 回目で panic して組み立てが落ちる。積む側
 	// (EnqueuePlugin) と同じ規則で、プラグインの誤りとしてエラーで返す。
 	if !queue.ValidPluginJobName(name) {

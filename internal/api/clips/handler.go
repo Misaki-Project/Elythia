@@ -270,6 +270,22 @@ func (h *Handler) Show(c *echo.Context) error {
 	return c.JSON(http.StatusOK, h.clipToMap(cl, user))
 }
 
+// ShowForVisitor returns what clips/show returns to a signed-out visitor, and
+// false whenever clips/show would answer with an error instead.
+//
+// クリップのページの HTML に埋める中身 (misskey_clientCtx、#4271) はこれだけを
+// 通す。clips/show と同じく service の Show で公開かどうかを判定してから包む。
+func (h *Handler) ShowForVisitor(clipID string) (map[string]any, bool) {
+	if clipID == "" {
+		return nil, false
+	}
+	cl, err := h.svc.Show("", clipID)
+	if err != nil {
+		return nil, false
+	}
+	return h.clipToMap(cl, nil), true
+}
+
 // UpdateRequest is the request body for clips/update.
 type UpdateRequest struct {
 	ClipID string `json:"clipId"`
@@ -413,6 +429,10 @@ func (h *Handler) AddNote(c *echo.Context) error {
 	// AddNote が FK 相当のエラーで NO_SUCH_NOTE を返す。
 	if h.queryService != nil {
 		if _, verr := h.queryService.RequireVisible(user, req.NoteID); verr != nil {
+			// 退会したローカルの利用者のノートは、無いノートと同じに扱う (#4385)。
+			if errors.Is(verr, corenote.ErrNoteAuthorDeleted) {
+				return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_NOTE", "No such note.", "fc8c0b49-c7a3-4664-a0a6-b418d386bb8b"))
+			}
 			h.materializeIfMissing(req.NoteID, verr)
 		}
 	}
@@ -538,6 +558,9 @@ func (h *Handler) Notes(c *echo.Context) error {
 		return apierr.JSONInternalError(c)
 	}
 	notes = notesfilter.ApplyBlockedHosts(notes, blockedHosts)
+	// 退会したローカルの利用者のノート (#3207 で行もノートも残る) は出さない。
+	// 物理削除なら clip_note ごと消えていた行なので、閲覧者を問わず落とす。
+	notes = notesfilter.ApplyDeletedLocalAuthors(notes)
 	notes = notesfilter.ApplyHardMute(h.userRepo, user, notes, h.idGen)
 	entities := h.entityPacker.PackNotes(c.Request().Context(), notes, h.idGen, h.instanceLookup(), h.emojiLookup(), h.reactionReader())
 	h.fieldRes.Apply(entities, user)

@@ -25,6 +25,8 @@ import (
 	"github.com/elythia-network/elythia/internal/cli/cliflag"
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/core/cache"
+	"github.com/elythia-network/elythia/internal/logsetup"
+	"github.com/elythia-network/elythia/internal/maintenance"
 	"github.com/elythia-network/elythia/internal/maintmode"
 )
 
@@ -90,6 +92,9 @@ type env struct {
 	// maintenance reads the maintenance state from Redis (#3463). nil State
 	// means none is active.
 	maintenance func(*config.Config) (*maintmode.State, error)
+	// cherrypick inspects whether the database came from CherryPick (#4247).
+	// nil skips the check.
+	cherrypick func(*config.Config) (maintenance.CherryPickReport, error)
 }
 
 func defaultEnv() env {
@@ -113,7 +118,14 @@ func defaultEnv() env {
 		coreDir:     CoreDir,
 		localDir:    LocalDir,
 		maintenance: readMaintenance,
+		cherrypick:  inspectCherryPick,
 	}
+}
+
+// inspectCherryPick connects to the database of cfg and runs
+// maintenance.InspectCherryPickBeforeMigrate (#4247).
+func inspectCherryPick(cfg *config.Config) (maintenance.CherryPickReport, error) {
+	return maintenance.InspectCherryPickDSN(cfg.DSN(), time.Now(), maintenance.InspectCherryPickBeforeMigrate)
 }
 
 // readMaintenance opens the default Redis of cfg and reads the maintenance
@@ -143,6 +155,8 @@ func run(e env, flagOut io.Writer, args []string) int {
 		"without running any migration. The version must be a migration of that track")
 	maintenanceOp := fs.String("maintenance-op", "", "run even though a maintenance is active, "+
 		"if this is its opId (elythia maintenance status shows it)")
+	allowCherryPick := fs.Bool("allow-cherrypick", false, "migrate up a database that came from CherryPick "+
+		"4.18.0-beta.1 even though `elythia cherrypick check` reports items that need action")
 	if code, ok := cliflag.Parse(fs, args); !ok {
 		return code
 	}
@@ -179,6 +193,10 @@ func run(e env, flagOut io.Writer, args []string) int {
 		logger.Error("failed to load config", "error", err)
 		return 1
 	}
+	// 設定を読めたら、logging の設定でロガーを作り直す (#3089)。
+	logger = logsetup.New(e.stdout, cfg.Logging)
+	e.setLogger(logger)
+	logsetup.WarnUnsupported(logger, cfg.Logging)
 
 	if code := e.checkMaintenance(logger, cfg, *maintenanceOp); code != 0 {
 		return code
@@ -186,6 +204,14 @@ func run(e env, flagOut io.Writer, args []string) int {
 
 	if set["force"] {
 		return e.forceTrack(logger, cfg, *track, forceVersion)
+	}
+
+	var cherryPick maintenance.CherryPickReport
+	if *direction == "up" {
+		var code int
+		if cherryPick, code = e.checkCherryPick(logger, cfg, *allowCherryPick); code != 0 {
+			return code
+		}
 	}
 
 	tracks := []string{*track}
@@ -200,6 +226,41 @@ func run(e env, flagOut io.Writer, args []string) int {
 			// migration を重ねると、失敗の原因が 2 か所に散る。
 			return code
 		}
+	}
+	if *direction == "up" {
+		return e.markCherryPickAfterUp(logger, cfg, cherryPick)
+	}
+	return 0
+}
+
+// markCherryPickAfterUp marks a CherryPick database that needed nothing as
+// converted after its first migrate up, by inspecting it again.
+//
+// elythia serve は変換済みの印が無い CherryPick の DB では起動しない。要対応が無い
+// DB では convert を流さないので、初めての migrate up の後に印を付けないと、その
+// 次の migrate up まで起動できない。印を付けるのは Elythia が流した後だけ
+// (InspectCherryPickBeforeMigrate が Migrated を見る) なので、流し終えてから確かめ
+// 直す。要対応が無い DB は、初めの 1 回だけここで数え直す。
+func (e env) markCherryPickAfterUp(logger *slog.Logger, cfg *config.Config, before maintenance.CherryPickReport) int {
+	if e.cherrypick == nil || before.Status != maintenance.CherryPickSupported || before.Converted ||
+		before.Migrated || before.Unprocessed() > 0 {
+		return 0
+	}
+	r, err := e.cherrypick(cfg)
+	if err != nil {
+		// migration は流し終えているので、失敗にはしない。印が付かないだけで、
+		// 次の migrate up で数え直して付く。それまでは serve が DB を開いたときの
+		// 確認で起動を拒む (印が無い CherryPick の DB は変換前と区別できない) ので、
+		// その旨を出す。exit 1 にしても、compose では本体が起動しないのは同じ。
+		logger.Warn("migrations are applied, but the CherryPick database could not be marked as converted; "+
+			"`elythia serve` refuses to start until it is. Run `elythia migrate` again to mark it",
+			"error", err)
+		return 0
+	}
+	if !r.Converted {
+		logger.Warn("this database came from CherryPick and was not marked as converted; "+
+			"run `elythia cherrypick check` and `elythia cherrypick convert` before starting Elythia",
+			"kindsNeedingAction", r.Unprocessed())
 	}
 	return 0
 }
@@ -234,6 +295,66 @@ func (e env) checkMaintenance(logger *slog.Logger, cfg *config.Config, opID stri
 		"Run it again after `elythia maintenance exit`, or pass -maintenance-op <opId> to run it during the maintenance",
 		"opId", st.OpID, "phase", st.Phase)
 	return ExitMaintenance
+}
+
+// checkCherryPick refuses to migrate up a database that came from CherryPick
+// until "elythia cherrypick convert" has finished, while `elythia cherrypick
+// check` reports something. allow lets items that need action through, never
+// an unsupported version. It returns 0 to go on, or 1.
+//
+// convert は migrate up の後に流すので、最初の 1 回は -allow-cherrypick で通し、
+// その後の (起動のたびの) migrate up は convert が済むまで止める。
+//
+// CherryPick の DB はそのまま up が通って起動するが、承認待ちの利用者がサインイン
+// できるようになるなど、制限が黙って外れる (#4246)。起動の前に気付けるのはここだけ。
+// 見るのは convert が済むまで (InspectCherryPickBeforeMigrate)。
+// down と -force は止めない (戻す操作を妨げない)。
+//
+// **対応していない版は allow でも通さない。** 一度流すと Elythia が本家の記録を
+// 足し、以後は版を見分けられなくなる (convert が対応していない版に当たる)。版を
+// 確かめられなかったとき (CherryPickStatusError) も同じ理由で通さない。allow で
+// 飛ばせるのは、件数を数えるところの失敗 (大きな DB での時間切れなど) だけ。
+func (e env) checkCherryPick(logger *slog.Logger, cfg *config.Config, allow bool) (maintenance.CherryPickReport, int) {
+	if e.cherrypick == nil {
+		return maintenance.CherryPickReport{}, 0
+	}
+	r, err := e.cherrypick(cfg)
+	if err != nil {
+		var statusErr *maintenance.CherryPickStatusError
+		if allow && !errors.As(err, &statusErr) {
+			if hint := cfg.DBStartupOptionsHint(err); hint != "" {
+				logger.Warn("could not check whether the database came from CherryPick; migrating because of -allow-cherrypick", "error", err, "hint", hint)
+				return maintenance.CherryPickReport{}, 0
+			}
+			logger.Warn("could not check whether the database came from CherryPick; migrating because of -allow-cherrypick", "error", err)
+			return maintenance.CherryPickReport{}, 0
+		}
+		logDBError(logger, cfg, "failed to check whether the database came from CherryPick", err)
+		return r, 1
+	}
+	if r.Converted || r.Status == maintenance.NotCherryPick || r.Unprocessed() == 0 {
+		return r, 0
+	}
+	if r.Status == maintenance.CherryPickUnsupported {
+		logger.Error("this database came from a CherryPick version Elythia does not support; refusing to migrate",
+			"supportedVersion", maintenance.CherryPickVersion, "reason", r.Reason)
+		return r, 1
+	}
+	attrs := []any{"supportedVersion", maintenance.CherryPickVersion, "kindsNeedingAction", r.Unprocessed()}
+	if allow {
+		logger.Warn("this database came from CherryPick and needs action; migrating because of -allow-cherrypick", attrs...)
+		return r, 0
+	}
+	if r.Migrated {
+		// 一度 -allow-cherrypick で流した後。次にすることは convert。
+		logger.Error("this database came from CherryPick and needs action before Elythia serves it; "+
+			"run `elythia cherrypick convert` (see `elythia cherrypick check` for what)", attrs...)
+		return r, 1
+	}
+	logger.Error("this database came from CherryPick and needs action before Elythia serves it; "+
+		"run `elythia cherrypick check` to see what, then `elythia migrate -allow-cherrypick` and "+
+		"`elythia cherrypick convert`", attrs...)
+	return r, 1
 }
 
 // validateFlags returns a message for an invalid flag combination, or "".
@@ -512,14 +633,19 @@ func upVersions(dir string) ([]uint, error) {
 }
 
 // logDBError logs a DB error, adding the TLS remediation hint when the
-// failure was a certificate verification error, or the connect timeout hint
-// when the server did not answer within db.extra.connectionTimeoutMillis.
+// failure was a certificate verification error, the connect timeout hint
+// when the server did not answer within db.extra.connectionTimeoutMillis, or
+// the startup options hint when a pooler rejected "-c jit=off".
 func logDBError(logger *slog.Logger, cfg *config.Config, msg string, err error) {
 	if hint := cfg.DBTLSErrorHint(err); hint != "" {
 		logger.Error(msg, "error", err, "hint", hint)
 		return
 	}
 	if hint := cfg.DBConnectTimeoutHint(err); hint != "" {
+		logger.Error(msg, "error", err, "hint", hint)
+		return
+	}
+	if hint := cfg.DBStartupOptionsHint(err); hint != "" {
 		logger.Error(msg, "error", err, "hint", hint)
 		return
 	}

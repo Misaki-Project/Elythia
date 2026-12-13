@@ -4,7 +4,7 @@
  */
 
 // サーバープラグインのノートのヘッダーのバッジと、投稿フォームの指定の要約の
-// 公開面 (#67)。
+// 公開面 (#4405)。
 
 import { readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';

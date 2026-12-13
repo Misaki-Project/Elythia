@@ -197,8 +197,11 @@ test('OGP mode keeps the host URL card and waits for an explicit Fx action', asy
 	await register();
 	const view = coordinate();
 	const manual = await view.findByRole('button', { name: 'FxTwitter' });
-	const nativeTweet = view.container.querySelector<HTMLIFrameElement>('iframe[src^="https://platform.twitter.com/embed/index.html"]');
-	expect(nativeTweet?.src).toContain('id=1234567890');
+	// 本体の URL のカードは、プレビューの取得が済んでからツイートを開く (上流 2.4.0)。
+	await waitFor(() => {
+		const nativeTweet = view.container.querySelector<HTMLIFrameElement>('iframe[src^="https://platform.twitter.com/embed/index.html"]');
+		expect(nativeTweet?.src).toContain('id=1234567890');
+	});
 	expect(api.mock.calls.filter(call => call[0].endsWith('/preview'))).toHaveLength(0);
 	await fireEvent.click(manual);
 	await waitFor(() => expect(api.mock.calls.filter(call => call[0].endsWith('/preview'))).toHaveLength(1));

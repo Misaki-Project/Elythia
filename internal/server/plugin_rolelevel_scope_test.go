@@ -34,7 +34,9 @@ func TestRoleLevelXPAppTokenPolicy(t *testing.T) {
 		{"other role-level route", "POST", "/role-level/admin/roles/update", `{}`, []string{permissions.WriteRoleLevelExperience}, true, false, 403},
 		{"public plugin route still rejects app", "POST", "/role-level/users/show", `{}`, []string{permissions.WriteRoleLevelExperience}, true, false, 403},
 		{"other plugin", "POST", "/genshin/admin/change-exp", `{}`, []string{permissions.WriteRoleLevelExperience}, true, false, 403},
-		{"strict body still rejects i", "POST", "/role-level/admin/change-exp", `{"i":"not-a-credential"}`, []string{permissions.WriteRoleLevelExperience}, true, false, 400},
+		// 上流の BindStrict は、frontend が本文に載せる "i" を読み飛ばす (2.4.0)。
+		// 本文の "i" は資格として扱わず、認可はヘッダーのトークンだけで決まる。
+		{"strict body ignores i", "POST", "/role-level/admin/change-exp", `{"i":"not-a-credential"}`, []string{permissions.WriteRoleLevelExperience}, true, false, 200},
 		{"native moderator unchanged", "POST", "/role-level/admin/change-exp", `{}`, nil, true, true, 200},
 		{"native normal account denied", "POST", "/role-level/admin/change-exp", `{}`, nil, false, true, 403},
 	} {

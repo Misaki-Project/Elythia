@@ -88,6 +88,14 @@ var metaHostColumns = []HostColumn{
 	// 連合のルール (#3090) の条件。meta の *Hosts と同じく後方一致のパターンで、
 	// 保存時に正規化している。
 	{Table: "federation_rule", KeysetColumn: "id", Column: "hosts"},
+	// 連合の配送元の IP (#4339)。値は署名を確かめた actor の `user.host` の写しで
+	// (backfill を済ませた環境では正規化済み)、最後に見てから 90 日で消える。主キーが
+	// (host, ip) なので host だけではページ送りの鍵にならない。古い表記の行が残っても
+	// 90 日で消える。
+	{Table: "federation_inbound_ip", KeysetColumn: "host", Column: "host"},
+	// 連合の失敗の記録 (#4419)。値は記録した時点で正規化したホストで、古い表記の行が
+	// 残っても 7 日で消える。
+	{Table: "federation_error", KeysetColumn: "id", Column: "host"},
 }
 
 // HostBackfillResult reports the outcome of one keyset batch.

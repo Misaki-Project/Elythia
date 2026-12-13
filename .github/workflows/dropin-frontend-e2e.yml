@@ -58,7 +58,7 @@ jobs:
           package_json_file: frontend/package.json
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: frontend/.node-version
 
@@ -69,7 +69,7 @@ jobs:
       # pluginbuild の生成物 (server-plugins.generated.ts) は追跡していない (#3379)
       # ので、frontend をビルドする前に書き出す。
       - name: Set up Go (pluginbuild)
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
@@ -91,7 +91,7 @@ jobs:
         # 内の同 image pull は docker daemon の cache hit で 0s で済む方が
         # 確実。playwright.yml (#816) と同じ判断。2 image を順次 pull。
         run: |
-          docker pull misskey/misskey:2026.11.0
+          docker pull misskey/misskey:2026.12.0
           docker pull cypress/included:15.11.0
 
       - name: Run dropin frontend e2e

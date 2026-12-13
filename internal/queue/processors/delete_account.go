@@ -17,6 +17,10 @@ import (
 // flags. For a non-soft (local) deletion it then physically removes the user
 // row so the account fully disappears; for a soft (remote) deletion the row is
 // kept as a tombstone to prevent resurrection on re-federation (#2230).
+//
+// A local deletion that preserves the account (canPurgeAccount=false, #3207)
+// keeps the user's notes, pages and drive files as well as the user row, and
+// only revokes credentials and removes the follow graph.
 type DeleteAccountProcessor struct {
 	noteRepo      repository.NoteRepository
 	driveFileRepo repository.DriveFileRepository
@@ -44,10 +48,11 @@ type DeleteAccountProcessor struct {
 	driveObjects DriveFileObjectDeleter
 }
 
-// DriveFileObjectDeleter removes the stored objects of one drive file without
-// deleting its row. *drive.Service satisfies it (DeleteFileObjects).
+// DriveFileObjectDeleter removes the stored objects of drive files without
+// deleting their rows, returning the error of each file at the same index.
+// *drive.Service satisfies it (DeleteFilesObjects).
 type DriveFileObjectDeleter interface {
-	DeleteFileObjects(f *model.DriveFile) error
+	DeleteFilesObjects(files []*model.DriveFile) []error
 }
 
 // SetDriveFileObjectDeleter wires what deletes the stored objects of the
@@ -88,14 +93,21 @@ func (p *DeleteAccountProcessor) deleteDriveFiles(ctx context.Context, userID st
 		}
 		ids := make([]string, 0, len(files))
 		queued := false
-		for _, f := range files {
+		// 戻した写しの表と移す処理の lock は、バッチごとにまとめて引く (#4267)。
+		errs := p.driveObjects.DeleteFilesObjects(files)
+		if len(errs) != len(files) {
+			// 実装の契約違反。行はこのまま消し、合わない分の失敗は記録できないことだけを残す。
+			slog.Warn("delete-account: the drive object deleter returned errors for another number of files",
+				"userId", userID, "files", len(files), "errors", len(errs))
+		}
+		for i, f := range files {
 			// オブジェクトストレージの実体は削除のジョブに積む (ローカルはその場で消し、
 			// リンク行は何もしない)。待つのは、積んだバッチの後だけにする。移行の実行中に
 			// ローカルの行の写しを消すジョブ (deleteMigrationCopies) は数えない。
 			queued = queued || (!f.StoredInternal && !f.IsLink)
-			if err := p.driveObjects.DeleteFileObjects(f); err != nil {
+			if i < len(errs) && errs[i] != nil {
 				slog.Warn("delete-account: drive object delete failed (the object may be orphaned)",
-					"userId", userID, "fileId", f.ID, "err", err)
+					"userId", userID, "fileId", f.ID, "err", errs[i])
 			}
 			ids = append(ids, f.ID)
 		}
@@ -248,6 +260,58 @@ func (p *DeleteAccountProcessor) Handle(ctx context.Context, t driver.Task) erro
 		p.invalidateWebhooks()
 	}
 
+	// **アカウントを残す退会では、ノート・ページ・ドライブを消さない** (#3207)。
+	// canPurgeAccount=false は DB から物理削除せずに残すための指定で、残した
+	// ノート・ページ・ギャラリーの投稿はモデレーター以外には見せない (#4385。経路ごとの
+	// 扱いは docs/design/account-deletion-policies.md)。
+	// フォロー関係は配送を止めるために消す。ドライブのファイルは今の URL のまま
+	// 残る (オブジェクトの移動は別の作業)。
+	if payload.Soft || !payload.PreserveAccount {
+		if err := p.deleteContent(ctx, payload); err != nil {
+			return err
+		}
+	}
+
+	if p.followingRepo != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		deleted, err := p.followingRepo.DeleteAllByUser(payload.UserID)
+		if err != nil {
+			slog.Error("delete-account: following purge failed",
+				"userId", payload.UserID, "err", err)
+			return err
+		}
+		if deleted > 0 {
+			slog.Info("delete-account: following rows deleted",
+				"userId", payload.UserID, "count", deleted)
+		}
+	}
+
+	// #2230: local user (Soft=false) は user 行を物理削除する。FK ON DELETE CASCADE で
+	// profile / keypair / 残りの従属行も消えるため、論理削除フラグだけ立った「凍結状態の
+	// tombstone」が残らずアカウントが完全に消える。remote user (Soft=true) は再連合での
+	// 復活を防ぐため行を残す (upstream DeleteAccountProcessorService の soft 分岐と同じ)。
+	if !payload.Soft && !payload.PreserveAccount && p.userRepo != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := p.userRepo.HardDeleteUser(payload.UserID); err != nil {
+			slog.Error("delete-account: user row purge failed",
+				"userId", payload.UserID, "err", err)
+			return err
+		}
+		// sw_subscription は user 行の CASCADE で消えるので、購読キャッシュも捨てる。
+		p.invalidatePushSubscriptions(ctx, payload.UserID)
+		p.invalidateWebhooks()
+		slog.Info("delete-account: user row deleted", "userId", payload.UserID)
+	}
+	return nil
+}
+
+// deleteContent deletes the user's notes, pages and drive files, and tells the
+// NoteDelivery plugins to forget the user's notes once the notes are gone.
+func (p *DeleteAccountProcessor) deleteContent(ctx context.Context, payload queue.DeleteAccountPayload) error {
 	if err := p.deleteNotes(ctx, payload.UserID); err != nil {
 		return err
 	}
@@ -280,43 +344,6 @@ func (p *DeleteAccountProcessor) Handle(ctx context.Context, t driver.Task) erro
 			slog.Info("delete-account: drive files deleted",
 				"userId", payload.UserID, "count", deleted)
 		}
-	}
-
-	if p.followingRepo != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		deleted, err := p.followingRepo.DeleteAllByUser(payload.UserID)
-		if err != nil {
-			slog.Error("delete-account: following purge failed",
-				"userId", payload.UserID, "err", err)
-			return err
-		}
-		if deleted > 0 {
-			slog.Info("delete-account: following rows deleted",
-				"userId", payload.UserID, "count", deleted)
-		}
-	}
-
-	// #2230: local user (Soft=false) は user 行を物理削除する。FK ON DELETE CASCADE で
-	// profile / keypair / 残りの従属行も消えるため、論理削除フラグだけ立った「凍結状態の
-	// tombstone」が残らずアカウントが完全に消える。remote user (Soft=true) は再連合での
-	// 復活を防ぐため行を残す (upstream DeleteAccountProcessorService の soft 分岐と同じ)。
-	// canPurgeAccount=false の enqueue (PreserveAccount=true) も Soft=true と同じく
-	// user 行を残す。cleanup (note / drive / following) は payload の値に関わらず常に回る。
-	if !payload.Soft && !payload.PreserveAccount && p.userRepo != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := p.userRepo.HardDeleteUser(payload.UserID); err != nil {
-			slog.Error("delete-account: user row purge failed",
-				"userId", payload.UserID, "err", err)
-			return err
-		}
-		// sw_subscription は user 行の CASCADE で消えるので、購読キャッシュも捨てる。
-		p.invalidatePushSubscriptions(ctx, payload.UserID)
-		p.invalidateWebhooks()
-		slog.Info("delete-account: user row deleted", "userId", payload.UserID)
 	}
 	return nil
 }

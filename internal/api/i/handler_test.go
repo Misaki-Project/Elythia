@@ -2764,18 +2764,20 @@ func TestMe_UnreadFieldsDefaults(t *testing.T) {
 	assert.Equal(t, false, resp["hasUnreadSpecifiedNotes"])
 }
 
-// stubUnreadSource is a minimal AntennaUnread / ChannelUnreadSource stub.
+// stubUnreadSource is a minimal AntennaUnreadSource stub.
 type stubUnreadSource struct{ has bool }
 
 func (s *stubUnreadSource) HasAnyByUser(_ string) (bool, error) { return s.has, nil }
 
-func TestMe_UnreadAntennaAndChannel_Populated(t *testing.T) {
+// TestMe_UnreadAntenna_PopulatedAndChannelAlwaysFalse checks that
+// hasUnreadAntenna comes from the antenna unread rows while hasUnreadChannel
+// stays false, as upstream always returns (#4328).
+func TestMe_UnreadAntenna_PopulatedAndChannelAlwaysFalse(t *testing.T) {
 	h, userRepo, _, _ := newTestHandler(t)
 	h.SetAntennaUnreadRepo(&stubUnreadSource{has: true})
-	h.SetChannelUnreadRepo(&stubUnreadSource{has: true})
 	resp := runMe(t, h, userRepo, "u1")
 	assert.Equal(t, true, resp["hasUnreadAntenna"])
-	assert.Equal(t, true, resp["hasUnreadChannel"])
+	assert.Equal(t, false, resp["hasUnreadChannel"])
 }
 
 func TestMe_HasUnreadSpecifiedNotes_Populated(t *testing.T) {
@@ -3113,7 +3115,7 @@ func (s *stubUnreadFlags) ReadMeUnreadFlags(userID string) (repository.MeUnreadF
 	return s.flags, s.err
 }
 
-// With a MeUnreadFlagsReader wired, the four yes/no unread fields come from
+// With a MeUnreadFlagsReader wired, the three yes/no unread fields come from
 // its single read (not from the per-table repositories, whose answers here
 // are the opposite), and each is still written only when its repository is
 // wired (#3608).
@@ -3126,7 +3128,6 @@ func TestMe_UnreadFlagsReader(t *testing.T) {
 		h.SetFollowRequestRepo(frRepo)
 		h.SetChatRepo(&stubChatRepo{n: 1})
 		h.SetAntennaUnreadRepo(&stubUnreadSource{has: true})
-		h.SetChannelUnreadRepo(&stubUnreadSource{has: true})
 	}
 
 	t.Run("fields come from the reader", func(t *testing.T) {
@@ -3135,7 +3136,6 @@ func TestMe_UnreadFlagsReader(t *testing.T) {
 			{HasPendingReceivedFollowRequest: true},
 			{HasUnreadChatMessages: true},
 			{HasUnreadAntenna: true},
-			{HasUnreadChannel: true},
 		} {
 			h, userRepo, _, _ := newTestHandler(t)
 			wireAll(h)
@@ -3146,14 +3146,14 @@ func TestMe_UnreadFlagsReader(t *testing.T) {
 			assert.Equal(t, flags.HasPendingReceivedFollowRequest, resp["hasPendingReceivedFollowRequest"], "%+v", flags)
 			assert.Equal(t, flags.HasUnreadChatMessages, resp["hasUnreadChatMessages"], "%+v", flags)
 			assert.Equal(t, flags.HasUnreadAntenna, resp["hasUnreadAntenna"], "%+v", flags)
-			assert.Equal(t, flags.HasUnreadChannel, resp["hasUnreadChannel"], "%+v", flags)
+			assert.Equal(t, false, resp["hasUnreadChannel"], "%+v", flags)
 		}
 	})
 
 	t.Run("unwired repositories keep their field false", func(t *testing.T) {
 		all := repository.MeUnreadFlags{
 			HasPendingReceivedFollowRequest: true, HasUnreadChatMessages: true,
-			HasUnreadAntenna: true, HasUnreadChannel: true,
+			HasUnreadAntenna: true,
 		}
 		for _, wire := range []struct {
 			name string
@@ -3163,13 +3163,12 @@ func TestMe_UnreadFlagsReader(t *testing.T) {
 			{"follow request", func(h *Handler) { h.SetFollowRequestRepo(testutil.NewMockFollowRequestRepository()) }, "hasPendingReceivedFollowRequest"},
 			{"chat", func(h *Handler) { h.SetChatRepo(&stubChatRepo{}) }, "hasUnreadChatMessages"},
 			{"antenna", func(h *Handler) { h.SetAntennaUnreadRepo(&stubUnreadSource{}) }, "hasUnreadAntenna"},
-			{"channel", func(h *Handler) { h.SetChannelUnreadRepo(&stubUnreadSource{}) }, "hasUnreadChannel"},
 		} {
 			h, userRepo, _, _ := newTestHandler(t)
 			wire.set(h)
 			h.SetMeUnreadFlagsReader(&stubUnreadFlags{flags: all})
 			resp := runMe(t, h, userRepo, "u1")
-			for _, k := range []string{"hasPendingReceivedFollowRequest", "hasUnreadChatMessages", "hasUnreadAntenna", "hasUnreadChannel"} {
+			for _, k := range []string{"hasPendingReceivedFollowRequest", "hasUnreadChatMessages", "hasUnreadAntenna"} {
 				assert.Equal(t, k == wire.key, resp[k], "%s wired: %s", wire.name, k)
 			}
 		}
@@ -3179,7 +3178,7 @@ func TestMe_UnreadFlagsReader(t *testing.T) {
 		h, userRepo, _, _ := newTestHandler(t)
 		wireAll(h)
 		h.SetMeUnreadFlagsReader(&stubUnreadFlags{
-			flags: repository.MeUnreadFlags{HasPendingReceivedFollowRequest: true, HasUnreadChannel: true},
+			flags: repository.MeUnreadFlags{HasPendingReceivedFollowRequest: true, HasUnreadAntenna: true},
 			err:   errors.New("db down"),
 		})
 		resp := runMe(t, h, userRepo, "u1")
@@ -3249,6 +3248,39 @@ func TestMe_UnreadSpecifiedNotesFromReader(t *testing.T) {
 				assert.Equal(t, float64(2), resp["unreadNotificationsCount"])
 				assert.Equal(t, true, resp["hasUnreadMentions"])
 			}
+		})
+	}
+}
+
+// A profile field name holds up to 256 characters and a value up to 1500,
+// counted in code points; longer ones are INVALID_PARAM and nothing is saved.
+func TestUpdate_FieldLengthLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		field, val  string
+		wantSuccess bool
+	}{
+		{"at the limits", strings.Repeat("あ", model.ProfileFieldNameMaxLength), strings.Repeat("あ", model.ProfileFieldValueMaxLength), true},
+		{"a long name", strings.Repeat("a", model.ProfileFieldNameMaxLength+1), "v", false},
+		{"a long value", "n", strings.Repeat("a", model.ProfileFieldValueMaxLength+1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, repo, _, _ := newTestHandler(t)
+			user := &model.User{ID: "user1", Username: "user1", AvatarDecorations: datatypes.JSON([]byte("[]"))}
+			repo.Users["user1"] = user
+			repo.Profiles["user1"] = &model.UserProfile{UserID: "user1", Fields: datatypes.JSON([]byte("[]"))}
+			body, err := json.Marshal(map[string]any{"fields": []map[string]string{{"name": tc.field, "value": tc.val}}})
+			require.NoError(t, err)
+
+			rec := post(h.Update, string(body), user)
+			if tc.wantSuccess {
+				assert.Equal(t, http.StatusOK, rec.Code)
+				assert.Contains(t, string(repo.Profiles["user1"].Fields), tc.val)
+				return
+			}
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), "INVALID_PARAM")
+			assert.JSONEq(t, `[]`, string(repo.Profiles["user1"].Fields))
 		})
 	}
 }

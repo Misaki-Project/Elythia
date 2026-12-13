@@ -795,11 +795,56 @@ func (h *Handler) Show(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil || req.NoteID == "" {
 		return apierr.JSONInvalidParam(c)
 	}
-
-	viewer := middleware.GetUser(c)
-	n, err := h.lookupForShow(req.NoteID)
-	if err != nil {
+	packed, refusal := h.show(c.Request().Context(), middleware.GetUser(c), req.NoteID)
+	switch refusal {
+	case showNoSuchNote:
 		return apierr.JSONNoSuchNote(c)
+	case showRestrictedByUser:
+		return c.JSON(http.StatusBadRequest, apierr.Error("CONTENT_RESTRICTED_BY_USER", "This content is not available because the author requires sign-in to view it.", "fbcc002d-37d9-4944-a6b0-d9e29f2d33ab"))
+	case showRestrictedByServer:
+		return c.JSON(http.StatusBadRequest, apierr.Error("CONTENT_RESTRICTED_BY_SERVER", "This content is not available for visitors on this server.", "145f88d2-b03d-4087-8143-a78928883c4b"))
+	}
+	return c.JSON(http.StatusOK, packed)
+}
+
+// showRefusal is the reason notes/show declines to return a note.
+type showRefusal int
+
+const (
+	showOK showRefusal = iota
+	showNoSuchNote
+	showRestrictedByUser
+	showRestrictedByServer
+)
+
+// ShowForVisitor returns what notes/show returns to a signed-out visitor, and
+// false whenever notes/show would answer with an error instead.
+//
+// ノートのページの HTML に埋める中身 (misskey_clientCtx、#4271) はこれだけを通す。
+// HTML の側で別に組み立てると、未ログインに伏せる規則 (公開範囲、作者の設定、
+// ピン留め、プラグインの条件) に後から入る修正が HTML だけ取り残され、本文が
+// HTML から読めてしまう。
+func (h *Handler) ShowForVisitor(ctx context.Context, noteID string) (entity.NoteEntity, bool) {
+	if noteID == "" {
+		return entity.NoteEntity{}, false
+	}
+	packed, refusal := h.show(ctx, nil, noteID)
+	return packed, refusal == showOK
+}
+
+// show is notes/show without the HTTP layer. Show and ShowForVisitor share it
+// so that the page HTML embeds exactly the API response.
+func (h *Handler) show(ctx context.Context, viewer *model.User, noteID string) (entity.NoteEntity, showRefusal) {
+	n, err := h.lookupForShow(noteID)
+	if err != nil {
+		return entity.NoteEntity{}, showNoSuchNote
+	}
+	// 退会したローカルの利用者のノートは、モデレーター以外には無いものとして
+	// 扱う (#3207 で行もノートも残る)。凍結した利用者のノートは本家と同じく
+	// ID を知っていれば返すので、凍結の判定ではなく退会の判定で見る。
+	viewerIsMod := h.viewerIsModerator(viewer)
+	if !viewerIsMod && notesfilter.IsDeletedLocalAuthor(n.User) {
+		return entity.NoteEntity{}, showNoSuchNote
 	}
 
 	// 未ログイン閲覧の制限 (upstream notes/show.ts:69-79, #1538)。
@@ -809,14 +854,14 @@ func (h *Handler) Show(c *echo.Context) error {
 	// ログイン済み viewer には一切適用しない。
 	if viewer == nil {
 		if n.User != nil && n.User.RequireSigninToViewContents {
-			return c.JSON(http.StatusBadRequest, apierr.Error("CONTENT_RESTRICTED_BY_USER", "This content is not available because the author requires sign-in to view it.", "fbcc002d-37d9-4944-a6b0-d9e29f2d33ab"))
+			return entity.NoteEntity{}, showRestrictedByUser
 		}
 		if v := h.ugcVisibilityNow(); v == "none" || (v == "local" && n.UserHost != nil) {
-			return c.JSON(http.StatusBadRequest, apierr.Error("CONTENT_RESTRICTED_BY_SERVER", "This content is not available for visitors on this server.", "145f88d2-b03d-4087-8143-a78928883c4b"))
+			return entity.NoteEntity{}, showRestrictedByServer
 		}
 	}
 
-	packed := h.entityPacker.PackNoteWithInstance(c.Request().Context(), n, h.idGen, h.instanceLookup(), h.emojiLookup(), h.reactionReader())
+	packed := h.entityPacker.PackNoteWithInstance(ctx, n, h.idGen, h.instanceLookup(), h.emojiLookup(), h.reactionReader())
 	s := []entity.NoteEntity{packed}
 	h.fieldResolver().Apply(s, viewer)
 	if h.isCurrentlyPinned(n) {
@@ -835,10 +880,19 @@ func (h *Handler) Show(c *echo.Context) error {
 	// プラグインの条件で自分のホストに見せないノートは、ログインしていない閲覧者には
 	// 本文を伏せる (#4203)。見られない公開範囲のノートと同じ形 (200 + isHidden) に
 	// するので、本家のクライアントはそのまま表示できる。
-	if viewer == nil && n.UserHost == nil && h.noteDelivery.HiddenFromVisitors(c.Request().Context(), []string{n.ID})[n.ID] {
+	if viewer == nil && n.UserHost == nil && h.noteDelivery.HiddenFromVisitors(ctx, []string{n.ID})[n.ID] {
 		entity.HideNoteEntity(&s[0])
 	}
-	return c.JSON(http.StatusOK, s[0])
+	if !viewerIsMod {
+		notehide.HideDeletedLocalEmbeds(n, &s[0])
+	}
+	return s[0], showOK
+}
+
+// viewerIsModerator reports whether viewer may read notes of local users who
+// deleted their account. Anonymous viewers and an unwired checker are not.
+func (h *Handler) viewerIsModerator(viewer *model.User) bool {
+	return viewer != nil && h.moderatorChecker != nil && h.moderatorChecker.IsModerator(viewer.ID)
 }
 
 func (h *Handler) isCurrentlyPinned(n *model.Note) bool {
@@ -1071,7 +1125,10 @@ func (h *Handler) newMuteBlockFilterWith(viewer *model.User, rel *requestRelatio
 		// 同じく viewer 不問で常に除外する (#1783。children/replies/renotes/mentions/
 		// search-by-tag/featured の post-fetch 経路で漏れていた)。blockedHosts が
 		// 空 (metaRepo 未配線) なら ApplyBlockedHosts は no-op。
-		for _, n := range notesfilter.ApplyBlockedHosts(notesfilter.ApplySuspended(kept), blocked) {
+		// ApplySuspended は退会したローカルの利用者のノートも落とす (#4385)。
+		// 凍結と同じく、一覧ではモデレーターにも出さない。
+		kept = notesfilter.ApplyBlockedHosts(notesfilter.ApplySuspended(kept), blocked)
+		for _, n := range kept {
 			passed[n.ID] = struct{}{}
 		}
 		return keepPassed(notes, passed), nil
@@ -1362,6 +1419,18 @@ func (h *Handler) Conversation(c *echo.Context) error {
 	if h.visitorHidesAll(viewer) {
 		return c.JSON(http.StatusOK, []any{})
 	}
+	viewerIsMod := h.viewerIsModerator(viewer)
+	// 起点が退会したローカルの利用者のノートなら、無いノートと同じに扱う (#4385)。
+	// 200 で返すと、ノートが残っていることが分かる。
+	if !viewerIsMod {
+		start, ferr := h.noteRepo.FindByIDWithUser(req.NoteID)
+		if ferr != nil && !repository.IsNotFound(ferr) {
+			return apierr.JSONInternalError(c)
+		}
+		if start != nil && notesfilter.IsDeletedLocalAuthor(start.User) {
+			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_NOTE", "No such note.", "e1035875-9551-45ec-afa8-1ded1fcb53c8"))
+		}
+	}
 	notes, err := h.queryService.Conversation(viewer, req.NoteID, limit, int(req.Offset))
 	if err != nil {
 		// **DB 障害を not-found に丸めない** (#2799)。`Conversation` は #2799 で
@@ -1375,8 +1444,11 @@ func (h *Handler) Conversation(c *echo.Context) error {
 	// 非可視 note を hideNote stub する (upstream packMany(_, me) の hideNote 挙動、
 	// #1948-17)。note ID で突合する。
 	hidden := make(map[string]struct{})
+	byID := make(map[string]*model.Note, len(notes))
 	for _, n := range notes {
-		if !h.queryService.CanSee(viewer, n) {
+		byID[n.ID] = n
+		// 祖先は会話の形を保つため落とさず、退会した利用者のものは本文を伏せる。
+		if !h.queryService.CanSee(viewer, n) || (!viewerIsMod && notesfilter.IsDeletedLocalAuthor(n.User)) {
 			hidden[n.ID] = struct{}{}
 		}
 	}
@@ -1385,6 +1457,15 @@ func (h *Handler) Conversation(c *echo.Context) error {
 		for i := range packed {
 			if _, ok := hidden[packed[i].ID]; ok {
 				entity.HideNoteEntity(&packed[i])
+			}
+		}
+	}
+	// 祖先の返信先・引用元に、退会したローカルの利用者のノートが埋め込まれる
+	// ことがある。notes/show と同じく本文を伏せる (#4385)。
+	if !viewerIsMod {
+		for i := range packed {
+			if n, ok := byID[packed[i].ID]; ok {
+				notehide.HideDeletedLocalEmbeds(n, &packed[i])
 			}
 		}
 	}
@@ -1431,6 +1512,9 @@ func (h *Handler) BulkShow(c *echo.Context) error {
 			return c.JSON(http.StatusOK, []any{})
 		}
 		notes = h.queryService.FilterVisible(viewer, notes)
+		if !h.viewerIsModerator(viewer) {
+			notes = notesfilter.ApplyDeletedLocalAuthors(notes)
+		}
 		// mk-go 独自の noteIds 経路にも、一覧側と同じ ugcVisibilityForVisitor の
 		// 方針を掛ける (upstream には該当する経路が無い)。
 		notes = h.filterVisitorUGC(viewer, notes)

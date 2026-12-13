@@ -36,7 +36,7 @@ jobs:
       matrix:
         include:
           - target: misskey
-            image: misskey/misskey:2026.11.0
+            image: misskey/misskey:2026.12.0
           - target: mastodon
             image: ghcr.io/mastodon/mastodon:v4.7.2
     name: ${{ matrix.target }}

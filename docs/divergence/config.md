@@ -18,12 +18,18 @@
 | `db.maxOpenConns` ほか pool tuning / `redis*.poolSize` | Go 固有 |
 | `db.extra.sslmode` / `db.extra.sslrootcert` | DB 接続の TLS を libpq の語彙で指定する。upstream は `db.extra` を node-postgres の pool へ素通しするので `ssl` の object に任意の TLS オプション (PEM の `ca` など) を書けるが、pgx は CA をファイルパスでしか受けないため別キーにした (docs/configuration.md「DB 接続の TLS」) |
 | `db.extra.connectionTimeoutMillis` の範囲と既定 | キーと単位は upstream (node-postgres の pool option) と同じ。**区切る範囲と既定が違う**。Elythia が区切るのは接続の確立だけで、upstream (pg-pool) が同じ値で区切る pool の空き待ちは区切らない。upstream は 1 回の接続全体をミリ秒で、Elythia はアドレスごとに秒へ切り上げた `connect_timeout` で区切る。既定は upstream が待ち続ける、Elythia は 10 秒 (#3632、docs/configuration.md「DB への接続を待つ上限」) |
+| `db.jit` | **Elythia独自**。既定でElythiaの接続のJITを切る(接続の開始時に`options=-c jit=off`を送る)。upstreamは何も送らない。JITのコンパイルが問い合わせより長くかかるため(#4327、docs/configuration.md「PostgreSQLのJIT」)。PgBouncerなどを挟む構成では、TS版から上げると起動で止まりうる。`true`にすると送らない |
 | `redis*.path` | ioredis 互換の UDS alias。同じ config を TS/mk で共有する drop-in 切替のため |
 | `bcryptCost` | account password のハッシュ強度 (既定 10、範囲 4-31)。upstream は全経路 cost 8 固定で設定不可 |
 | `crossOriginOpenerPolicy` | `Cross-Origin-Opener-Policy` の値 (既定 `off`)。upstream はテスト専用の cross-origin-isolation モードでしか出さない |
+| `proxies` | 外向きHTTPのプロキシを複数書き、止まったものを30秒避けて次を使う (#4291)。upstreamの`proxy`は1つだけで、止まると外向きの通信がすべて止まる。`proxy`はupstreamと同じ意味のまま残し、両方あれば`proxies`を使う。全部止まっても直接はつながない (docs/configuration.md) |
+| `workersRelay` | Cloudflare Workersで動かす中継を、`proxies`の経路の1つにする (#4304)。upstreamに無い。`proxies`に`workers`と書いたときだけ使い、既定では配送だけに使い、`proxies`の位置の順に試す。`preferFor`に挙げた用途は、中継を先に試す (#4413)。直接はつながない (docs/configuration.md) |
 | `MK_*` 環境変数オーバーライド | upstream に同等機構なし |
+| `logging.access` を書かないとき | **アクセスログを全部書く** (#3089)。upstream は書かないと何も書かない。Elythia は前から全部の要求を書いていたので、合わせると設定を書いていないインスタンスで急に消える。書いたときの `statusClasses` の意味は upstream と同じ |
+| `logging.domains` の名前 | **ロガーの名前は、ログを書いた Go のパッケージから決まる** (#4371)。`activitypub`、`queue.processors`、`db` (GORM) のような名前で、upstream のドメイン名 (`core.boot`、`queue.deliver` など) とは一致しない。一致の規則 (最も長く一致した名前を使う) と値の検査は upstream と同じ。詳細は [configuration.md](../configuration.md#ロギング) |
+| `logging.format: json` の形 | **キーと形が upstream と違う** (#3089)。一般のログは Go の `log/slog` の JSON (`time` / `level` は大文字 / `msg` / 属性は平ら)、upstream は `timestamp` / `level` は小文字 / `message` / `attributes` の入れ子。アクセスログは名前を upstream に合わせたが、`route` の代わりに秘密を伏せた `uri` を書き、`responseSizeBytes` などのプロセスの情報は書かない。詳細は [configuration.md](../configuration.md#ロギング) |
 
-逆方向 (upstream にあって Elythia に無い): `threadPoolSize`、`logging.format` / `logging.level` / `logging.domains` / `logging.access` (2026.7.0 のログ基盤刷新分。`logging.sql.*` は Elythia にもある)、`sentryForBackend.disabledIntegrations`。
+逆方向 (upstream にあって Elythia に無い): `threadPoolSize`、`logging.access.bodies` (2026.7.0 のログ基盤刷新分。`logging.level` / `logging.format` / `logging.access.statusClasses` は #3089 で、`logging.domains` は #4371 で足した。`bodies` は書かれていれば起動時に警告する)、`sentryForBackend.disabledIntegrations`。
 
 ## 4-1. WebSocket streaming チャンネル
 
@@ -116,7 +122,7 @@ cron の多重実行防止は **job option ではなく mkq の job ID 設計**�
 
 `relationship` は #2403 まで `deliver` に相乗りしていたが、専用 queue に分離した。大量 follow (アカウント移行 / import) が `deliver` の worker を占有して AP 配信そのものを詰まらせ、片方を絞るともう片方も絞られる状態だったため。worker 数は 4 で、upstream の 16 とは違う。relationship job は DB bound (following 行 + カウンタ + stream publish) で外向き HTTP は `deliver` へ再 enqueue されるだけなので、`db.maxOpenConns` (既定 25) を HTTP 経路と共有する以上 16 を割くと Web 側のテールレイテンシに響く。`relationshipJobConcurrency` / `relationshipJobPerSec` はこの分離で初めて実効を持つようになった (それ以前は config として読むだけの no-op)。
 
-`objectStorage` の worker 数だけは upstream の 16 に対し Elythia は 4。実体削除は S3 への I/O 待ちが主で 1 worker あたりの効率が良く、一括削除の並列度を job 数で稼ぐ設計でもないため、`deliver` と同じ理由 (worker 数 ≒ Redis 接続数) で抑えている。
+`objectStorage` の worker 数だけは upstream の 16 に対し Elythia は 4。実体削除は S3 への I/O 待ちが主で 1 worker あたりの効率が良く、一括削除の並列度を job 数で稼ぐ設計でもないため、`deliver` と同じ理由 (全 worker が忙しいときの Redis 接続数が worker 数に比例する) で抑えている。
 
 **流量の上限 (`<queue>JobPerSec`) は、設定しなければ設けない (#4141)。** 本家は設定が無くても上限を設ける (2026.10.1 の `QueueProcessorService.ts`)。
 
@@ -148,6 +154,7 @@ Elythia は、値が設定されて 0 より大きいときだけ上限を設け
 
 - **読む側 (2.1.0 から)**: 以前の形に加えて、data の `{"type": …, "bodyJson": <payload の JSON>}` と、本文の 3 つの形 — オブジェクトの `body` (そのまま埋め込んだもの)、`bodyEscaped` (`<` などをエスケープしたオブジェクト。読むときに戻す)、文字列の `bodyText` — を読む (`internal/queue/driver/mkqdriver/payload.go`、`internal/queue/activity_body.go`)
 - **書く側 (2.1.0 の次の版から)**: `internal/queue/driver/job_payload_format.go` の定数 `CompactJobPayloads` が `true` なので、新しい形で積む (`false` に戻すと以前の形で積む)。payload は、オブジェクトか配列で、詰まっていて (トークンの間に空白が無い)、HTML の文字 (`<` `>` `&`、U+2028 / U+2029) を生で含まず、入れ子が 72 段以内で、正しい UTF-8 の JSON のときだけ `bodyJson` に埋め込み、それ以外は以前の base64 の形で包む。本文は、上の条件 (入れ子は 64 段以内) を満たせば `body`、生の HTML の文字を含むがエスケープすれば戻せれば `bodyEscaped`、どちらでもなく正しい UTF-8 なら `bodyText`、それ以外 (不正な UTF-8 など) は以前の base64 の `body`。`bodyEscaped` と `bodyText` は base64 より大きくなるなら使わない。data の大きさは、配送で本文の約 1.07 倍、受信で約 1.27〜1.35 倍 (署名のヘッダーを含む。HTML ばかりの本文では約 1.64 倍) になる (2.8KB の本文で測った値。#3614 の測定)
+- **積むときと読むときに本文を検査し直さない (#4274)**: 配送と受信の payload は、mkq (v1.6.0 から) が `json.Marshal` を通さずに data へ継ぎ足す (`framedPayload.MarshalJobData`。書くバイト列は `json.Marshal` と同じ)。読むときは、data の `bodyJson` と、payload の本文 (`body` か `bodyEscaped` のオブジェクト) がどちらも最後の欄にあるので、引用符と括弧の対応だけを見て切り出し、それ以外の欄だけを encoding/json で読む (`driver.SplitTrailingField`)。本文は積む前に投稿ごとに 1 度検査している。途中で切れた payload や本文の後ろに別の欄が続く payload は、今までどおり encoding/json で読む (切れたものは decode の失敗になり、配送しない)。対応が取れていて文法だけが壊れた本文は、検査されずにそのまま送られる。Redis に書ける者は正しい形のジョブも積めるので、守りの範囲は変わらない。受信の本文は `NormalizeActivity` が必ず読むので、壊れていればそこで落ちる。data そのものが読めないジョブ (途中で切れたものなど) は、worker が handler に渡さずに、再試行せずに 1 回で失敗にし (何度読んでも読めないため。#4407 より前は attempts を使い切るまで再試行していた。`failedReason` は `mkqdriver: rebuild job <id>: unmarshal data: …: mkq: unrecoverable error (skip retry)`)、管理画面の一覧では、その 1 件のためにページ全体を落とさず、中身を出さずに `unreadable job data (<バイト数> bytes)` と出す (以前は mkq の一覧がページごと失敗した。中身を出さないのは、伏せる処理が payload の一番上の欄しか見ず、中の秘密の欄が出うるため)
 - 読む側を先に出したのは、**書く側を有効にした版から 1 つ前の版 (2.1.0) へは戻せる**ようにするため。#3614 より前の版は新しい形を読めない
 - **upstream の worker とは元から job を共有できない**。upstream の deliver の data は `{user, content, to, isSharedInbox, …}`、inbox は `{activity, signature}` で、Elythia の `{type, body}` とは別物 (#3614 の前から)。drop-in で TS 版から引き継いだ Redis に残った job は Elythia の task type を持たないので、Elythia は処理者の無い job として再試行せずに failed にする (これも #3614 の前から同じ)
 

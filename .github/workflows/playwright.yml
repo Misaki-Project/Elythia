@@ -133,7 +133,7 @@ jobs:
             "test_target": "playwright-ts-test",
             "down_target": "playwright-ts-down",
             "compose_args": "-f tests/playwright/compose.yml -f tests/playwright/compose.ts.yml",
-            "prepull": "docker pull misskey/misskey:2026.11.0",
+            "prepull": "docker pull misskey/misskey:2026.12.0",
             "timeout_minutes": 45,
             "continue_on_error": true
           }'
@@ -279,7 +279,7 @@ jobs:
 
       - name: Set up Node.js
         if: matrix.backend == 'mk-go' && steps.cache-misskey.outputs.cache-hit != 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: frontend/.node-version
 
@@ -287,7 +287,7 @@ jobs:
       # ので、frontend をビルドする前に書き出す。
       - name: Set up Go (pluginbuild)
         if: matrix.backend == 'mk-go' && steps.cache-misskey.outputs.cache-hit != 'true'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
@@ -440,7 +440,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 

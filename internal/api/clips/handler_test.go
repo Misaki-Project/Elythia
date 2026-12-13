@@ -184,6 +184,29 @@ func TestShow_AnonymousPrivateHidden(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "NO_SUCH_CLIP")
 }
 
+// ShowForVisitor is what the clip page embeds (#4271): the public clip as an
+// anonymous clips/show returns it, and nothing for a private or missing clip.
+func TestShowForVisitor(t *testing.T) {
+	h, repo, _, _ := newHandler(t)
+	repo.Clips["pub"] = &model.Clip{ID: "pub", UserID: "alice", Name: "public", IsPublic: true}
+	repo.Clips["priv"] = &model.Clip{ID: "priv", UserID: "alice", Name: "private", IsPublic: false}
+
+	got, ok := h.ShowForVisitor("pub")
+	require.True(t, ok)
+	c, rec := newReq(t, `{"clipId":"pub"}`)
+	require.NoError(t, h.Show(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	raw, err := json.Marshal(got)
+	require.NoError(t, err)
+	assert.JSONEq(t, rec.Body.String(), string(raw), "the same as an anonymous clips/show")
+
+	for _, id := range []string{"priv", "missing", ""} {
+		got, ok := h.ShowForVisitor(id)
+		assert.False(t, ok, id)
+		assert.Nil(t, got, id)
+	}
+}
+
 // --- Update ----------------------------------------------------------------
 
 func TestUpdate_Success(t *testing.T) {
@@ -830,4 +853,18 @@ func TestNotes_RepoError(t *testing.T) {
 	setUser(c, "alice")
 	require.NoError(t, h.Notes(c))
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+// Adding a note kept after its local author deleted their account answers as
+// for a missing note and writes nothing (#4385).
+func TestAddNote_DeletedLocalAuthor(t *testing.T) {
+	h, repo, noteRepo, notes := newHandler(t)
+	repo.Clips["c1"] = &model.Clip{ID: "c1", UserID: "alice"}
+	notes.Notes["n1"] = &model.Note{ID: "n1", UserID: "gone", Visibility: model.NoteVisibilityPublic, User: &model.User{ID: "gone", IsDeleted: true}}
+	c, rec := newReq(t, `{"clipId":"c1","noteId":"n1"}`)
+	setUser(c, "alice")
+	require.NoError(t, h.AddNote(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "fc8c0b49-c7a3-4664-a0a6-b418d386bb8b")
+	assert.Empty(t, noteRepo.Entries)
 }

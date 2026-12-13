@@ -1,11 +1,11 @@
 module github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/blezek/tga v0.0.0-20150626111426-80720cbc1017
 	github.com/elythia-network/elythia v0.0.0
-	github.com/elythia-network/mfm v0.1.0
+	github.com/elythia-network/mfm v0.1.3
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/kovidgoyal/imaging v1.8.21
 	golang.org/x/image v0.45.0
@@ -19,8 +19,8 @@ require (
 	github.com/kovidgoyal/go-parallel v1.1.1 // indirect
 	github.com/kovidgoyal/go-shm v1.0.0 // indirect
 	github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )
 
 replace github.com/elythia-network/elythia => ../..

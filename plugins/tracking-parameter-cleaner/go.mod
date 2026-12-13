@@ -1,6 +1,6 @@
 module github.com/Misaki-Project/Elythia/plugins/tracking-parameter-cleaner
 
-go 1.27.4
+go 1.27.5
 
 require github.com/elythia-network/elythia v0.0.0
 

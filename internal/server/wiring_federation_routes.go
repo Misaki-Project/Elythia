@@ -15,6 +15,8 @@ import (
 	"github.com/elythia-network/elythia/internal/api/wellknown"
 	"github.com/elythia-network/elythia/internal/core/chart/charthook"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
+	"github.com/elythia-network/elythia/internal/core/inboundipblock"
 	coreinstance "github.com/elythia-network/elythia/internal/core/instance"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/entity"
@@ -23,6 +25,7 @@ import (
 	"github.com/elythia-network/elythia/internal/misc/vary"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/safehttp"
 	"github.com/elythia-network/elythia/internal/server/middleware"
 	"github.com/elythia-network/elythia/internal/stream"
 	"github.com/labstack/echo/v5"
@@ -69,6 +72,7 @@ type federationRoutesDeps struct {
 	federationResolver      *corefederation.Resolver
 	federationProcessor     *corefederation.Processor
 	sigCapBuffer            *coreinstance.CapabilityBuffer
+	fedErrBuffer            *federrlog.Buffer
 	rateLimiter             *middleware.RateLimiter
 	setupDetector           *meta.SetupDetector
 	adRepo                  repository.AdRepository
@@ -79,6 +83,7 @@ type federationRoutesDeps struct {
 	wellknownHandler        *wellknown.Handler
 	nodeinfoHandler         *nodeinfo.Handler
 	federationHandler       *federation.Handler
+	pageClientCtx           ssrClientCtx
 }
 
 // wireFederationRoutes registers the routes outside /api that other servers
@@ -126,6 +131,7 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 	federationResolver := d.federationResolver
 	federationProcessor := d.federationProcessor
 	sigCapBuffer := d.sigCapBuffer
+	fedErrBuffer := d.fedErrBuffer
 	rateLimiter := d.rateLimiter
 	setupDetector := d.setupDetector
 	adRepo := d.adRepo
@@ -136,6 +142,7 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 	wellknownHandler := d.wellknownHandler
 	nodeinfoHandler := d.nodeinfoHandler
 	federationHandler := d.federationHandler
+	pageClientCtx := d.pageClientCtx
 
 	// ActivityPub resource endpoints
 	// ap/show は、instance actor に見せなかった投稿を照会した人の鍵で取り直す (#3915)。
@@ -155,6 +162,8 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 		}
 		return m.AllowExternalApRedirect
 	}, s.config.URL)
+	// ap/show は凍結・退会した利用者を users/show と同じくモデレーターにだけ見せる。
+	apHandler.SetModeratorChecker(roleService)
 	// FEP-521a Multikey 対応で actor JSON に assertionMethod[] を expose する
 	// ため Ed25519 keypair repo を wire (#1067 / #1069)。
 	apHandler.SetKeypairExtraRepo(keypairExtraRepo)
@@ -209,6 +218,7 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 		},
 		entityPacker,   // #3796: SSR の OGP 画像のファイルを包む
 		s.noteDelivery, // #4199: 配送先を絞ったノートは OGP を出さない
+		pageClientCtx,  // #4271: 未ログインの API と同じ中身を HTML に埋める
 	)
 	s.echo.GET("/notes/:id", func(c *echo.Context) error {
 		// 同一 URL が Accept 次第で HTML / AP JSON / 302 を返すので、HTML 変種
@@ -328,7 +338,7 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 		oauth.NewRedisStore(s.redis.Default),
 		&http.Client{
 			Timeout:   10 * time.Second,
-			Transport: oauthDiscoveryTransport(s.config.AllowedPrivateNetworks, s.config.TestMode, s.outboundOpts()...),
+			Transport: s.countAs(safehttp.PurposeOther, s.withProxyFailover(oauthDiscoveryTransport(s.config.AllowedPrivateNetworks, s.config.TestMode, s.outboundOpts()...))),
 		},
 		userRepo,
 		accessTokenRepo,
@@ -396,7 +406,11 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 	inboxHandler.SetNoteRepo(noteRepo)
 	inboxHandler.SetInstanceTracker(instanceService)
 	inboxHandler.SetSignatureCapabilityRecorder(sigCapBuffer)
+	// 受付で断った受信を、連合の失敗として残す (#4419)。
+	inboxHandler.SetFederationErrorRecorder(fedErrBuffer)
 	inboxHandler.SetChartHook(chartHooks)
+	// 管理者が指定した IP からの受信を、本文を読む前に断る (#4340)。
+	inboxHandler.SetInboundIPBlocker(inboundipblock.NewChecker(metaRepo))
 	// inbox の 64KB body limit は global pre-auth な middleware.BodyLimitByPath で適用する
 	// (#1958 / #2075)。route-level に置くと global な auth.Authenticate の token 抽出 read が
 	// 先に走って bypass されるため、ここでは limit を付けない。

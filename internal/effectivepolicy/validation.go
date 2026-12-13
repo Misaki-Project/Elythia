@@ -113,6 +113,10 @@ var defaults = map[string]any{
 	// `admin/get-user-ips` は requireAdmin なので、既定では同じ「管理者のみ」に
 	// なる。モデレーターへ開きたい運営者だけがロールで true にする。
 	"canSearchIpHistory": false,
+	// 自分のノートを編集できるか (#4319、mk-go独自)。既定はtrue。編集した
+	// ノートには編集日時が付いて「編集済み」と出るので、既定で開いても
+	// 読む側に気付かれないまま書き換わることはない。止めたい運営者がroleでfalseにする。
+	"canEditNote": true,
 	// optOutNotificationTypesはmk-go独自 (#2898)。ロール単位で受け取らない通知
 	// タイプを列挙する。型ごとにcanReceiveXxxを増やす形にすると、固有通知を
 	// 足すたびにpolicyが増えるので1キーにまとめている。
@@ -243,8 +247,8 @@ func ValidatePolicyValue(key string, value any) bool {
 	// `uploadableFileTypes` の編集 UI は `MkTextarea` を `split('\n')` する
 	// だけなので、**末尾で Enter を押す / 欄を空にするだけ**で `[""]` が飛ぶ。
 	// 受け側の `aggregateStringSetUnion` は元から「trim して空は読み飛ばす」
-	// fail-soft なので、書き込み時に拒否するのは**今まで通っていた入力を
-	// 落とす回帰**になる。
+	// ので、書き込み時に拒否するのは**今まで通っていた入力を落とす回帰**になる。
+	// 読み飛ばした結果が 0 件なら空の一覧 (本家と同じく全部拒否) になる。
 	if _, isStrings := native.([]string); isStrings {
 		return stringSliceValue(value)
 	}

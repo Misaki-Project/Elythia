@@ -95,6 +95,13 @@ type ChatRepository interface {
 	ListInvitationsByUser(userID string, ignored bool, sinceID, untilID string, limit int) ([]*model.ChatRoomInvitation, error)
 	ListInvitationsByRoom(roomID, sinceID, untilID string, limit int) ([]*model.ChatRoomInvitation, error)
 
+	// CountRemoteRoomsByOwnerSince counts the remote room copies (uri set)
+	// owned by ownerID whose id is greater than sinceID.
+	CountRemoteRoomsByOwnerSince(ownerID, sinceID string) (int64, error)
+	// CountInvitationsByRoomOwnerSince counts the invitations to rooms owned
+	// by ownerID whose id is greater than sinceID.
+	CountInvitationsByRoomOwnerSince(ownerID, sinceID string) (int64, error)
+
 	// UpdateDeliveryStatus sets the AP delivery flags on a chat message.
 	UpdateDeliveryStatus(messageID string, delivering, failed bool) error
 
@@ -564,7 +571,9 @@ func (r *chatRepository) FindInvitationByID(id string) (*model.ChatRoomInvitatio
 func (r *chatRepository) CountUnread(userID string) (int64, error) {
 	var count int64
 	if err := r.db.Model(&model.ChatMessage{}).
-		Where(`"toUserId" = ? AND NOT ("reads" @> ARRAY[?]::varchar[])`, userID, userID).
+		// 読み手は"toUserId"なので、述語を行の列だけで書く。000156の部分indexと
+		// 同じ式にしないと、plannerはそのindexを使えない(#4329)。
+		Where(`"toUserId" = ? AND NOT ("reads" @> ARRAY["toUserId"]::varchar[])`, userID).
 		Count(&count).Error; err != nil {
 		return 0, err
 	}
@@ -670,6 +679,27 @@ func (r *chatRepository) ListInvitationsByRoom(roomID, sinceID, untilID string, 
 		return nil, err
 	}
 	return rows, nil
+}
+
+func (r *chatRepository) CountRemoteRoomsByOwnerSince(ownerID, sinceID string) (int64, error) {
+	var count int64
+	if err := r.db.Model(&model.ChatRoom{}).
+		Where(`"ownerId" = ? AND "uri" IS NOT NULL AND "id" > ?`, ownerID, sinceID).
+		Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+func (r *chatRepository) CountInvitationsByRoomOwnerSince(ownerID, sinceID string) (int64, error) {
+	var count int64
+	if err := r.db.Model(&model.ChatRoomInvitation{}).
+		Joins(`JOIN "chat_room" ON "chat_room"."id" = "chat_room_invitation"."roomId"`).
+		Where(`"chat_room"."ownerId" = ? AND "chat_room_invitation"."id" > ?`, ownerID, sinceID).
+		Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 func (r *chatRepository) UpdateDeliveryStatus(messageID string, delivering, failed bool) error {
@@ -817,8 +847,9 @@ func (r *chatRepository) ListRoomHistory(userID string, limit int, untilID strin
 }
 
 func (r *chatRepository) MarkAllRead(userID string) error {
-	return r.db.Exec(`UPDATE "chat_message" SET "reads" = array_append("reads", ?) WHERE "toUserId" = ? AND NOT ("reads" @> ARRAY[?]::varchar[])`,
-		userID, userID, userID).Error
+	// 絞り込みはCountUnreadと同じ式にし、000156の部分indexで未読の行だけを引く(#4329)。
+	return r.db.Exec(`UPDATE "chat_message" SET "reads" = array_append("reads", ?) WHERE "toUserId" = ? AND NOT ("reads" @> ARRAY["toUserId"]::varchar[])`,
+		userID, userID).Error
 }
 
 // MarkAllReadFromUser appends readerID to `reads` for every unread DM

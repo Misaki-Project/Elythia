@@ -211,6 +211,11 @@ type InboxPayload struct {
 	Method  string            `json:"method,omitempty"`
 	Path    string            `json:"path,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
+	// RemoteIP is the normalized source IP the delivery came from, as the
+	// inbox handler saw it (trustProxy applied). The worker records it with
+	// the signer's host after the signature is verified (#4339). 空なら記録しない
+	// (この項目を持たない以前の版のジョブも含む)。
+	RemoteIP string `json:"remoteIp,omitempty"`
 }
 
 // NewInboxTask serializes the payload into a driver.Task ready to pass
@@ -279,6 +284,11 @@ type DeliverPayload struct {
 	// 本文のハッシュは 1 回で済む。空 (それより前に積まれた job) なら worker が
 	// 計算する。
 	Digest string `json:"digest,omitempty"`
+	// ActivityKind is the kind of the activity in Body (activitypub.ActivityKind),
+	// taken once per activity when it is enqueued, for the delivery statistics
+	// (#3060). 配送のたびに本文を読み直さないため。空 (それより前に積まれた job)
+	// なら unknown と数える。
+	ActivityKind string `json:"activityKind,omitempty"`
 }
 
 // NewDeliverTask serializes the payload into a driver.Task ready to
@@ -453,15 +463,9 @@ type DeleteAccountPayload struct {
 	// Soft=false to physically remove the row so the account fully disappears
 	// (#2230). upstream DeleteAccountProcessorService の `job.data.soft` 準拠。
 	Soft bool `json:"soft"`
-	// PreserveAccount, when true, keeps the account row and its identifying
-	// columns instead of dropping the account entirely. Soft とは独立した
-	// フラグで、Soft の意味も既存 producer の挙動も変えない。JSON key absent
-	// = false, so bodies written before this field existed keep decoding to
-	// the old behaviour.
-	//
-	// 注意: dedup key は queue + task type + payload bytes の組み合わせ。
-	// EnqueueDeleteAccount の Unique 24h は payload 単位なので、同じ UserID でも
-	// PreserveAccount の値が違う body は別ジョブになる。
+	// PreserveAccount keeps the user and profile rows, and the user's notes,
+	// pages and drive files (#3207). Credentials and the follow graph are still
+	// removed. omitempty preserves the bytes and semantics of legacy payloads.
 	PreserveAccount bool `json:"preserveAccount,omitempty"`
 }
 

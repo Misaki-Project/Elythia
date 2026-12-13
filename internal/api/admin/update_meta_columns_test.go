@@ -80,6 +80,7 @@ var knownMetaColumns = []string{
 	"iconUrl",
 	"id",
 	"impressumUrl",
+	"inboundBlockedIps",
 	"inboxSuspendedSoftware",
 	"infoImageUrl",
 	"inquiryUrl",
@@ -169,6 +170,7 @@ var knownMetaColumns = []string{
 	"urlPreviewUserAgent",
 	"useObjectStorage",
 	"verifymailAuthKey",
+	"workersRelayDisabled",
 }
 
 func TestUpdateMetaColumnsAreClassified(t *testing.T) {

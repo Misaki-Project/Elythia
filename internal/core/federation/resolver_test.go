@@ -1304,7 +1304,7 @@ func TestIngestNote_NormalReplyToPollNotConfusedAsVote(t *testing.T) {
 func TestIngestNote_ReplyToLocal(t *testing.T) {
 	repo := testutil.NewMockUserRepository()
 	noteRepo := testutil.NewMockNoteRepository()
-	noteRepo.Notes["parent"] = &model.Note{ID: "parent", UserID: "uparent"}
+	noteRepo.Notes["parent"] = &model.Note{ID: "parent", UserID: "uparent", Visibility: model.NoteVisibilityPublic}
 	urls := activitypub.NewURLBuilder("https://example.com")
 	idGen, _ := id.NewGenerator("aidx")
 	r := federation.NewResolverNilDeps(repo, noteRepo, urls, &stubFetcher{body: []byte(sampleActor)}, idGen)
@@ -1325,8 +1325,8 @@ func TestIngestNote_ReplyToLocal(t *testing.T) {
 func TestIngestNote_ReplyToRemote(t *testing.T) {
 	repo := testutil.NewMockUserRepository()
 	noteRepo := testutil.NewMockNoteRepository()
-	parentURI := "https://remote.example/notes/parent"
-	noteRepo.Notes["parent"] = &model.Note{ID: "parent", UserID: "uparent", URI: &parentURI}
+	parentURI, parentHost := "https://remote.example/notes/parent", "remote.example"
+	noteRepo.Notes["parent"] = &model.Note{ID: "parent", UserID: "uparent", URI: &parentURI, UserHost: &parentHost}
 	urls := activitypub.NewURLBuilder("https://example.com")
 	idGen, _ := id.NewGenerator("aidx")
 	r := federation.NewResolverNilDeps(repo, noteRepo, urls, &stubFetcher{body: []byte(sampleActor)}, idGen)
@@ -1837,6 +1837,11 @@ type failingNoteUpdateRepo struct {
 
 func (f *failingNoteUpdateRepo) UpdateFields(_ string, _ map[string]any) error {
 	return errors.New("update failed")
+}
+
+// 編集日時のある書き込み (#4318) はこちらを通るので、同じく失敗させる。
+func (f *failingNoteUpdateRepo) UpdateFieldsUnlessEditedAfter(_ string, _ map[string]any, _ time.Time) (bool, error) {
+	return false, errors.New("update failed")
 }
 
 func TestUpdateRemoteNote_UpdateFieldsError(t *testing.T) {
@@ -2566,8 +2571,8 @@ func TestResolveActor_ProfileExtrasTruncatesLocation(t *testing.T) {
 	assert.Equal(t, 128, len([]rune(*got)))
 }
 
-// fields の件数上限。upstream の analyzeAttachments には上限が無いが、
-// ローカルの i/update は maxItems: 16 なのでリモートも揃える。
+// fields の件数上限。ローカルの i/update の maxItems: 16 に揃える (本家も
+// 2026.12.0 から 16 件で打ち切る)。
 func TestResolveActor_ProfileExtrasCapsFieldCount(t *testing.T) {
 	repo := testutil.NewMockUserRepository()
 	noteRepo := testutil.NewMockNoteRepository()
@@ -5239,7 +5244,11 @@ func TestIngestNote_MentionsIncludeRecipientsAndReplyAuthor(t *testing.T) {
 	idGen, _ := id.NewGenerator("aidx")
 	r := federation.NewResolverNilDeps(repo, noteRepo, urls, &stubFetcher{body: []byte(sampleActor)}, idGen)
 	plantLocalUsers(repo, "carol", "dave")
-	noteRepo.Notes["bobnote"] = &model.Note{ID: "bobnote", UserID: "bob", Visibility: model.NoteVisibilitySpecified, VisibleUserIDs: model.StringArray{"carol"}}
+	// 返信先は、送り手 (alice) も宛先に入っている指名のノートにする。見られない
+	// 送り手からの返信は受けない。
+	alice, err := r.ResolveActor("https://remote.example/users/alice")
+	require.NoError(t, err)
+	noteRepo.Notes["bobnote"] = &model.Note{ID: "bobnote", UserID: "bob", Visibility: model.NoteVisibilitySpecified, VisibleUserIDs: model.StringArray{"carol", alice.ID}}
 
 	body := []byte(`{ "@context": "https://www.w3.org/ns/activitystreams",
 		"id": "https://remote.example/notes/dm-notag",
@@ -5328,14 +5337,14 @@ func TestIngestNote_MentionLimitCountsReplyTargetAuthor(t *testing.T) {
 
 	t.Run("reply to another user's local note is rejected", func(t *testing.T) {
 		r, noteRepo, _ := setup(t)
-		noteRepo.Notes["parent"] = &model.Note{ID: "parent", UserID: "someone-else"}
+		noteRepo.Notes["parent"] = &model.Note{ID: "parent", UserID: "someone-else", Visibility: model.NoteVisibilityPublic}
 		_, err := r.IngestNote(mkBody("r1", "https://example.com/notes/parent"))
 		require.ErrorIs(t, err, corenote.ErrContainsTooManyMentions)
 	})
 	t.Run("reply to another user's remote note is rejected", func(t *testing.T) {
 		r, noteRepo, _ := setup(t)
-		parentURI := "https://remote.example/notes/parent"
-		noteRepo.Notes["parent"] = &model.Note{ID: "parent", UserID: "someone-else", URI: &parentURI}
+		parentURI, parentHost := "https://remote.example/notes/parent", "remote.example"
+		noteRepo.Notes["parent"] = &model.Note{ID: "parent", UserID: "someone-else", URI: &parentURI, UserHost: &parentHost}
 		_, err := r.IngestNote(mkBody("r2", parentURI))
 		require.ErrorIs(t, err, corenote.ErrContainsTooManyMentions)
 	})
@@ -7558,7 +7567,8 @@ func TestIngestNote_ReplyAndQuote(t *testing.T) {
 	noteRepo := testutil.NewMockNoteRepository()
 	replyURI := "https://remote.example/notes/reply-target"
 	quotedURI := "https://remote.example/notes/quoted"
-	noteRepo.Notes["rt"] = &model.Note{ID: "rt", URI: &replyURI, UserID: "ru"}
+	remoteHost := "remote.example"
+	noteRepo.Notes["rt"] = &model.Note{ID: "rt", URI: &replyURI, UserID: "ru", UserHost: &remoteHost}
 	noteRepo.Notes["quoted1"] = &model.Note{ID: "quoted1", URI: &quotedURI, UserID: "qu"}
 	urls := activitypub.NewURLBuilder("https://example.com")
 	idGen, _ := id.NewGenerator("aidx")
@@ -8205,6 +8215,139 @@ func TestProcessRemoteMove_LocalDestination(t *testing.T) {
 
 	require.Equal(t, 1, mp.calls, "moving into a local account is carried over")
 	assert.Equal(t, "localDst", mp.dst.ID)
+}
+
+// moveActorDoc renders a remote actor document for the move tests. aka and
+// movedTo are omitted when empty, like Mastodon does.
+func moveActorDoc(uri, name, movedTo string, aka ...string) string {
+	extra := ""
+	if movedTo != "" {
+		extra += `"movedTo": "` + movedTo + `",`
+	}
+	if len(aka) > 0 {
+		extra += `"alsoKnownAs": ["` + strings.Join(aka, `","`) + `"],`
+	}
+	return `{ "@context": "https://www.w3.org/ns/activitystreams",
+		"id": "` + uri + `",
+		"type": "Person",
+		"preferredUsername": "` + name + `",
+		"inbox": "` + uri + `/inbox",
+		` + extra + `
+		"publicKey": {"publicKeyPem": "FAKE"}
+	}`
+}
+
+// 既知のリモートの移行先は、DB の古い行ではなく取り直した document で照合する。
+// 本家 processRemoteMove も updatePerson で取り直してから alsoKnownAs を見る。
+// 取り直しに失敗したときと、削除・凍結済みの移行先へは引き継がない。
+func TestProcessRemoteMove_RefetchesKnownRemoteDestination(t *testing.T) {
+	const srcURI = "https://remote.example/users/src"
+	const dstURI = "https://elsewhere.example/users/dst"
+	dstHost := "elsewhere.example"
+
+	cases := []struct {
+		name string
+		// DB にある移行先の行
+		dst *model.User
+		// 移行先の今の document ("" なら取得に失敗する)
+		dstDoc   string
+		wantCall bool
+	}{
+		{
+			name:     "stale DB aliases but refetched document claims the source",
+			dst:      &model.User{ID: "dstUser", Username: "dst", Host: &dstHost, URI: strPtr(dstURI)},
+			dstDoc:   moveActorDoc(dstURI, "dst", "", srcURI),
+			wantCall: true,
+		},
+		{
+			name:   "DB aliases claim the source but refetched document dropped them",
+			dst:    &model.User{ID: "dstUser", Username: "dst", Host: &dstHost, URI: strPtr(dstURI), AlsoKnownAs: strPtr(srcURI)},
+			dstDoc: moveActorDoc(dstURI, "dst", "", "https://other.example/users/x"),
+		},
+		{
+			name:   "refetched document without alsoKnownAs is rejected",
+			dst:    &model.User{ID: "dstUser", Username: "dst", Host: &dstHost, URI: strPtr(dstURI), AlsoKnownAs: strPtr(srcURI)},
+			dstDoc: moveActorDoc(dstURI, "dst", ""),
+		},
+		{
+			name: "refetch failure does not fall back to DB aliases",
+			dst:  &model.User{ID: "dstUser", Username: "dst", Host: &dstHost, URI: strPtr(dstURI), AlsoKnownAs: strPtr(srcURI)},
+		},
+		{
+			name:   "deleted destination is rejected",
+			dst:    &model.User{ID: "dstUser", Username: "dst", Host: &dstHost, URI: strPtr(dstURI), AlsoKnownAs: strPtr(srcURI), IsDeleted: true},
+			dstDoc: moveActorDoc(dstURI, "dst", "", srcURI),
+		},
+		{
+			name:   "suspended destination is rejected",
+			dst:    &model.User{ID: "dstUser", Username: "dst", Host: &dstHost, URI: strPtr(dstURI), AlsoKnownAs: strPtr(srcURI), IsSuspended: true},
+			dstDoc: moveActorDoc(dstURI, "dst", "", srcURI),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := testutil.NewMockUserRepository()
+			repo.Users["dstUser"] = tc.dst
+			docs := map[string]string{}
+			if tc.dstDoc != "" {
+				docs[dstURI] = tc.dstDoc
+			}
+			fetcher := &countingDocFetcher{docs: docs}
+			urls := activitypub.NewURLBuilder("https://local.example")
+			idGen, _ := id.NewGenerator("aidx")
+			r := federation.NewResolverNilDeps(repo, testutil.NewMockNoteRepository(), urls, fetcher, idGen)
+			mp := &fakeMoveProcessor{}
+			r.SetMoveProcessor(mp)
+
+			src := &model.User{ID: "s", URI: strPtr(srcURI), MovedToURI: strPtr(dstURI)}
+			r.ProcessRemoteMove(src, nil, nil)
+
+			if tc.wantCall {
+				require.Equal(t, 1, mp.calls, "the move must be carried over")
+				assert.Equal(t, "dstUser", mp.dst.ID)
+			} else {
+				assert.Zero(t, mp.calls, "the move must NOT be carried over")
+			}
+			if !tc.dst.IsDeleted {
+				assert.True(t, fetcher.fetched(dstURI), "a known remote destination must be refetched")
+			}
+		})
+	}
+}
+
+// 互いを movedTo に指す 2 つの既知の actor でも、移行先の取り直しが循環せずに
+// 終わり、引き継ぎもしない。取り直した移行先がさらに移行していれば、その先の
+// 処理に辿った URI を渡して循環を止める。
+func TestProcessRemoteMove_RefetchedDestinationMoveCycleTerminates(t *testing.T) {
+	const aURI = "https://remote.example/users/a"
+	const bURI = "https://elsewhere.example/users/b"
+	hostA, hostB := "remote.example", "elsewhere.example"
+
+	repo := testutil.NewMockUserRepository()
+	repo.Users["a"] = &model.User{ID: "a", Username: "a", Host: &hostA, URI: strPtr(aURI), MovedToURI: strPtr(bURI)}
+	repo.Users["b"] = &model.User{ID: "b", Username: "b", Host: &hostB, URI: strPtr(bURI)}
+	fetcher := &countingDocFetcher{docs: map[string]string{
+		aURI: moveActorDoc(aURI, "a", bURI, bURI),
+		bURI: moveActorDoc(bURI, "b", aURI, aURI),
+	}}
+	urls := activitypub.NewURLBuilder("https://local.example")
+	idGen, _ := id.NewGenerator("aidx")
+	r := federation.NewResolverNilDeps(repo, testutil.NewMockNoteRepository(), urls, fetcher, idGen)
+	mp := &fakeMoveProcessor{}
+	r.SetMoveProcessor(mp)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.ProcessRemoteMove(repo.Users["a"], nil, nil)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("refetching a move destination that moves back did not terminate")
+	}
+	assert.Zero(t, mp.calls, "a move cycle must not be carried over")
+	assert.LessOrEqual(t, len(fetcher.calls), 3, "the cycle must be cut after a bounded number of fetches")
 }
 
 // --- #3121: 「確かめられなかった」と「引けなかった」を ack に潰さない ---

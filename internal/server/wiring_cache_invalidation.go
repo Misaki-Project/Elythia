@@ -13,6 +13,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/meta"
 	"github.com/elythia-network/elythia/internal/api/nodeinfo"
 	"github.com/elythia-network/elythia/internal/api/notes"
+	"github.com/elythia-network/elythia/internal/api/notifications"
 	"github.com/elythia-network/elythia/internal/api/stats"
 	"github.com/elythia-network/elythia/internal/api/users"
 	"github.com/elythia-network/elythia/internal/core/avatardecoration"
@@ -72,7 +73,11 @@ type cacheInvalidationDeps struct {
 	channelsHandler          *channels.Handler
 	antennasHandler          *antennas.Handler
 	clipsHandler             *clips.Handler
+	notificationsHandler     *notifications.Handler
 	notePublisher            *stream.NotePublisher
+	serverStatsPub           *stream.ServerStatsPublisher
+	adRepo                   *repository.CachedAdRepository
+	proxyAccountNames        *proxyAccountNames
 }
 
 // wireCacheInvalidation connects the caches other processes must hear about
@@ -115,7 +120,11 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 	channelsHandler := d.channelsHandler
 	antennasHandler := d.antennasHandler
 	clipsHandler := d.clipsHandler
+	notificationsHandler := d.notificationsHandler
 	notePublisher := d.notePublisher
+	serverStatsPub := d.serverStatsPub
+	adRepo := d.adRepo
+	proxyAccountNames := d.proxyAccountNames
 
 	// #1740: meta 更新の cross-worker cache invalidation。更新した worker は
 	// internal:metaUpdated を publish し、各 worker は受信して自プロセスの
@@ -165,6 +174,10 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 	// meta の系統のキャッシュを一覧に登録する (#3721)。捨てる順は下の hook と購読と
 	// 同じで、meta 行を先に捨てる (逆だと、間に来たリクエストが古い行から組み直す)。
 	s.addCache("cachedMeta", cacheFromDB, cachedMeta)
+	// 広告は /api/meta の応答の元なので、その前に捨てる (#4276)。
+	s.addCache("ads", cacheFromDB, adRepo)
+	// プロキシの名前も /api/meta と /nodeinfo の応答の元 (#4276)。
+	s.addCache("proxyAccountName", cacheFromDB, proxyAccountNames)
 	s.addCache("metaResponse", cacheFromDB, metaHandler)
 	s.addCache("nodeinfo", cacheFromDB, nodeinfoHandler)
 	// captchaとリアクションの切り替えはmetaから読み直す項目として登録する(#3777)。
@@ -172,12 +185,20 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 	// 同じく、meta行を捨てた後に読み直す。
 	s.addCache("captcha", cacheFromDB, reloadOnDrop(reloadCaptcha))
 	s.addCache("reactionBuffering", cacheFromDB, reloadOnDrop(reloadReactionBuffering))
+	// 中継 Worker を管理者が止めたかの写し (#4358)。捨てて未読に戻すと次の要求が
+	// 待って読むので、捨てずに読み直す。
+	s.addCache("workersRelayDisabled", cacheFromDB, reloadOnDrop(s.refreshRelayDisabled))
 	cachedMeta.SetInvalidationHook(func() {
 		metaHandler.InvalidateResponseCache()
 		// /nodeinfo の応答 (10 分) も meta から組むので、同じ順序で捨てる (#3663)。
 		nodeinfoHandler.InvalidateCache()
 		reloadCaptcha()
 		reloadReactionBuffering()
+		// 中継 Worker を止めた・戻した操作を、5 秒の読み直しを待たずに届ける (#4358)。
+		s.refreshRelayDisabled()
+		// サーバーの統計は、無効の間は tick を止めている。有効にした meta を読み直させる
+		// (#4276)。meta 行を捨てた後に呼ぶ (先だと古い行で判定する)。
+		serverStatsPub.Reevaluate()
 		if err := internalPubSub.Publish(context.Background(), "metaUpdated", struct{}{}); err != nil {
 			slog.Warn("meta: publish metaUpdated failed", "err", err)
 		}
@@ -188,6 +209,8 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 		nodeinfoHandler.InvalidateCache()
 		reloadCaptcha()
 		reloadReactionBuffering()
+		s.refreshRelayDisabled()
+		serverStatsPub.Reevaluate()
 		if hook := s.metaUpdatedHandled.Load(); hook != nil {
 			(*hook)(payload)
 		}
@@ -270,6 +293,20 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 		cachedWebhook.Invalidate()
 	})
 
+	// #4276: 広告の cross-worker cache invalidation。webhook と同じ形で、書き込んだ
+	// プロセスが自分のキャッシュを捨ててから internal:adsUpdated を publish し、他の
+	// プロセスは受けて捨てる。/api/meta の応答のキャッシュも広告を含むので、一緒に
+	// 捨てる (書き込んだプロセスでは admin の handler が捨てる)。広告を先に捨てる。
+	adRepo.SetInvalidationHook(func() {
+		if err := internalPubSub.Publish(context.Background(), "adsUpdated", struct{}{}); err != nil {
+			slog.Warn("ad: publish adsUpdated failed", "err", err)
+		}
+	})
+	internalPubSub.Subscribe(context.Background(), "adsUpdated", func([]byte) {
+		adRepo.Invalidate()
+		metaHandler.InvalidateResponseCache()
+	})
+
 	// #3607: 閲覧者ごとの関係のキャッシュの cross-worker invalidation。
 	// 関係の repository に書いたプロセスは自分のキャッシュを捨ててから
 	// internal:relationCacheInvalidated を publish し、他のプロセスは受けて捨てる。
@@ -282,6 +319,8 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 	antennasHandler.SetRelationCache(s.relationCache)
 	channelsHandler.SetRelationCache(s.relationCache)
 	clipsHandler.SetRelationCache(s.relationCache)
+	// 通知の一覧は、読むときの送り手のミュートの判定に使う (#4273)。
+	notificationsHandler.SetRelationCache(s.relationCache)
 
 	// #3664: インスタンスの停止判定の cross-worker invalidation。停止の操作は
 	// Web のプロセスで受け、配送の判定は MK_ONLY_QUEUE のプロセスで走るので、

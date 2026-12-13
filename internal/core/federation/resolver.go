@@ -15,6 +15,7 @@ import (
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/activitypub/mfm"
 	"github.com/elythia-network/elythia/internal/bgwork"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/misc/keyword"
 	"github.com/elythia-network/elythia/internal/model"
@@ -420,6 +421,10 @@ type Resolver struct {
 	publickeyExtraRepo PublickeyExtraStore         // optional: 追加公開鍵 (Ed25519 / Multikey) の永続化
 	capabilities       SignatureCapabilityDeclarer // optional: Ed25519 対応宣言の記録 (#2393)
 	pollRepo           repository.PollRepository   // optional: Question(投票)のPoll作成
+	// followingRepo は、受信したノートの返信先 (ローカル) を送り手が見られるかの
+	// 判定に使う。nil ならフォロー関係を確かめられないので、フォロワー限定の返信先は
+	// 作者本人・宛先・メンションされた人以外からの返信を受けない (fail-closed)。
+	followingRepo repository.FollowingRepository
 	// suspensionOriginRepo は凍結の由来 (local / remote) の記録先 (#2973)。
 	// **nil なら `toot:suspended` を読まない** — 由来を持てない状態で自動
 	// 凍結すると、モデレーターが `admin/unsuspend-user` で解除しても次の actor
@@ -497,6 +502,8 @@ type Resolver struct {
 	// sync.Map を 2 つ (ingesting / resolvingNotes) 置いていたが、プロセス全体で
 	// 共有されるため「自分の祖先が握っている」と「無関係な goroutine が握って
 	// いる」を区別できなかった。
+	// errorLog は公開鍵の取得の失敗を連合の失敗として残す (#4419)。nil なら残さない。
+	errorLog federrlog.Recorder
 }
 
 // NewResolver constructs a Resolver.
@@ -602,8 +609,8 @@ func (r *Resolver) incrementAuthorNotesCount(userID string) {
 }
 
 // SetHashtagHook attaches a HashtagHook invoked after a remote note has
-// been ingested or updated, so the hashtag table mentionedUsersCount /
-// mentionedUserIds arrays stay in sync with /api/hashtags/list ranking
+// been ingested or updated, so the hashtag table's mentionedUsersCount and
+// its users (hashtag_user, #4333) stay in sync with /api/hashtags/list ranking
 // (#680)。nil 渡しは無効化と同義。
 func (r *Resolver) SetHashtagHook(h HashtagHook) {
 	r.hashtagHook = h
@@ -616,8 +623,8 @@ func (r *Resolver) SetPublickeyRepo(repo PublickeyStore) {
 }
 
 // SignatureCapabilityDeclarer records that a remote host declared Ed25519
-// support by publishing an assertionMethod Multikey (#2393). 実装は
-// repository.InstanceSignatureCapabilityRepository。
+// support by publishing an assertionMethod Multikey (#2393). 本番の実装は
+// coreinstance.CapabilityBuffer で、ホストごとにまとめて repository へ書く (#4334)。
 type SignatureCapabilityDeclarer interface {
 	RecordEd25519Declared(host string, at time.Time) error
 }
@@ -626,6 +633,12 @@ type SignatureCapabilityDeclarer interface {
 // Ed25519 capability declarations (#2393). 未配線なら宣言は記録されない。
 func (r *Resolver) SetSignatureCapabilityDeclarer(d SignatureCapabilityDeclarer) {
 	r.capabilities = d
+}
+
+// SetFederationErrorRecorder wires the log of federation failures (#4419).
+// nil records nothing.
+func (r *Resolver) SetFederationErrorRecorder(rec federrlog.Recorder) {
+	r.errorLog = rec
 }
 
 // SetPublickeyExtraRepo attaches a PublickeyExtraStore for persistent
@@ -721,6 +734,12 @@ func (r *Resolver) SetPinningRepo(repo repository.UserNotePiningRepository, idGe
 // 無視される (legacy / 元バグ挙動)。
 type PollVoter interface {
 	Vote(user *model.User, noteID string, choice int) error
+}
+
+// SetFollowingRepo attaches the following repository used to check whether
+// the sender of an inbound reply can see its local reply target.
+func (r *Resolver) SetFollowingRepo(repo repository.FollowingRepository) {
+	r.followingRepo = repo
 }
 
 // SetPollVoter attaches a PollVoter so AP votes are routed to the local

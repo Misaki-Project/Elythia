@@ -43,6 +43,10 @@ func (r *pluginModLogRepo) List(model.ModerationLogFilter) ([]*model.ModerationL
 	return nil, errors.New("not used")
 }
 
+func (r *pluginModLogRepo) HasUserTargetedSince(string, string, string, string) (bool, error) {
+	return false, errors.New("not used")
+}
+
 func (r *pluginModLogRepo) snapshot() []*model.ModerationLog {
 	r.mu.Lock()
 	defer r.mu.Unlock()

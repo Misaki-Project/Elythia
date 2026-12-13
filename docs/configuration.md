@@ -32,7 +32,7 @@ cp .config/docker.yml.example .config/docker.yml
 
 | キー | 型 | デフォルト | 説明 |
 |---|---|---|---|
-| `url` | string | (必須) | サーバーの公開URL (例: `https://misskey.example.com`) |
+| `url` | string | (必須) | サーバーの公開URL (例: `https://misskey.example.com`)。`http`だと、`https`を前提にする相手との連合が壊れる。ホストがlocalhostかループバックのアドレスでなければ、起動時に警告する([効いていない設定の警告](#効いていない設定の警告-3056)) |
 | `port` | int | - | HTTPポート。**既定値は無い** (`SetDefault` していないので未指定だと `:0` を listen し、OS が空きポートを割り当てる)。`socket` を使うときを除いて必ず指定する |
 | `socket` | string | - | UNIXドメインソケットパス (設定するとTCPの代わりにUDSでリッスン) |
 | `chmodSocket` | string | - | UDSファイルのパーミッション (例: `"770"`) |
@@ -48,7 +48,7 @@ cp .config/docker.yml.example .config/docker.yml
 | `pidFile` | string | - | PIDファイルパス |
 | `testMode` | bool | `false` | テスト用エンドポイント(/api/reset-db)を有効化。**本番で絶対に使わない** |
 | `enablePprof` | bool | `false` | `/debug/pprof/*` ハンドラを公開。ローカルプロファイリング専用。**本番で絶対に使わない**。`MK_ENABLEPPROF`で上書き可。診断のためどうしても一時的に有効化する場合は、reverse proxy 側で`/debug`を落としてからにする (`deploy/uds/nginx/mkgo.conf`と[deployment.md](deployment.md)のnginx例はどちらも404にしてある)。取得はUDSへ直接 (`curl --unix-socket`)。 |
-| `enableMetrics` | bool | `false` | Prometheus `/metrics` エンドポイントを公開。job queue 系 metric (`mk_job_workers_active` / `mk_job_workers_quarantined` / `mk_job_handlers_abandoned` / `mk_job_handler_abandonments_total` / `mk_job_queue_pending` / `mk_job_dispatch_wait_seconds` / `mk_job_processing_seconds` / `mk_job_scale_events_total` / `mk_job_scrape_errors_total`) を expose。認証無しで公開されるため、外部公開する場合は nginx / LB ACL で access 制限すること。詳細は `docs/design/auto-scale-job-workers.md` §6.1。`MK_ENABLEMETRICS`で上書き可。 |
+| `enableMetrics` | bool | `false` | Prometheus `/metrics` エンドポイントを公開。job queue 系 metric (`mk_job_workers_active` / `mk_job_workers_quarantined` / `mk_job_handlers_abandoned` / `mk_job_handler_abandonments_total` / `mk_job_queue_pending` / `mk_job_dispatch_wait_seconds` / `mk_job_processing_seconds` / `mk_job_scale_events_total` / `mk_job_scrape_errors_total`) と、外向きの HTTP の要求の数 `mk_outbound_requests_total{purpose, result}` (#4303。`purpose` は `deliver` (配送) / `fetch` (AP の取得・WebFinger・nodeinfo・リモートの Misskey API (利用者の統計、絵文字のメタデータ)・プラグインの peer。check-host の疎通の診断が読む nodeinfo と WebFinger は `other`) / `media` (media proxy・添付の確認・リモートの絵文字の画像のコピー・URL からのアップロード) / `other`、`result` は `response` (応答あり、status は問わない) / `error` (接続の失敗や応答待ちの時間切れ)。プロキシを替えて送り直しても 1 件、リダイレクトは 1 hop ごとに 1 件。数えるのはサーバーの外向きの client (共有の Transport を使うものと、プラグイン・疎通の診断・OAuth の client) で送る要求で、運営者が設定する外のサービス (captcha、DeepL、NSFW の判定など) への要求も `other` に入る。別の client や Transport を使う経路 (admin/self-check、summaly proxy、動画のサムネイルの生成、object storage、検索、Sentry) は数えない。サーバーの世代ごとの数で、再起動とメンテナンスの作り直しで 0 に戻る) を expose。同じ数は `enableMetrics` に関係なく、1 時間ごとに info のログ `outbound: requests by purpose` にも出す (その 1 時間の数。最初の窓は起動 (`StartBackground`) から数え、それより前の起動の処理の中の要求は `/metrics` にだけ入る。要求が無ければ出さず、止めるときは最後の行の後の数を出す。止める途中で終わった要求は、最後の行に入らないことがある)。認証無しで公開されるため、外部公開する場合は nginx / LB ACL で access 制限すること。job queue 系の詳細は `docs/design/auto-scale-job-workers.md` §6.1。`MK_ENABLEMETRICS`で上書き可。 |
 | `jobQueueDriver` | string | `"mkq"` | ジョブキュー実装の選択。**指定できるのは `mkq` だけ** (BullMQ wire-compatible で admin queue 画面が Misskey TS frontend 前提のまま動く + per-queue concurrency / rate-limit が効く)。legacy の `asynq` は #2985 で削除済みで、明示すると**起動エラー**になる (黙って別の driver で起動しないため。行を消せば既定の `mkq`)。**移行は片道** — asynq の未処理ジョブは Redis の `asynq:{<queue>}:*` に居り mkq (`bull:*`) からは見えないので、切り替え前に**旧ビルドで捌ききる**こと (新ビルドは起動を拒むので後から捌けない)。`MK_JOBQUEUEDRIVER`で上書き可。 |
 | `publishTarballInsteadOfProvideRepositoryUrl` | bool | `false` | **Elythia では効かない** (upstream YAML 互換のために読むだけ)。upstream は `built/tarball` を `/tarball/` に静的配信するが Elythia にはそのルートが無く、`/api/meta` の `providesTarball` は常に `false` を返す。有効にすると起動時に warn が出る。**404 で気付ける類ではない** — SPA の catchall が拾うので `misskey-<version>.tar.gz` という名前の HTML が 200 で返る。ソースの案内は `meta.repositoryUrl` (管理画面の 全般 → 情報) で行うこと。新規インスタンスは Elythia のリポジトリが既定で入る (#2700) |
 | `pluginSecretKey` | string | - | サーバープラグインの秘密の値 (API キーなど) を暗号化する鍵 (#3470)。32 バイトを base64 で書いたもの (`openssl rand -base64 32`)。標準 / URL 用の base64 のどちらでもよく、padding の有無も問わない。**長さが違う・base64 として読めない値は起動エラー** (黙って未設定に倒さない)。未設定なら秘密の値を保存できない (管理画面にそう出る)。ロールを分けたときは全プロセスに同じ値を渡す。入れ替えと紛失の手順は[プラグイン — 運営者向け](plugins/operating.md#秘密の値)。`elythia config-dump` では有無だけを出す。`MK_PLUGINSECRETKEY`で上書き可 |
@@ -68,8 +68,21 @@ cp .config/docker.yml.example .config/docker.yml
 | `db.extra.sslmode` | string | - | **Elythia 独自**。libpq の `sslmode` を直接指定する (`disable` / `allow` / `prefer` / `require` / `verify-ca` / `verify-full`)。`db.extra.ssl` と同時には書けない |
 | `db.extra.sslrootcert` | string | - | **Elythia 独自**。検証に使う CA 証明書 (PEM) の**ファイルパス**。自己署名 / 私設 CA の DB に使う |
 | `db.extra.connectionTimeoutMillis` | int (ミリ秒) | `10000` | 1 回の接続の確立 (TCP / UNIX ソケットの接続、TLS、認証) を待つ上限。`0` は待ち続ける。負の値・数でない値・`2147483647` を超える値は起動エラー。詳細は下記 |
+| `db.jit` | bool | `false` | **Elythia独自**。`false`(既定)では、Elythiaの接続でPostgreSQLのJITを切る(接続の開始時に`options=-c jit=off`を送る)。`true`にすると何も送らず、PostgreSQLの設定に任せる。詳細は下記 |
 
 `dbReplications: true`とすると`dbSlaves`設定でリードレプリカを使用可能。レプリカは primary の `db.extra` の TLS 設定と接続の待ち時間 (`connectionTimeoutMillis`) を引き継ぐ (ホスト名の検証はレプリカ自身の `host` で行う)。
+
+#### PostgreSQLのJIT (`db.jit`)
+
+Elythiaの接続は、既定でPostgreSQLのJITを切って動く(#4327)。
+
+- **理由**: Elythiaの問い合わせの多くは`ORDER BY id DESC LIMIT`の形で、実際には数十行で止まる。それでも見積もりの費用は`jit_above_cost`(既定は10万)を超えやすく、そのたびにLLVMのコンパイルが乗る。試験データ(ノート60万件)では、`notes/search`の1回が737ms(うちJITが690ms)から6msに、リストのタイムラインのDBからの組み立てが62msから0.9msになった。JITの元が取れるほど長い分析の問い合わせは、Elythiaには無い
+- **切り方**: 接続の開始時(startup)の`options`で`-c jit=off`を送る。Elythiaの接続にだけ効き、`postgresql.conf`も、同じDBを使うほかのアプリも変えない。本体・read replica(`dbSlaves`)・プラグイン・保守の処理(`elythia migrate`の前のCherryPickの確認など)の接続が対象。migrationそのものと、バックアップ(`pg_dump`・`pg_restore`ほか)は、別の形の接続文字列(URL)を使うので、送らない
+- **環境変数`PGOPTIONS`**: 設定していれば、`-c jit=off`の後ろにつなげて送る(`PGOPTIONS`は消えない)。同じ設定は後ろが勝つので、`PGOPTIONS`で`jit`を明示すればそちらが効く
+- **接続プーラー(PgBouncerなど)を挟んでいる構成**: PgBouncerは既定では、追跡していないstartupのパラメータを`unsupported startup parameter`で拒む。`options`の中の`jit`も拒まれ、Elythiaは起動できない(PgBouncerの文言で拒まれたときは、起動のエラーに対処を添える)。次のどちらかで対処する
+  - プーラーに`jit`を受け付けさせる。PgBouncerなら`track_extra_parameters`に`jit`を足す。`track_extra_parameters`の無い古い版では、この方法は使えない
+  - `db.jit: true`(または`MK_DB_JIT=true`)にして、`options`を送らないようにする。JITを切りたいなら、DB側で`ALTER ROLE <Elythiaのユーザー> SET jit = off;`とする
+- PgBouncerの`ignore_startup_parameters`に`options`か`jit`を書いている構成では、Elythiaは起動するが、`-c jit=off`は黙って捨てられ、JITは切れない。切りたいなら、上と同じく役割の既定値で切る
 
 #### DB への接続を待つ上限 (`db.extra.connectionTimeoutMillis`)
 
@@ -137,7 +150,7 @@ cp .config/docker.yml.example .config/docker.yml
 | `deliverJobConcurrency` | int | `16` | AP配信worker数。deliver queue 専用の worker 数 |
 | `inboxJobConcurrency` | int | `16` | Inbox処理 worker 数 (#534 で非同期化済)。inbox queue 専用 worker (未指定時の default は 16) |
 | `frontendContentSecurityPolicy` | string | `off` | SPA shell (frontend HTML) と `/embed/` に付ける CSP。`off` / `report-only` / `enforce` (#2425)。**upstream Misskey には無い Elythia 独自の hardening** なので opt-in。`report-only` は何もブロックせず違反を報告するだけだが、違反があると全利用者のブラウザ console に出る。`off` 以外にすると `POST /csp-report` が生え、ブラウザからの違反報告を INFO ログに落とす。**公開インスタンスで有効にする場合は、前段の nginx / CDN で `/csp-report` にレート制限を掛けること** (認証不要の POST なので、無いとログ増幅に使える。Elythia 側は body 64KiB 上限のみ)。`useObjectStorage` が有効なら `objectStorageBaseUrl` の origin を、外部 `mediaProxy` 構成ならその origin を `img-src` / `media-src` / `connect-src` に自動で加える (drive のファイル配信と通知音の fetch が別オリジンになるため、#2501)。有効な captcha 業者 (hCaptcha / reCAPTCHA / Turnstile) の origin も `script-src` (hCaptcha は公式要求に従い `connect-src` / `style-src` も) に自動で加える (#2502。mcaptcha は iframe + バンドル済み glue のため不要)。**captcha の origin は SPA shell だけ** — `/embed/` はサインアップ経路を持たないので足さない (#2789)。あわせて **`img-src` には固定で 2 つの host が入る** (`avatars.githubusercontent.com` / `assets.misskey-hub.net`)。upstream の `/about-misskey` が謝辞のアイコン 62 枚をそこから直接読むためで、許さないとそのページに壊れた画像が並ぶ (#2892)。設定では消せない。captcha と同じ理由で `/embed/` には足さない |
-| `queueIdlePollSeconds` | int | 120 | ジョブが無いとき worker が marker key を待つ秒数。30 秒以上なら毎回この秒数を待つ。30 秒未満なら初回の待ちで、mkq v1.0.4 以降は空振りのたびに待ちが倍になり 30 秒で頭打ちになる (ジョブを処理すると戻る)。1 を指定すると、待機中の空振りの間隔は mkq の既定に近くなる (Redis が戻ってから再開するまでの時間は 120 と変わらない)。既定の 120 秒は、待機中の worker の BZPOPMIN を mkq の既定 (30 秒で頭打ち) の約 3 分の 1 に減らす (Queue ベンチのスタックで待機中の 5 分を INFO commandstats で数えて、BZPOPMIN 106.6 → 36.8 回/分、Redis のコマンド全体 1370.8 → 823.2 回/分、#4215)。**延びるのは次の 2 つ**。(1) marker を取り逃したとき (Redis のフェイルオーバーなど) に気付くまで。(2) Redis が戻ってから取得を再開するまで。mkq v1.5.2 から、取り出しが失敗した後の眠りはこの値に従わず 1 秒から倍にして 5 秒で頭打ちになる (mkq#154) ので、最大約 5 秒 (Redis を 5 秒止めて戻した実測で、mkq の既定 0.1 秒 → 3.28 秒。mkq v1.5.2 より前で 120 秒にすると 115 秒止まった)。**ジョブ取得は遅くならない** — Lua が marker を push するので worker はミリ秒で起きる (interval 30 秒でも取得 18.9ms を実測)。**停止も遅くならない** — Stop が marker を突いて待機中の worker を起こすので、interval に関わらずミリ秒台 (mkq v1.0.4 以前は発行済みの BZPOPMIN を中断できず、停止に最大 interval かかっていた) |
+| `queueIdlePollSeconds` | int | 120 | ジョブが無いとき worker が marker key を待つ秒数。30 秒以上なら毎回この秒数を待つ。30 秒未満なら初回の待ちで、mkq v1.0.4 以降は空振りのたびに待ちが倍になり 30 秒で頭打ちになる (ジョブを処理すると戻る)。1 を指定すると、待機中の空振りの間隔は mkq の既定に近くなる (Redis が戻ってから再開するまでの時間は 120 と変わらない)。既定の 120 秒は、待機中の worker の BZPOPMIN を mkq の既定 (30 秒で頭打ち) の約 3 分の 1 に減らす (Queue ベンチのスタックで待機中の 5 分を INFO commandstats で数えて、BZPOPMIN 106.6 → 36.8 回/分、Redis のコマンド全体 1370.8 → 823.2 回/分、#4215)。**延びるのは次の 2 つ**。(1) marker を取り逃したとき (Redis のフェイルオーバーなど) に気付くまで。(2) Redis が戻ってから取得を再開するまで。mkq v1.5.2 から、取り出しが失敗した後の眠りはこの値に従わず 1 秒から倍にして 5 秒で頭打ちになる (mkq#154) ので、最大約 5 秒 (Redis を 5 秒止めて戻した実測で、mkq の既定 0.1 秒 → 3.28 秒。mkq v1.5.2 より前で 120 秒にすると 115 秒止まった)。**ジョブ取得は遅くならない** — Lua が marker を push するので worker はミリ秒で起きる (interval 30 秒でも取得 18.9ms を実測)。**停止も遅くならない** — 待機中の worker は Stop ですぐ抜け、同じ queue の worker で共有している BZPOPMIN は最後の worker の Stop が専用の wake key を突いて起こすので、interval に関わらずミリ秒台 (#4392) (mkq v1.0.4 以前は発行済みの BZPOPMIN を中断できず、停止に最大 interval かかっていた) |
 | `queueStuckWorkerSeconds` | int | キューごと | 1 件の job の handler が何秒戻ってこなければ、その worker を**キューの worker 数に数えない**扱いにするか。worker は 1 本が 1 dispatcher goroutine なので、handler から戻らなくなるとその分だけキューの処理能力が黙って減る (#2657 の本番障害では inbox の 4 本すべてが AP handler の中で 1 日以上戻らなかった)。該当 worker は**停止せず**脇に退ける + 代わりを立てるので、単に遅かっただけの job はそのまま完走し、完走後に pool へ戻る。**退けている間は実効の並列度が上がる** (上限は「到達した最大 worker 数 + max(設定値, 4)」。この枠は `queueHandlerDeadlineSeconds` で放棄した handler と共用で、達するとそのキューの worker を 0 まで縮めて止める。autoscale 無効なら設定値 + max(設定値, 4)、有効なら max(設定値, `maxWorkers`) + max(設定値, 4))。未設定はキューごとの既定 = deliver / inbox / relationship / push / webhook は 30 分、export / objectStorage / maintenance は**追跡しない** (分単位のページング処理が正常なため)。**既定が長いのは意図的**で、狙いは「恒久的に戻ってこない worker の回収」(#2657 は 1 日以上戻らなかった) であって遅い job の検出ではない。短くすると、正当に遅い job のたびに worker を差し替えて実効の並列度が設定値を超えた状態が定常化する。正値は全キューに適用、負値で機能ごと無効 |
 | `queueHandlerDeadlineSeconds` | int | `3600` | 1 件の job の handler を何秒待ってから諦めて worker を返すか。**超過しても handler は止まらない** — Go では goroutine を殺せないので、止まるのは待つ側だけ。放棄した handler は DB 接続などを掴んだまま走り続け、job は失敗して retry に回るので、放棄した実行と retry が重なりうる。それでも 1 回の詰まりで dispatcher を永久に失う (#2657 は inbox の 4 本すべてを失った) よりは軽い。**放棄した handler は `queueStuckWorkerSeconds` の隔離と同じ枠を食い**、枠に達するとそのキューの worker を 0 まで縮めて止める (goroutine と DB 接続を食い潰してプロセス全体を巻き込むより、キュー 1 本を止めるほうがましという判断)。この枠は隔離の有無に関わらず効くので、隔離対象外の maintenance / export / objectStorage でも同じ。`queueStuckWorkerSeconds` より後に発火するのは意図的で、あちらが先に capacity を戻し、こちらが後から worker 本体を回収する。1 job が分単位でページングするのが正常な task type (export / import / objectStorage:cleanRemoteFiles / maintenance:deleteAccount / maintenance:cleanRemoteNotes 等) は**対象外**でこの値を無視する (期限を切ると job が失敗して retry に回り永久に完了しない)。負値で機能ごと無効 |
 | `relationshipJobConcurrency` | int | `4` | follow / unfollow / block / unblock の worker 数。relationship queue 専用 worker (#2403)。既定を upstream の 16 でなく 4 にしているのは、relationship job が DB bound で `db.maxOpenConns` (既定 25) を HTTP 経路と共有するため |
@@ -145,7 +158,7 @@ cp .config/docker.yml.example .config/docker.yml
 | `inboxJobPerSec` | int | - | Inbox処理レート上限 (tasks/sec) (#534)。**未設定なら上限なし** (本家は未設定でも 32。[本家との違い](divergence/config.md#4-3-job-queue-の構成差分))。設定すると `mkq.WithRateLimit` で worker dispatch が back-pressure される |
 | `relationshipJobPerSec` | int | - | relationship 処理のレート上限 (tasks/sec)。**未設定なら上限なし** (本家は未設定でも 64。[本家との違い](divergence/config.md#4-3-job-queue-の構成差分))。設定すると `mkq.WithRateLimit` で worker dispatch が back-pressure される (#2403) |
 | `deliverJobMaxAttempts` | int | driver 既定 | AP配信の**総試行回数** (初回 + retry) のdefault。BullMQ `attempts` と同じ意味で、TS Misskey YAML 互換。EnqueueDeliver で `WithMaxRetry` 未指定時にだけ適用される (#495)。例: `deliverJobMaxAttempts: 8` で 1 回失敗するごとに retry されて最大 8 回試行 |
-| `inboxJobMaxAttempts` | int | driver 既定 | Inbox処理の**総試行回数** (#534)。BullMQ `attempts` と同じ意味で、TS Misskey YAML 互換。EnqueueInbox で `WithMaxRetry` 未指定時にだけ適用される |
+| `inboxJobMaxAttempts` | int | driver 既定 | Inbox処理の**総試行回数** (#534)。BullMQ `attempts` と同じ意味で、TS Misskey YAML 互換。EnqueueInbox で `WithMaxRetry` 未指定時にだけ適用される。受信の再投函の記録の期限もこの値から決める (再試行の 1 回の待ちの最大が延びる分だけ長くなり、10 時間 51 分で止まる)。**受付と worker を別のノードで動かすときは、両方で同じ値にする。** 値を下げるときは、変える前に積んだ受信のジョブがなくなってから下げる |
 | `jobQueueAutoScale` | bool | `false` | AIMD auto-scale controller (#1120) を opt-in 有効化。`true` で個別 `<queue>JobConcurrency` 未設定の queue が `[minWorkers, maxWorkers]` 範囲で動的に伸縮する。詳細は `docs/design/auto-scale-job-workers.md`。 |
 | `maxWorkers` | int | `runtime.NumCPU() × 16` | auto-scale の **per-queue 上限**。`jobQueueAutoScale: true` のときだけ意味を持つ。例: 8-core で default 128 per queue。 |
 | `minWorkers` | int | `4` | auto-scale の **per-queue 下限**。idle 状態でも各 queue で常時起動する worker 数。 |
@@ -153,7 +166,7 @@ cp .config/docker.yml.example .config/docker.yml
 | `autoScaleCooldownSeconds` | int | `1` | scale event 発火後の連続発火抑止間隔。通常は default 1 秒で OK。 |
 
 > **worker 数の扱い**:
-> - `mkq` driver は queue ごとに worker を分けているので `deliverJobConcurrency` / `inboxJobConcurrency` / `relationshipJobConcurrency` はそれぞれの queue 専用 worker 数として扱われる。明示指定の無い queue は hot queue 優先の per-queue 既定値 (inbox=16 / deliver=16 / relationship=4 / objectStorage=4 / webhook=4 / push=4 / export=2 / maintenance=2) を使う。旧来の `総budget / len(queues)` 均等割りだと inbox が starve していた (#1374) ため hot-tuned default に変更。worker 数 ≒ Redis 接続数 (worker 毎に BZPopMin で接続を保持) なので、`redisForJobQueue.poolSize` 未設定時は mkq driver が worker 総数 + 隔離許容ぶん (`queueStuckWorkerSeconds` 参照) + 余裕に自動サイジングする (`<queue>JobConcurrency` を上げると pool も追従)。明示設定した場合はその値が尊重される。**自動サイジングが効くのは `poolSize` 未指定のときだけで、`jobQueueAutoScale` による増加は見込んでいない。** autoscale を有効にするなら、追跡対象キューでは worker が最大 `max(<queue>JobConcurrency, maxWorkers) + max(<queue>JobConcurrency, 4)` 本走りうる (`queueStuckWorkerSeconds` 参照) ので、おおむね `maxWorkers` の 2 倍を賄える値を明示すること (隔離の許容幅は autoscale ではなく**設定値**に紐づくので、`maxWorkers + max(<queue>JobConcurrency, 4)` が正確な上限)。**`poolSize` は接続数の上限ではない。** go-redis v9.23 から、pipeline は別の接続のプール (クライアントごとに最大 10 本、設定では変えられない) を使う。`serve` は Redis のクライアントを 7 つ (用途ごとの `default` / `pubsub` / `jobQueue` / `timelines` / `reactions` と、mkq driver が作る 2 つ) 作るので、pipeline が同時に走ると、最大で約 70 本の接続が増えうる (接続は要るときに張る)。接続数の上限の低いマネージドの Redis では、その分を見込む (#4215)。
+> - `mkq` driver は queue ごとに worker を分けているので `deliverJobConcurrency` / `inboxJobConcurrency` / `relationshipJobConcurrency` はそれぞれの queue 専用 worker 数として扱われる。明示指定の無い queue は hot queue 優先の per-queue 既定値 (inbox=16 / deliver=16 / relationship=4 / objectStorage=4 / webhook=4 / push=4 / export=2 / maintenance=2) を使う。旧来の `総budget / len(queues)` 均等割りだと inbox が starve していた (#1374) ため hot-tuned default に変更。全 worker が忙しいときの Redis 接続数は worker 数に比例する (アイドルの間は、同じ queue の worker が待ち受けの接続を 1 本に共有する。#4392) ので、`redisForJobQueue.poolSize` 未設定時は mkq driver が worker 総数 + 隔離許容ぶん (`queueStuckWorkerSeconds` 参照) + 余裕に自動サイジングする (`<queue>JobConcurrency` を上げると pool も追従)。明示設定した場合はその値が尊重される。**自動サイジングが効くのは `poolSize` 未指定のときだけで、`jobQueueAutoScale` による増加は見込んでいない。** autoscale を有効にするなら、追跡対象キューでは worker が最大 `max(<queue>JobConcurrency, maxWorkers) + max(<queue>JobConcurrency, 4)` 本走りうる (`queueStuckWorkerSeconds` 参照) ので、おおむね `maxWorkers` の 2 倍を賄える値を明示すること (隔離の許容幅は autoscale ではなく**設定値**に紐づくので、`maxWorkers + max(<queue>JobConcurrency, 4)` が正確な上限)。**`poolSize` は接続数の上限ではない。** go-redis v9.23 から、pipeline は別の接続のプール (クライアントごとに最大 10 本、設定では変えられない) を使う。`serve` は Redis のクライアントを 7 つ (用途ごとの `default` / `pubsub` / `jobQueue` / `timelines` / `reactions` と、mkq driver が作る 2 つ) 作るので、pipeline が同時に走ると、最大で約 70 本の接続が増えうる (接続は要るときに張る)。接続数の上限の低いマネージドの Redis では、その分を見込む (#4215)。
 > - 落ちた worker が残した job を戻す走査 (stalled-check) は、queue ごとに 1 つの worker だけが回す (#3592)。縮小ではその worker を、queue の worker を全部止めるとき以外は止めない。そのため、縮小のときに idle な worker がその 1 つしか無いと、代わりに処理中の worker を 1 つ止める (縮小 1 回で最大 1 件。止めた job は retry に回り、試行を 1 回消費する)。縮小が起きるのは主に `jobQueueAutoScale` を有効にしたとき
 >
 > **rate limit (`*JobPerSec`) の挙動**:
@@ -192,9 +205,11 @@ cp .config/docker.yml.example .config/docker.yml
 | キー | 型 | デフォルト | 説明 |
 |---|---|---|---|
 | `proxy` | string | - | 外向き HTTP のプロキシ URL (PR #485)。`proxyBypassHosts` 以外の宛先は proxy に渡す前に Elythia 側で検査する (リテラル IP はそのまま、ホスト名は手元で解決した全アドレス。1 つでも private / 予約済みなら拒否し、手元で解決できない宛先も渡さない。Unicode の IDN は接続時と同じ punycode の名前で解決する。`0x7f.1` / `2130706433` / `127.1` のような厳密な dotted-quad でない数値表記は渡さない)。通過した宛先は 30 秒間覚えて、その間はリクエストごとの名前解決を省く (拒否した宛先は覚えない)。**ただし proxy は宛先を自分で再解決するので DNS rebinding の窓は残る。proxy 側でも private / loopback / link-local (`169.254.169.254` など) 宛てを拒否する設定にすること** |
-| `proxySmtp` | string | - | SMTP 配送のプロキシ URL。`http://host:port` (HTTP CONNECT)、`https://host:port`、`socks5://[user:pass@]host:port` (#496)。**`proxy` と `proxySmtp` は、URL として読めない値や対応していない scheme (`socks4://` など) なら起動しない** (以前は proxy を使わない直結に黙って倒れ、送信元の IP が出ていた)。対応する scheme は `http` / `https` / `socks5` / `socks5h` |
-| `proxyBypassHosts` | []string | - | プロキシを迂回するホスト (HTTP のみ)。リクエストの host を小文字化 + punycode にした形との完全一致で照合する (一覧側も同じ形に揃えるので、Unicode や大文字で書いてもよい) |
-| `allowedPrivateNetworks` | []string | - | プライベート IP / loopback / metadata service へのアウトバウンド接続を許可する CIDR allowlist。AP fetch / URL preview / mediaproxy / `RemoteStatsFetcher` (#943) で共通に効く。`proxy` 設定時も同じ判定を proxy へ渡す前の宛先検査に使うので、ここに入れた範囲は proxy 経由でも許可される (proxy 自体への接続はこの設定と無関係に常に許可)。開発時の self-loop 用途 (`127.0.0.0/8` 等)、本番では空のまま運用する |
+| `proxies` | []string | - | **Elythia独自**(#4291)。外向きHTTPのプロキシを複数書く。書いたら`proxy`の代わりにこちらを使う(両方あれば起動時に`both proxies and proxy are set`をWarnで出し、`proxy`は外向きのHTTPには使わない。`proxySmtp`には関係しない)。**ふだんは先頭を使い、プロキシへの接続に失敗したら、そのプロキシを30秒間止まったとみなして次を使う**。止まったかの判断は、プロキシへのTCPの接続の成否だけで行う。**`https://`のプロキシとのTLSの握手が失敗し続けても、止まったとはみなさない**(制限)。要求は毎回その握手の失敗を待ってから次のプロキシへ送り直し、WarnもInfoも出ない。30秒たったら1本の要求で試し直し、つながればまた一覧の順で使う。止まったとみなした後に始めた接続が通ったときだけ戻す。止まったとみなしたときにWarn(`forward proxy is unreachable`)、戻ったときにInfo(`forward proxy is reachable again`)を1行ずつ出す(プロキシは`host:port`で出し、認証情報は出さない)。**`proxy`だけの設定(プロキシが1つ)でも、このWarnとInfoを出す**(Warnの文面は、ほかのプロキシを使うのではなく、外向きの要求が失敗することを伝える)。30秒は固定で、設定のキーは無い。**プロキシへの接続の段階で失敗した要求(TCPの接続か、`https://`のプロキシとのTLSの握手の失敗)は、次のプロキシで送り直す**。プロキシへつながった後の失敗(CONNECTを断られた、エラーの応答、応答の途中で切れた)は、宛先へ届いたかもしれないので送り直さない。bodyを巻き戻せない要求も送り直さない。**全部のプロキシが止まっていても、直接はつながない**(送信元のIPが宛先に見えるため)。そのときは、期限前なら一番早く試し直す予定のプロキシへ1回だけつなぎに行き(期限前のほかのプロキシへは送り直さない)、要求は`proxy`が1つのときと同じく失敗する。試し直しの期限が来たものは、一覧の順に試す。宛先の検査(`proxy`の行)は、どのプロキシを選んでも同じく通す。`proxyBypassHosts`は全部のプロキシに共通。各要素に`proxy`と同じ検証をかけ、空の要素も起動を止める。`MK_PROXIES`は、設定ファイルに`proxies`があるときだけカンマ区切りで上書きできる(`proxyBypassHosts`と同じ。`bindEnvKeys()`には無い)。止まったとみなす状態は外向きのTransportごとに持ち(配送などの主な経路は1つを共有している。プラグイン、疎通の診断、OAuthのclientの取得、リモートの絵文字の情報、リモートの統計、バックアップのデーモンの通知は、それぞれ別に持つ)、ほかのプロセスとは共有しない。送り直しの仕組みは、外向きの共有のclient(配送、APの取得、WebFinger、メディアプロキシ、URLのプレビュー、webhookなど)、プラグインの`ctx.HTTP()`、疎通の診断、OAuthのclientの取得、リモートの絵文字の情報とリモートの統計の取得、バックアップの通知に重ねている(実際に要求の中で送り直せるかは、下のとおり要求の期限による)。**要求の期限がプロキシへの接続の待ち(10秒)以下の経路では、プロキシが接続を黙って捨てる(`i/o timeout`になる)型の停止のとき、要求の中では送り直されない**。止まったプロキシへの接続が期限内に失敗しないので、止まったと記録されるまでの要求は期限切れで失敗し、記録された後の要求からそのプロキシを避ける。同じ理由で、試し直しの期限が来るたびに、試し直しに当たった1本の要求が送り直されずに期限切れで失敗しうる。接続をすぐに断られる(`connection refused`)型の停止なら、どの経路でも要求の中で送り直す。期限が10秒以下の主な経路は、webhook(5秒、`DefaultWebhookTimeout`)、リモートの統計(5秒、`remoteStatsTimeout`)、添付の確認(3秒、`attachmentFetchTimeout`)、WebFinger(10秒)、OAuthのclientの取得(10秒)、リモートの絵文字の情報(10秒、`emojimeta`の`fetchTimeout`)、疎通の診断(10秒、`remoteCheckHTTPTimeout`)、URLのプレビュー(管理画面の設定で、既定は10秒)、captchaの検証(10秒)。期限が10秒より長く、要求の中で送り直せる主な経路は、配送とAPの取得(30秒、`activitypub`のclient)、メディアプロキシ(30秒)、Web Push(30秒)、プラグインの`ctx.HTTP()`(30秒)、バックアップの通知(15秒) |
+| `workersRelay` | object | - | **Elythia独自**(#4304)。中継Worker(Cloudflare Workersで動かす中継。置き方は`tools/workers-relay/README.md`)を外向きの経路の1つにする。`proxies`の要素に`workers`と書いた位置に入り、その順で試す(`preferFor`に挙げた用途を除く)。**`proxies`に`workers`が無ければ使わない**(起動時に`the relay worker is not used`をWarnで出し、`workersRelay`の中身は検査しない)。`workers`は1つまでで、プロキシのURLも1つ以上書く(中継を使えない要求の行き先が無くなり、直接つないでしまうため。書かないと起動を止める)。キーは`endpoint`(中継WorkerのURL。httpsで、認証情報・パス・クエリ・フラグメントを含まないもの。Workerは`/relay`と`/health`だけに答えるので、パスを付けると起動を止める)、`secrets`(共有シークレット。1つか2つ。2つ書くと、Workerに断られたときにもう1つで送り直し、以後はそちらを使う。入れ替えの途中で止めないため)、`purposes`(中継を使う用途。`deliver`と`fetch`から選ぶ。既定は`deliver`だけ。`media`と`other`は起動を止める。中継Workerは宛先へ送るヘッダーを絞り(`Authorization`などを落とす)、宛先を待つ時間(既定15秒)でbodyの読み出しも打ち切るので、webhookやWeb Push、大きなメディアは黙って壊れるため)、`preferFor`(#4413。中継を先に使う用途。`purposes`に挙げた用途から選ぶ。既定は空。挙げた用途の要求は、`proxies`の中継の位置にかかわらず中継を先に試し、中継が使えなければ`proxies`の並びのとおりにプロキシを試す。挙げていない用途は`proxies`の並びのとおり。たとえば`proxies`が`[プロキシ, workers]`で`purposes: [deliver, fetch]`、`preferFor: [deliver]`なら、配送は中継が先、取得はプロキシが先で中継が予備になる。`purposes`に無い用途を書くと起動を止める)、`dailyLimit`(1日の件数のしきい値。既定は90,000で、0以下は起動を止める)、`viaProxy`(Workerへの接続にプロキシを通すか。既定はfalse。trueにすると、プロキシが止まったときに中継も一緒に使えなくなる)。**中継を使うのは、用途が`purposes`にあり、宛先がhttpsの名前(IPアドレスと`localhost`を除く。URLに認証情報を含まない)で、GETか長さの分かるPOSTで、`proxyBypassHosts`に無い要求だけ**。それ以外は中継を飛ばして次の経路へ回す。宛先はプロキシと同じく、送る前に名前解決して検査する(`proxy`の行)。`allowedPrivateNetworks`で許した内部の宛先は中継へ出さず、次の経路へ回す(内部の名前と要求の中身がCloudflareへ出るため)。**送り直すのは、宛先へ届いていないと分かる失敗だけ**: Workerへつながらなかった(要求を書く前の失敗)、Workerがシークレットを断った、Workerが取り決めに合わないと返した(パスかメソッドの不一致。endpointかWorkerの版の誤り)、Workerがその要求を断った(宛先の形、bodyの大きさ。Worker側の上限は既定4 MiB)、Cloudflareの1日の上限(Error 1027)、Workerが宛先へつながらなかったと返した(Cloudflareが`cf-error-type`を付けて返す521・522・523・525・526・530)。前の3つ(と、下のWorkerが返したと分からない応答)では中継を30秒止まったとみなし(Warn`relay worker is unavailable`、戻ったらInfo`relay worker is available again`)、1027ではUTCの0時まで使わない。Workerの例外(接続が切れた、時間切れ)と、目印の無い応答(1027以外)は、届いたか分からないので送り直さず、要求は失敗する(配送なら再試行に回る)。**当日の件数はRedisで数え**(キーは`workersRelay:count:<UTCの日付>`に`redis.prefix`と`:`を前に付けたもの。`redis.prefix`が空なら付けない。期限は3日)、`dailyLimit`を超えたらUTCの0時まで使わない(Warn`reached the daily limit`)。Redisで数えられないときは中継を使い続け、1分に1行Warnを出す。リダイレクトはWorkerが追わず、3xxをそのまま返す(行き先はElythiaがいつもどおり検査して追う)。応答の大きさとタイムアウトは、ほかの経路と同じくElythia側の上限も効く(Worker側でも、宛先を待つのは既定15秒まで)。宛先の検査は、経路を選ぶ前にも行う(どの経路でも断る宛先に、止まった経路の試し直しの番を使わせないため)。`endpoint`・`dailyLimit`・`viaProxy`は`MK_WORKERSRELAY_ENDPOINT`などで上書きできる。`secrets`・`purposes`・`preferFor`は、設定ファイルにキーがあるときだけ`MK_`で上書きできる(`proxies`と同じ)。設定の一覧の出力では、シークレットは伏せる |
+| `proxySmtp` | string | - | SMTP 配送のプロキシ URL。`http://host:port` (HTTP CONNECT)、`https://host:port`、`socks5://[user:pass@]host:port` (#496)。**`proxy` と `proxySmtp` (と`proxies`の各要素) は、URL として読めない値や対応していない scheme (`socks4://` など) なら起動しない** (以前は proxy を使わない直結に黙って倒れ、送信元の IP が出ていた)。対応する scheme は `http` / `https` / `socks5` / `socks5h` |
+| `proxyBypassHosts` | []string | - | プロキシを迂回するホスト (HTTP のみ。`proxies`を書いたときは全部のプロキシに共通)。リクエストの host を小文字化 + punycode にした形との完全一致で照合する (一覧側も同じ形に揃えるので、Unicode や大文字で書いてもよい) |
+| `allowedPrivateNetworks` | []string | - | プライベート IP / loopback / metadata service へのアウトバウンド接続を許可する CIDR allowlist。AP fetch / URL preview / mediaproxy / `RemoteStatsFetcher` (#943) で共通に効く。`proxy` (`proxies`) 設定時も同じ判定を proxy へ渡す前の宛先検査に使うので、ここに入れた範囲は proxy 経由でも許可される (proxy 自体への接続はこの設定と無関係に常に許可)。開発時の self-loop 用途 (`127.0.0.0/8` 等)、本番では空のまま運用する |
 | `outgoingAddress` | string | - | 外向き HTTP の送信元 IP として bind するアドレス。複数 NIC 環境で federation 配信の source IP を固定する用途 (#496)。不正値は警告のみで kernel auto-pick に fallback |
 | `trustProxy` | []string / string / `false` | private + loopback (下記) | `X-Forwarded-For` を信頼する前段 proxy。詳細は下記 |
 | `outgoingAddressFamily` | string | `dual` | DNS 解決後の IP family 制限。`"ipv4"` / `"ipv6"` 指定で該当 family のみで dial、`"dual"` または空で両方 (#496) |
@@ -219,6 +234,38 @@ cp .config/docker.yml.example .config/docker.yml
 - **`[]` は「信頼しない」。** 以前の Elythia は空リストを既定値として扱っていたが、upstream (`config.trustProxy ?? 既定`) では空リストがそのまま効くので揃えた。
 - UNIX ソケットで待ち受けている場合は接続元アドレスが無いので、`X-Forwarded-For` を右から左へ見て `trustProxy` に含まれない最初の (解析できる) アドレスを採る。`X-Forwarded-For` が無ければ `X-Real-IP` を使う (接続できるのは同じホストの proxy だけという前提)。**`false` / `[]` でもこれらのヘッダは読む** — その場合は `X-Forwarded-For` の右端 (前段 proxy が追記した接続元) がそのまま採られる。
 
+#### CDN (Cloudflare など) の後ろに置くとき
+
+クライアント IP は、rate limit・サインイン履歴・IP 履歴 (`user_ip`) のほか、**連合の配送元の IP (#4339)** と、**受信を止める IP の照合 (#4340)** にも使う。配送元の IP は、受信 (inbox への POST) の送り元を、相手のサーバーと組にして記録し、管理画面のサーバーの情報に出す。**前段の設定を誤ると、どの利用者もどの配送も、前段のアドレスから来たように見える** (管理画面で、どのサーバーの配送元の IP も同じアドレスになる)。
+
+CDN → nginx → Elythia の構成では、`X-Forwarded-For` は「元の送り元, CDN のエッジ」の順で届く (CDN が元の送り元を書き、nginx の `$proxy_add_x_forwarded_for` が接続元の CDN のエッジを足す)。Elythia は右から見て `trustProxy` に含まれない最初のアドレスを採るので、**CDN のエッジの範囲を信頼しないと、CDN のエッジのアドレスを採る**。次のどちらかで、元の送り元を採れるようにする。
+
+- **`trustProxy` に CDN のエッジの範囲を足す。** Cloudflare は自社のエッジの IP の範囲を公開している。既定 (private と loopback) を残すなら、それも書く (例: `trustProxy: ['<Cloudflare の範囲>', ..., 'uniquelocal', 'loopback']`)。範囲は CDN の側で変わることがあるので、ときどき見直す
+- **nginx で元の送り元に置き換える。** `ngx_http_realip_module` で CDN のエッジの範囲を `set_real_ip_from` に並べ、`real_ip_header CF-Connecting-IP;` にすると、`$remote_addr` が元の送り元になり、`X-Forwarded-For` に足されるのもそのアドレスになる。この場合は Elythia の `trustProxy` は既定のままでよい
+
+**Cloudflare Tunnel (`cloudflared`) のように、同じホストやネットワークの中継が nginx へ繋ぐ構成では、既定のままでよい。** 中継は元の送り元を `X-Forwarded-For` に入れて渡し、nginx から見た接続元は中継の private のアドレスになるので、Elythia には「元の送り元, 中継のアドレス」の順で届き、既定の `trustProxy` (private を信頼する) が中継を飛ばして元の送り元を採る。確かめるには、公開の URL からサインインして、サインイン履歴に記録された IP が自分の送り元の IP と一致するかを見る。
+
+`CF-Connecting-IP` を無条件に `X-Forwarded-For` へ写す形 (`proxy_set_header X-Forwarded-For $http_cf_connecting_ip;`) にはしない。CDN を通らずに nginx へ直接届いたリクエストが、任意の IP を名乗れるため。CDN を置かず nginx だけの構成では、既定のままで元の送り元を採る。
+
+#### 外向きの通信の経路と件数を管理画面で見る (#4358)
+
+管理画面の「外向きの通信」(`/admin/outbound`) に、外向きの経路 (`proxies` / `proxy` のフォワードプロキシ、中継 Worker、直接) の状態と、外向きのすべての要求の件数を出す。管理者だけが見られる。
+
+- **件数は経路・用途・結果ごとに、UTC の日ごとに Redis に残る。** 用途は `deliver` / `fetch` / `media` / `other`、結果は `response` (応答あり) / `error` (エラー) / `retried` (その経路で届かず、次の経路で送り直した)。経路を選ぶ前に断った要求は「経路なし」に数える。プロキシを使う構成では、宛先の検査 (名前が引けない、内部の IP) がここに入る。プロキシの無い構成と `proxyBypassHosts` の宛先では、同じ検査が直接つなぐときに行われるので「直接」のエラーに数える。接続を使い回した要求も、その接続の経路で数える (HTTP/2 で使い回すときは経路を選び直さないが、接続が張られた経路で数える。#4360 より前は「経路なし」に数えていた)。各プロセスがメモリで数え、10 秒ごとに `outbound:count:<UTCの日付>` (`redis.prefix` が前に付く) のハッシュへ足す。最後に書いてから 9 日で消え、画面は当日と過去 7 日を出す。Redis に書けないときは、要求は止めず、数を捨てずに次に回して 1 分に 1 行 Warn を出す (書けたのに応答が失われたときは、その分を二重に足すことがある)。再起動や反映でも消えない。今の `/metrics` と 1 時間ごとのログ (`outbound: requests by purpose`) はそのまま
+- **経路の状態は、各プロセスが 15 秒ごとに `outbound:routes` のハッシュへ書く。** 画面は 1 分以内に書いたプロセスの分を並べる。プロキシは `host:port` だけを出し、URL の認証情報は出さない
+- **中継 Worker は、画面の「止める」で全部のプロセスから外せる。** 状態は DB (`meta.workersRelayDisabled`) に持つので、再起動しても止めたまま。操作は meta の更新の通知 (`metaUpdated`) で各プロセスがすぐ読み直す。通知が届かなかったプロセスも、写しが 5 秒より古くなった後の要求で読み直す (その要求自体は前の値で送る)。止めている間は、中継を飛ばして次の経路 (フォワードプロキシ) を使う。`proxies` に `workers` が無い構成では操作を出さない。中継を経路から恒久的に外すときは、これまでどおり `proxies` から `workers` を消す
+- プロキシが 1 つ以上あれば、中継 Worker を使わない構成でも、止まったプロキシの記録を外向きの全部の Transport (共有のもの、プラグイン、診断、OAuth) で共有する (#4358 より前は、中継 Worker を使うときだけ共有していた)
+
+#### 指定した IP からの受信を止める (#4340)
+
+管理画面の「全般」の「連合」にある「受信を止めるIP」に、1 行に 1 つ、IP アドレスか CIDR の範囲を書くと、そこから届く配送 (inbox への POST) を 403 で断る。ドメインを変えて立て直してくる相手でも、同じマシンから送ってくる限り止まる。設定できるのは管理者だけで、DB の `meta."inboundBlockedIps"` に入る (設定ファイルや `MK_` の環境変数には無い)。
+
+- **IPv4 で /16、IPv6 で /32 より広い範囲と、1000 を超える行は書けない。** 書いた行は正規の形に揃えて保存する (`203.0.113.77/24` は `203.0.113.0/24` になる)
+- **止める前に、欄の下の「この一覧から送ってきたサーバーを見る」で、巻き添えになるサーバーを確かめる。** 配送を中継するサービスや大きなホスティングでは、多くのサーバーが同じ IP から送ってくる。出せるのは配送元の IP の記録 (#4339) にあるものだけで、記録は `enableIpLogging` が有効なときだけ取る
+- 止めるのは受信だけ。こちらからの配送や、アカウント・投稿の取得 (GET) は止めない。止めた受信は、当たった行ごとに 1 分に 1 回まで `inbox: refused a delivery from a blocked IP` のログ (IP と、署名の鍵の申告上のホスト) に出る
+- **照合に使う送り元の IP は、上の `trustProxy` に沿って求める。前段の設定を誤ると、どの配送も前段のアドレスから来たように見える。** そのままでは止めたい相手に当たらず、止まらない。そこで前段のアドレスを書くと、すべての受信が止まる。書く前に、管理画面のサーバーの情報の「配送元のIP」が、サーバーごとに違うアドレスになっていることを確かめる
+- TS 版へ戻すと、この一覧は読まれず、止まらなくなる
+
 ### 検索
 
 | キー | 型 | 説明 |
@@ -235,7 +282,7 @@ provider 別の挙動:
 
 - `sqlLike` (デフォルト) — `lower(text) LIKE '%q%'` で部分一致検索する。**ILIKE ではない** — pg_bigm の GIN index (`gin (lower(text) gin_bigm_ops)`) は LIKE しか加速せず、ILIKE だと拡張を入れても index が効かないため。追加の DB 拡張は不要だが、index が無ければ note 行数に対して線形スキャンになる。
 - `sqlPgroonga` — PGroonga の `&@~` 演算子で全文検索する。日本語を含む高速な転置 index 検索が利用可能。**事前に PostgreSQL 側で pgroonga 拡張のインストールと note.text への index 作成が必要** (下記)。
-- `meilisearch` — 別プロセスの Meilisearch にノートを index する。`meilisearch.host` 必須。未設定時は自動的に `sqlLike` にフォールバックする。
+- `meilisearch` — 別プロセスの Meilisearch にノートを index する。`meilisearch.host` 必須。未設定時は自動的に `sqlLike` にフォールバックする(起動時に警告する。`fulltextSearch.provider`が`sqlLike` / `sqlPgroonga` / `meilisearch` / `none`のどれでもない値のときも同じ。[効いていない設定の警告](#効いていない設定の警告-3056))。
 
 #### PGroonga セットアップ
 
@@ -269,8 +316,28 @@ Elythia 側のマイグレーションには含めていない。pgroonga 拡張
 
 | キー | 型 | 説明 |
 |---|---|---|
+| `logging.level` | string | 全体の閾値。`debug` / `info` / `warn` / `error` / `fatal` / `off`(何も書かない)。既定は`info`。`MK_LOGGING_LEVEL`で上書きできる (#3089) |
+| `logging.format` | string | `pretty`(既定。1行の`key=value`のテキスト)か`json`(1行1件のJSON)。アクセスログにも掛かる。`MK_LOGGING_FORMAT`で上書きできる (#3089) |
+| `logging.access.statusClasses` | []string | アクセスログに書くstatusの分類(`2xx` / `3xx` / `4xx` / `5xx`)。**`logging.access`を書かないときは全部書く**(本家は何も書かない。[docs/divergence/config.md](divergence/config.md))。書いたとき(`access: {}`や`access: ~`も含む)は本家と同じく、挙げた分類だけを書き、空なら何も書かない。`logging.level`は見ない。環境変数`MK_LOGGING_ACCESS_STATUSCLASSES`(カンマ区切り)は、設定ファイルに`statusClasses`を書いたときだけ効く (#3089) |
+| `logging.domains` | map | ロガーの名前ごとの閾値。値は`logging.level`と同じ。名前が等しいか「名前.」で始まるロガーに効き、最も長く一致したものを使う(本家と同じ)。名前の決め方は下にある。環境変数では変えられない (#4371) |
 | `logging.sql.disableQueryTruncation` | bool | SQLログのクエリ切り詰めを無効化 |
 | `logging.sql.enableQueryParamLogging` | bool | SQLログにパラメータ値を含める |
+
+`serve`・`dump-routes`・`migrate`・`backup take`・`backup daemon`が読む。値が不正なら起動しない(本家と同じ)。設定を読む前のログ(起動の1行目と、設定を読めなかったとき)は既定(`pretty`・`info`)で書く。本家にある`logging.access.bodies`(要求と応答の本文の採取)は効かず、書かれていれば起動時に警告を出す。本文にパスワードやトークンが入るため。ただし本家なら起動を止める値(範囲外の`bodies.maxBytes`、配列でない`statusClasses`)では、Elythiaも起動を止める。同じ設定ファイルをTSへ戻したときに初めて起動しない、ということを避けるため。
+
+**`logging.domains`の名前は、ログを書いたGoのパッケージから決まる (#4371)。** Elythiaのロガーには名前が無いので、記録の呼び出し元のパッケージのimport pathを使う。このモジュールのパッケージは、モジュールのパスと`internal/`を外し、`/`を`.`に変える(`internal/activitypub` → `activitypub`、`internal/queue/processors` → `queue.processors`、`plugin` → `plugin`)。モジュールの外のパッケージは、import pathの`/`を`.`に変えた名前になる。`cmd/elythia`(mainパッケージ)から書いたログは`main`になる。プラグインは同梱のものも別のモジュールなので、たとえば`plugins/status`は`github.com.elythia-network.elythia-plugin-status`になる。
+
+- **本家のドメイン名とは一致しない。** 本家の例の`core.boot`や`queue.deliver`は、Elythiaでは何にも当たらない。同じ設定ファイルを使い回すときは、Elythiaの名前で書き直す
+- GORMのログ(遅いクエリとSQLのエラー)は`db`の名前になる。go-redisのログは`redislog`
+- ログを書く補助関数を挟むと、補助関数のパッケージの名前になる
+- 既定のロガー経由で標準のlogから流れる行(`serve`のnet/httpの`http: TLS handshake error`など)は名前が無く、全体の閾値で絞る。`slog.NewLogLogger`で受ける行(`backup daemon`のAPIのhttp.Serverのエラー)は、書いた側の`net.http`になる
+- 値の検査は本家と同じ。名前が空・前後に空白がある(空白の範囲はJavaScriptの`trim()`と同じ)・`.`が続く、または値が不正か空(`queue:`だけの行)なら起動しない。`domains`が表でなくても起動しない
+- 名前は書いたとおりに読む(大文字と小文字を区別する)。viperはキーの`.`を階層として読み、`queue: error`と`queue.deliver: debug`を並べるとどちらか一方を(実行ごとに違う方を)落とすので、`domains`だけは設定ファイルを直接読む。`logging`と`domains`のキー自体は、ほかのキーと同じく大文字と小文字を区別しない。別名(`*name`)とマージ(`<<:`)は、ほかのキーと同じく解く
+- `domains`に全体より低い閾値があると、その閾値までの記録を組み立ててから名前で絞るので、その分の費用がかかる。書かないときは前と同じ処理になる
+
+**JSONの形は本家と違う。** 一般のログは、Goの`log/slog`のJSONの形(`{"time":…,"level":"INFO","msg":…,<属性を平らに並べる>}`)で書く。本家は`{"timestamp":…,"level":"info","message":…,"loggerName":…,"attributes":{…},…}`で、キーの名前・levelの大文字小文字・属性の入れ子が違う。TSのMisskeyから移ったときは、収集のクエリを直す必要がある。アクセスログは`{"type":"access","timestamp":…,"method":…,"uri":…,"statusCode":…,"durationMs":…}`の形で、名前と時刻の形(UTCのミリ秒)は本家に合わせた。違いは、本家の`route`(ルートの型)の代わりに`uri`(テキストと同じく秘密のパラメータの値を伏せる)を書くことと、本家にある`responseSizeBytes`・`processId`・`isPrimary`・`workerId`が無いこと。
+
+`logging.level`・`logging.format`・`logging.domains`のどれかを書いたときは、GORMのログ(遅いクエリとSQLのエラー)もslogを通して同じ形式と閾値で書く。書かないときは前と同じく、GORMの書式で標準出力へ書く。`backup take`・`backup daemon`も、書いたときだけ、保存先などの警告を同じ形式と閾値で書く(書かないときは前と同じく標準のlogの書式)。`serve`と`dump-routes`では、標準のlogにしか出ないエラー(net/httpの`http: TLS handshake error`など)を、閾値がinfoより上ならその閾値で書く(`warn`で消えないようにするため。`fatal`ではerrorとして流れるので書かない)。
 
 ### バックアップ (`backup.*`)
 
@@ -331,6 +398,7 @@ Elythia 側のマイグレーションには含めていない。pgroonga 拡張
 | `MK_DB_USER` | `db.user` |
 | `MK_DB_PASS` | `db.pass` |
 | `MK_DB_EXTRA_CONNECTIONTIMEOUTMILLIS` | `db.extra.connectionTimeoutMillis` |
+| `MK_DB_JIT` | `db.jit` |
 | `MK_REDIS_HOST` | `redis.host` |
 | `MK_REDIS_PORT` | `redis.port` |
 | `MK_REDIS_PASS` | `redis.pass` |
@@ -353,11 +421,11 @@ Elythia 側のマイグレーションには含めていない。pgroonga 拡張
 
 用途別Redisも同様 (例: `MK_REDISFORPUBSUB_HOST`)。
 
-**上表は一部。** `internal/config/config.go` の `bindEnvKeys()` は **96 キー**を
-登録している。内訳は用途別 Redis 5 系統 (`redis` / `redisForPubsub` /
-`redisForJobQueue` / `redisForTimelines` / `redisForReactions`) が各 9、`db.*` が 10、
-`logging.sql.*` が 2、`sentryForBackend.options.{dsn,environment}` が 2、
-`maintenance.*` が 2、残り 35 がトップレベル。全量はその関数を見ること。
+**上表は一部。** `internal/config/config.go` の `bindEnvKeys()` は **100 キー**を
+登録している (関数の中の文字列の数)。内訳は用途別 Redis 5 系統 (`redis` / `redisForPubsub` /
+`redisForJobQueue` / `redisForTimelines` / `redisForReactions`) が各 9、`db.*` が 11、
+`logging.*` が 4 (`level` / `format` / `sql.*` の 2)、`sentryForBackend.options.{dsn,environment}` が 2、
+`maintenance.*` が 2、`workersRelay.*` が 3、残り 33 がトップレベル。全量はその関数を見ること。
 
 **登録の有無で「作れるか」だけが変わる。** Viper は `AutomaticEnv` を有効にしている
 ので、**設定ファイルにそのキーが書かれていれば `MK_` で上書きできる**。`bindEnvKeys()`
@@ -379,6 +447,21 @@ Elythia 側のマイグレーションには含めていない。pgroonga 拡張
 `MK_MEILISEARCH_APIKEY` は効きません。
 
 ファイルに書かずに環境変数だけで設定したいものは `bindEnvKeys()` への追加が要ります。
+
+効かない`MK_*`は、起動時に警告します(次の節)。
+
+### 効いていない設定の警告 (#3056)
+
+起動はするが黙って効かない設定を、`serve`の起動時にWarnで出し、`admin/self-check`と`elythia doctor`の`config.consistency`にも出す。**起動は止めない**(開発の構成や、今動いている構成を起動できなくしないため)。`doctor`でも警告なので、終了コードは変えない。値は出さず、キーの名前だけを出す。環境変数はプロセスごとに見る。`admin/self-check`に出るのは応答したプロセスの分だけで、ロールを分けた構成のqueue側の分は、そのプロセスの起動ログで見る。`migrate`や`backup`のサブコマンドは警告を出さない。
+
+| 警告 | 条件 |
+|---|---|
+| 効いていない`MK_*`(`key`は変数の名前) | `MK_`で始まる、空でない環境変数のうち、viperが読まないもの。読む名前は、viperが値を組み立てるときに使うキーの一覧(`AllKeys()`。設定ファイルにあるキーと`bindEnvKeys()`のキー)から作るので、上の表と同じ判定になる(ファイルに`host:`とだけ書いたnullのキーも、キーはあるので効く)。設定ではない変数(`MK_ONLY_SERVER` / `MK_ONLY_QUEUE`と、開発用の`MK_UPSTREAM_DIR` / `MK_UPSTREAM_REQUIRE`)は除く。名前は大文字だけを見る(viperが大文字の名前しか読まないため、小文字の`mk_db_host`は警告もしない)。本家だけが読む変数(`MK_DISABLE_CLUSTERING`など)も、Elythiaでは効かないので警告する。**制限**: 設定ファイルにキーはあるが、Elythiaが使わないキー(TS版から引き継いだ設定にある本家だけのキーなど)に当たる変数は、viperは読むので警告しない(値はどこにも使われない)。プラグインが自分で読む変数は`MK_`で始めない(`plugin.Config`のGoDoc) |
+| `fulltextSearch.provider` | `sqlLike` / `sqlPgroonga` / `meilisearch` / `none`(大文字小文字は問わない)のどれでもない。`sqlLike`で検索する |
+| `meilisearch.host` | `fulltextSearch.provider`が`meilisearch`なのに`meilisearch.host`が無い。`sqlLike`で検索する |
+| `url` | `http`で、ホストがlocalhost(`*.localhost`を含む)でもループバックのアドレスでもない |
+
+設定ではない`MK_*`の一覧(`internal/config/consistency.go`の`nonConfigEnv`)は、Goのコード(テストを除く)が文字列で読む`"MK_..."`のうち、設定のキーではないもの全部と一致するかをテスト(`TestNonConfigEnvMatchesSources`)が確かめる。
 
 **`MK_*` は設定ファイルより優先されます。** 手元で export したまま
 `internal/config` のテストを走らせると、ファイルの値を期待するケースが落ちます。

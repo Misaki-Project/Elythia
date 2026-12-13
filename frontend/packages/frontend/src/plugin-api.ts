@@ -388,13 +388,13 @@ export type NoteOptionDefinition = {
 	 */
 	isSet?: (value: unknown) => boolean;
 	/**
-	 * One line the post form shows while the value is set (#67). 例:
+	 * One line the post form shows while the value is set (#4405). 例:
 	 * 「指定したサーバーにだけ配送: 2サーバー・16人のフォロワー」。押すとダイアログを開き、
 	 * 横の外すボタンで値を消す。ダイアログの中でも、クリアの横に出す。省略するか null を返すと、行を出さない。
 	 */
 	summary?: (value: unknown) => string | null;
 	/**
-	 * Text shown next to the dialog's clear button while editing (#67). 2行まで
+	 * Text shown next to the dialog's clear button while editing (#4405). 2行まで
 	 * (`\n` で改行する。超えた分は切る)。未設定の値 (null) でも呼ぶので、
 	 * 「何も絞らない」ことの説明にも使える。省略すると summary を使う。
 	 */
@@ -405,7 +405,7 @@ export type NoteOptionDefinition = {
 export type NoteOptionRegistration = NoteOptionDefinition & { plugin: string };
 
 /**
- * What a note header badge receives about the note (#67).
+ * What a note header badge receives about the note (#4405).
  *
  * **misskey-js の Note をそのまま渡さない。** 上流が Note の形を変えても、
  * プラグインとの約束がここで止まるようにする。必要な項目が増えたら足す。
@@ -421,7 +421,7 @@ export type BadgeNote = {
 
 /**
  * A badge drawn next to the visibility and local-only icons of a note header
- * (#67). `component` は `note` ([BadgeNote]) を唯一の prop として受け取る。
+ * (#4405). `component` は `note` ([BadgeNote]) を唯一の prop として受け取る。
  * 何も出さないときは空の要素を描けばよい。
  */
 export type NoteHeaderBadgeDefinition = {
@@ -495,7 +495,22 @@ export type SlotName =
 	 *
 	 * `admin:federation` と同じく、**描画されることは権限の保証ではない**。
 	 */
-	| 'admin:user';
+	| 'admin:user'
+	/**
+	 * 通報の一覧 (コントロールパネル > 通報) の各カード。対象の通報が
+	 * ctx.report に入る (#3183)。
+	 *
+	 * 一覧のカードは畳まれているので、**モデレーターがカードを開いたときに
+	 * 初めて描画される**。閉じて開き直したときに、もう一度描画されることもある
+	 * (スマートフォンのフォルダのページ表示)。
+	 *
+	 * 通報ごとの補足 (要約・過去の対応・外部の判定など) は、モデレーターが
+	 * 判断するその場所に出す。**枠は表示専用**で、解決などの操作は本体の
+	 * ボタンが行う。
+	 *
+	 * `admin:federation` と同じく、**描画されることは権限の保証ではない**。
+	 */
+	| 'admin:abuse-report';
 
 /** Minimal user shape handed to slots. 内部の型をそのまま渡さない。 */
 export type SlotUser = {
@@ -504,11 +519,30 @@ export type SlotUser = {
 	host: string | null;
 };
 
+/**
+ * Minimal abuse report shape handed to the `admin:abuse-report` slot (#3183).
+ *
+ * 本文 (comment) やモデレーションノートは渡さない。要るならプラグインが API
+ * (`admin/abuse-user-reports`) で読む。内部の型をそのまま渡すと、本家が
+ * 応答の形を変えたときにプラグインが壊れる。
+ */
+export type SlotAbuseReport = {
+	id: string;
+	targetUserId: string;
+	reporterId: string;
+	/** Whether a moderator has resolved the report. */
+	resolved: boolean;
+	/** How it was resolved; null while unresolved or when left unset. */
+	resolvedAs: 'accept' | 'reject' | null;
+};
+
 export type SlotContext = {
 	/** プロフィール系のスロットで、表示中のユーザー。 */
 	user?: SlotUser;
 	/** インスタンス系のスロットで、表示中のホスト。 */
 	host?: string;
+	/** `admin:abuse-report` で、表示中の通報。 */
+	report?: SlotAbuseReport;
 };
 
 /**
@@ -648,7 +682,7 @@ export type PluginHost = {
 	/** Additions to how notes are drawn. */
 	readonly note: {
 		/**
-		 * Draws a badge in the note header, next to the local-only icon (#67).
+		 * Draws a badge in the note header, next to the local-only icon (#4405).
 		 * 1 つのプラグインにつき 1 つまで。並びはプラグイン名の昇順。
 		 */
 		registerHeaderBadge(badge: NoteHeaderBadgeDefinition): void;
@@ -1084,6 +1118,30 @@ export function pluginTimelineSettingItems(tl: PluginTimeline, saved: () => Reco
 /** Returns the mounts registered for a slot, ordered by plugin name. */
 export function slotMounts(name: SlotName): Registration[] {
 	return registry.get(name) ?? [];
+}
+
+/**
+ * Builds the `admin:abuse-report` slot context from an admin abuse report.
+ *
+ * 渡す値を決める場所を 1 か所にする。カードがそのまま report を渡すと、本文や
+ * モデレーションノートまでプラグインへ渡る。
+ */
+export function abuseReportSlotContext(report: {
+	id: string;
+	targetUserId: string;
+	reporterId: string;
+	resolved: boolean;
+	resolvedAs?: 'accept' | 'reject' | null;
+}): SlotContext {
+	return {
+		report: {
+			id: report.id,
+			targetUserId: report.targetUserId,
+			reporterId: report.reporterId,
+			resolved: report.resolved,
+			resolvedAs: report.resolvedAs ?? null,
+		},
+	};
 }
 
 function toSlotUser(v: { id: string; username: string; host: string | null } | null): SlotUser | null {

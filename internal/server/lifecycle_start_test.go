@@ -32,11 +32,17 @@ var partsStartedByStartBackground = map[string]bool{
 	"pollExpiryWorker":            true,
 	"fedRuleHits":                 true,
 	"instanceTouchBuffer":         true,
+	"tokenLastUsed":               true,
 	"sigCapBuffer":                true,
+	"fedErrBuffer":                true,
 	"reactionFlushWorker":         true,
+	"outboundRequestLog":          true,
+	"outboundRouteCounts":         true,
+	"outboundRouteStatus":         true,
 	"instanceCounterBuffer":       true,
 	"deliveryHealth":              true,
 	"inboxHealth":                 true,
+	"relayHealth":                 true,
 	"retentionAggregateAtStartup": true,
 	"emojiInvalidationQueue":      true,
 	"userCacheLink":               true,
@@ -74,6 +80,7 @@ func wrapStarts(s *Server) func() []string {
 // once and returns (TestNewServer_ConstructionStartsNoPart sees it in the DB).
 var partGoroutineMarkers = map[string]string{
 	"instanceTouchBuffer":   "instance.(*TouchBuffer).runLoop(",
+	"tokenLastUsed":         "accesstoken.(*LastUsedBuffer).runLoop(",
 	"sigCapBuffer":          "instance.(*CapabilityBuffer).runLoop(",
 	"instanceCounterBuffer": "instance.(*CounterBuffer).runLoop(",
 	// deliveryHealthとinboxHealthは同じ型なので、goroutineは2つになる。
@@ -190,7 +197,7 @@ func TestNewServer_ConstructionStartsNoPart(t *testing.T) {
 	require.NoError(t, srv.StartBackground())
 	want := map[string]int{}
 	for key, n := range map[string]int{
-		"instanceTouchBuffer": 1, "sigCapBuffer": 1, "instanceCounterBuffer": 1,
+		"instanceTouchBuffer": 1, "tokenLastUsed": 1, "sigCapBuffer": 1, "instanceCounterBuffer": 1,
 		"deliveryHealth+inboxHealth": 2, "serverStatsPub": 1, "queueStatsPub": 1,
 		"fedRuleHits": 1, "emojiInvalidationQueue": 1, "workers": 3,
 	} {

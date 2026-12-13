@@ -94,6 +94,12 @@ type NoteRepository interface {
 	Delete(note *model.Note) error
 	Update(note *model.Note, column string, value any) error
 	UpdateFields(noteID string, fields map[string]any) error
+	// UpdateFieldsUnlessEditedAfter applies fields only while the note's stored
+	// edit time is NULL or not after editedAt, and reports whether it wrote.
+	UpdateFieldsUnlessEditedAfter(noteID string, fields map[string]any, editedAt time.Time) (bool, error)
+	// UpdateFieldsIfExists applies fields like UpdateFields and reports whether
+	// the note row still existed.
+	UpdateFieldsIfExists(noteID string, fields map[string]any) (bool, error)
 	IncrementCount(noteID, column string, delta int) error
 	IncrementReaction(noteID, reaction string, delta int) error
 	ListByUserID(userID string, untilID, sinceID string, limit int) ([]*model.Note, error)
@@ -118,6 +124,11 @@ type NoteRepository interface {
 	// SQL で絞ることで、post-fetch filter によるページ過少充填と followers
 	// 判定の N+1 を避ける (#1418 review)。
 	ListByUserIDFiltered(userID, viewerID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes bool) ([]*model.Note, error)
+	// ListByUserIDForInvestigation は admin/show-user-notes (#3424) 用。公開範囲は
+	// 匿名と同じ public/home に固定し、ListByUserIDFiltered と違って、返信先・
+	// リノート元の作者の凍結・退会と、センシティブなチャンネルでは落とさない
+	// (モデレーターが調べる対象なので)。with* の意味は ListByUserIDFiltered と同じ。
+	ListByUserIDForInvestigation(userID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes bool) ([]*model.Note, error)
 	// ListByChannelID は channel の note を viewer の可視性で絞って返す。
 	// channels/timeline は public channel 自体が誰でも閲覧可能だが、そこに投稿
 	// された note 個々の visibility (followers / specified) は viewer 単位で
@@ -133,6 +144,17 @@ type NoteRepository interface {
 	// generateUgcVisibilityQueryForVisitor).
 	ListLocalByChannelID(channelID, viewerID, untilID, sinceID string, limit int) ([]*model.Note, error)
 	FindManyByIDsWithUser(ids []string) ([]*model.Note, error)
+	// FindManyByIDsWithKnownUsers is FindManyByIDsWithUser that takes the
+	// authors found in known instead of reading them again, and reads only the
+	// authors missing from it. The values of known must be full user rows read
+	// in the same request (they are attached to the notes as is). nil or empty
+	// known behaves like FindManyByIDsWithUser.
+	//
+	// The returned notes' User is the very value given in known, which the
+	// caller may share with other notes and with a process-wide cache (the
+	// CachedUserRepository entries); treat it as read-only and do not modify
+	// it in place.
+	FindManyByIDsWithKnownUsers(ids []string, known map[string]*model.User) ([]*model.Note, error)
 	// FindManyLocalReferenceMetadataByIDs loads only the fields needed to validate
 	// inbound local references, without hydrating note relations.
 	FindManyLocalReferenceMetadataByIDs(ids []string) ([]*model.Note, error)
@@ -247,8 +269,9 @@ type NoteRepository interface {
 	//
 	// filter の withRenotes / includeMyRenotes / includeRenotedMyNotes /
 	// includeLocalRenotes / withFiles は applyTimelineFilter で他 timeline と同じ
-	// SQL を適用する (#1498, upstream getFromDb と一致)。muting / WithReplies は
-	// user-list-timeline では使わない (返信は上記 per-member 経路、muting は対象外)。
+	// SQL を適用する (#1498, upstream getFromDb と一致)。muting などの base-filter は
+	// handler が filter に積む (#1681)。WithReplies は使わない (返信は上記の
+	// per-member 経路)。
 	ListByUserList(listID string, limit int, sinceID, untilID string, filter model.TimelineDBFilter) ([]*model.Note, error)
 	// CountReplyTargets returns the users that userID most frequently replies
 	// to, ordered by reply count descending. Used by
@@ -393,6 +416,57 @@ func (r *noteRepository) UpdateFields(noteID string, fields map[string]any) erro
 	return r.db.Model(&model.Note{}).Where("id = ?", noteID).Updates(fields).Error
 }
 
+// UpdateFieldsIfExists applies fields to the note and reports whether a row
+// was written (#4319). ローカルの編集で、読んだ後に消されたノートを見分けるのに使う。
+func (r *noteRepository) UpdateFieldsIfExists(noteID string, fields map[string]any) (bool, error) {
+	if len(fields) == 0 {
+		return false, nil
+	}
+	res := r.db.Model(&model.Note{}).Where("id = ?", noteID).Updates(fields)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// AdvanceNoteEditedAt returns an UpdateFields value for "updatedAt" that moves
+// the stored edit time forward to t but never back (#4318). A NULL becomes t.
+//
+// 送り手の `updated` の無いリモートの編集で、受け取った日時を書くのに使う。
+// 保存済みの編集日時は送り手の `updated` (5 分先まで受ける) のこともあるので、
+// そのまま書くと編集日時が戻る。PostgreSQL の GREATEST は NULL を無視する。
+func AdvanceNoteEditedAt(t time.Time) any {
+	return gorm.Expr(`GREATEST("updatedAt", ?)`, t)
+}
+
+// AdvanceLocalNoteEditedAt returns an UpdateFields value for "updatedAt" that
+// moves the stored edit time to t, or at least one millisecond past the stored
+// value (#4320).
+//
+// ローカルの編集の日時は連合先へ `updated` (ミリ秒まで) として送る。Mastodon は
+// `updated` が保存済みより新しい Update だけを編集として扱うので、同じミリ秒の中の
+// 2 回の編集や、時計の遅れたプロセスでの編集でも、送る値が必ず前の値より進むように
+// する。
+func AdvanceLocalNoteEditedAt(t time.Time) any {
+	return gorm.Expr(`GREATEST("updatedAt" + interval '1 millisecond', ?)`, t)
+}
+
+// UpdateFieldsUnlessEditedAfter applies fields only while the stored
+// "updatedAt" is NULL or not after editedAt (#4318).
+//
+// リモートの編集を並行に処理すると、読んだ時点では古い版を捨てる判定を
+// どちらも通るので、書き込みの側でも比べる。後から書く古い版が、先に書いた
+// 新しい版を上書きしないように。
+func (r *noteRepository) UpdateFieldsUnlessEditedAfter(noteID string, fields map[string]any, editedAt time.Time) (bool, error) {
+	res := r.db.Model(&model.Note{}).
+		Where(`id = ? AND ("updatedAt" IS NULL OR "updatedAt" <= ?)`, noteID, editedAt).
+		Updates(fields)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // CountLocalNotes returns the total number of notes authored by local users,
 // including replies. nodeinfo `usage.localPosts` は本家 Misskey / Mastodon
 // と同じ「local post の総数」定義なので replies も含めて数える。
@@ -515,6 +589,17 @@ func (r *noteRepository) ListPublicNotesForFeed(userID string, limit int) ([]*mo
 }
 
 func (r *noteRepository) ListByUserIDFiltered(userID, viewerID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes bool) ([]*model.Note, error) {
+	return r.listByUserID(userID, viewerID, untilID, sinceID, limit, withFiles, withReplies, withRenotes, withChannelNotes, false)
+}
+
+func (r *noteRepository) ListByUserIDForInvestigation(userID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes bool) ([]*model.Note, error) {
+	return r.listByUserID(userID, "", untilID, sinceID, limit, withFiles, withReplies, withRenotes, withChannelNotes, true)
+}
+
+// listByUserID is the body of ListByUserIDFiltered and
+// ListByUserIDForInvestigation. investigation keeps the rows that refer to
+// suspended or deleted authors and the notes in sensitive channels (#3424).
+func (r *noteRepository) listByUserID(userID, viewerID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes, investigation bool) ([]*model.Note, error) {
 	var notes []*model.Note
 	q := r.db.Where(`"userId" = ?`, userID)
 	// upstream の generateVisibilityQuery 相当を LIMIT 前に push down する。
@@ -523,7 +608,9 @@ func (r *noteRepository) ListByUserIDFiltered(userID, viewerID, untilID, sinceID
 	// N+1 になるため、LIMIT 前に SQL で絞る。条件は core/note.CanSeeNote と
 	// 一致させる (note_reaction.ListByUserID と同じ可視性定義)。
 	q = applyViewerVisibility(q, viewerID)
-	q = applySuspendedEmbedAuthorExclusion(q)
+	if !investigation {
+		q = applySuspendedEmbedAuthorExclusion(q)
+	}
 	if untilID != "" {
 		q = q.Where("id < ?", untilID)
 	}
@@ -552,7 +639,7 @@ func (r *noteRepository) ListByUserIDFiltered(userID, viewerID, untilID, sinceID
 	}
 	if !withChannelNotes {
 		q = q.Where(`"channelId" IS NULL`)
-	} else if viewerID != userID {
+	} else if viewerID != userID && !investigation {
 		// upstream users/notes.ts: withChannelNotes でも本人以外にはセンシティブ
 		// チャンネルの投稿を出さない (`channel.isSensitive = false`)。
 		q = q.Where(`("channelId" IS NULL OR EXISTS (
@@ -831,7 +918,14 @@ func (r *noteRepository) ExistingNoteIDsOnPrimary(ids []string) ([]string, error
 // Notes that are not found are simply omitted from the result.
 func (r *noteRepository) FindManyByIDsWithUser(ids []string) ([]*model.Note, error) {
 	ids = storableIDs(ids)
-	return r.findManyByIDsWithUser(ids, false)
+	return r.findManyByIDsWithUser(ids, false, nil)
+}
+
+// FindManyByIDsWithKnownUsers is FindManyByIDsWithUser reusing the authors in
+// known (see the interface).
+func (r *noteRepository) FindManyByIDsWithKnownUsers(ids []string, known map[string]*model.User) ([]*model.Note, error) {
+	ids = storableIDs(ids)
+	return r.findManyByIDsWithUser(ids, false, known)
 }
 
 func (r *noteRepository) FindManyLocalReferenceMetadataByIDs(ids []string) ([]*model.Note, error) {
@@ -856,7 +950,7 @@ func (r *noteRepository) FindManyLocalReferenceMetadataByIDs(ids []string) ([]*m
 	return ordered, nil
 }
 
-func (r *noteRepository) findManyByIDsWithUser(ids []string, primary bool) ([]*model.Note, error) {
+func (r *noteRepository) findManyByIDsWithUser(ids []string, primary bool, known map[string]*model.User) ([]*model.Note, error) {
 	ids = storableIDs(ids)
 	if len(ids) == 0 {
 		return nil, nil
@@ -869,7 +963,7 @@ func (r *noteRepository) findManyByIDsWithUser(ids []string, primary bool) ([]*m
 	if len(notes) == 0 {
 		return nil, nil
 	}
-	if err := hydrateNoteRelations(db, notes); err != nil {
+	if err := hydrateNoteRelationsWithUsers(db, notes, known); err != nil {
 		return nil, err
 	}
 
@@ -934,6 +1028,12 @@ func (r *noteRepository) HydrateNotes(notes []*model.Note) error {
 // 子を持たないため、reply target の子は辿らない。この深さを変えるときは、
 // 可視性のゲート (notehide / note_filter / webpush / webhook) も同じ深さに揃える。
 func hydrateNoteRelations(db func() *gorm.DB, notes []*model.Note) error {
+	return hydrateNoteRelationsWithUsers(db, notes, nil)
+}
+
+// hydrateNoteRelationsWithUsers is hydrateNoteRelations taking the authors in
+// known instead of reading them; only the authors missing from known are read.
+func hydrateNoteRelationsWithUsers(db func() *gorm.DB, notes []*model.Note, known map[string]*model.User) error {
 	if len(notes) == 0 {
 		return nil
 	}
@@ -1020,24 +1120,46 @@ func hydrateNoteRelations(db func() *gorm.DB, notes []*model.Note) error {
 		hydrate = append(hydrate, s)
 	}
 
-	// (3) author user を 1 query で取得し配線する。
+	// (3) author user を 1 query で取得し配線する。呼び出し元が同じ要求の中で
+	// 読んだ利用者 (known) はそのまま使い、足りない分だけを引く (#4273)。
+	// i/notifications は通知の送り手と閲覧者を先に引いており、ノートの著者は
+	// ほとんどがそのどちらかなので、同じ行をもう 1 度読まずに済む。
 	userIDSet := make(map[string]struct{}, len(hydrate))
+	userByID := make(map[string]*model.User, len(hydrate))
 	for _, n := range hydrate {
-		if n.UserID != "" {
-			userIDSet[n.UserID] = struct{}{}
+		if n.UserID == "" {
+			continue
 		}
+		if u := known[n.UserID]; u != nil {
+			userByID[n.UserID] = u
+			continue
+		}
+		userIDSet[n.UserID] = struct{}{}
 	}
 	if len(userIDSet) > 0 {
 		var users []*model.User
 		if err := db().Where("id IN ?", mapKeys(userIDSet)).Find(&users).Error; err != nil {
 			return err
 		}
-		userByID := make(map[string]*model.User, len(users))
 		for _, u := range users {
 			userByID[u.ID] = u
 		}
+	}
+	if len(userByID) > 0 || len(userIDSet) > 0 {
 		for _, n := range hydrate {
 			n.User = userByID[n.UserID]
+		}
+	}
+	// 2 段目の埋め込みは SQL の除外 (applySuspendedEmbedAuthorExclusion) が
+	// 見ない。退会したローカルの利用者のノートが引用の引用として出ないよう、
+	// 著者を配線した後でここで外す (#4385)。ID は残すので、クライアントには
+	// 消えたノートとして見える。
+	for _, s := range renoteTargetSubs {
+		if s.Renote != nil && authorDeletedLocally(s.Renote.User) {
+			s.Renote = nil
+		}
+		if s.Reply != nil && authorDeletedLocally(s.Reply.User) {
+			s.Reply = nil
 		}
 	}
 
@@ -1072,7 +1194,22 @@ func hydrateNoteRelations(db func() *gorm.DB, notes []*model.Note) error {
 
 func (r *noteRepository) FindManyByIDsWithUserOnPrimary(ids []string) ([]*model.Note, error) {
 	ids = storableIDs(ids)
-	return r.findManyByIDsWithUser(ids, true)
+	return r.findManyByIDsWithUser(ids, true, nil)
+}
+
+// noteWithoutDeletedLocalAuthorSQL returns a condition that holds when the note
+// in noteCol, its reply target and its renote target were not written by a
+// local user who deleted their account (#4385). It is the SQL form of
+// core/notesfilter.HasDeletedLocalAuthor, for lists that page over rows
+// pointing at notes (favorites, clips) so a page is not left short.
+func noteWithoutDeletedLocalAuthorSQL(noteCol string) string {
+	return `NOT EXISTS (SELECT 1 FROM "note" dn JOIN "user" du ON du."id" IN (dn."userId", dn."replyUserId", dn."renoteUserId") WHERE dn."id" = ` + noteCol + ` AND du."isDeleted" = true AND du."host" IS NULL)`
+}
+
+// authorDeletedLocally reports whether u is a local user who deleted their
+// account and whose row was kept (#4385).
+func authorDeletedLocally(u *model.User) bool {
+	return u != nil && u.IsDeleted && u.IsLocal()
 }
 
 // mapKeys returns the keys of a string-set as a slice (順序不定)。
@@ -1162,7 +1299,7 @@ func (r *noteRepository) ListFeaturedByUser(userID, viewerID, untilID string, li
 	// 74ms。この形で 2〜3ms)。
 	// 返信先・リノート元は applySuspendedEmbedAuthorExclusion で見る。著者と
 	// 同じ人なら、上の著者の判定で済んでいる。
-	candidates = candidates.Where(`NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ? AND su."isSuspended" = true)`, userID)
+	candidates = candidates.Where(`NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ? AND `+hiddenAuthorSQL+`)`, userID)
 	candidates = applySuspendedEmbedAuthorExclusion(candidates)
 	candidates = candidates.Order(`"id" DESC`).Limit(FeaturedNotesPerUserCandidateWindow)
 	// 窓の行をそのまま並べ替える (id で note を引き直さない)。
@@ -1220,11 +1357,14 @@ func (r *noteRepository) ListMentions(userID, visibility string, following bool,
 	//
 	// 両枝とも containment 演算子 `@>` で書く: `scalar = ANY(array)` は GIN を使えず、
 	// `array @> ARRAY[scalar]` だけが GIN index 対象になる。viewer は単一要素なので
-	// 論理的に等価で、将来 visibleUserIds に GIN index を足せば mentions 枝
-	// (IDX_note_mentions, #1427) と揃って planner が BitmapOr で両枝 index 利用できる
-	// (#1484 review)。
+	// 論理的に等価で、両枝ともGINの部分index(IDX_note_mentions_nonempty /
+	// IDX_note_visibleUserIds_nonempty、#4331)を使い、plannerはBitmapOrで両方を引ける。
+	//
+	// それぞれの枝にcardinality(...) > 0を付けるのは、GINのindexが空でない配列だけの
+	// 部分index(#4331)なため。@> ARRAY[x]が真なら配列は空でないが、plannerはそれを
+	// 導けないので、同じ条件を書かないと部分indexを使えず、noteを全部読む。
 	q := r.db.
-		Where(`(mentions @> ARRAY[?]::varchar[] OR "visibleUserIds" @> ARRAY[?]::varchar[])`, userID, userID)
+		Where(`((cardinality(mentions) > 0 AND mentions @> ARRAY[?]::varchar[]) OR (cardinality("visibleUserIds") > 0 AND "visibleUserIds" @> ARRAY[?]::varchar[]))`, userID, userID)
 	// visibility push-down: mention 対象 (= viewer = userID) が CanSeeNote で
 	// 見られる note のみ返す。mentions 配列は本文の @user パース結果で specified
 	// の visibleUserIds とは独立なので、これが無いと followers/specified note を
@@ -1301,7 +1441,8 @@ func (r *noteRepository) SearchByTag(tagGroups [][]string, viewerID string, limi
 		for i := range clean {
 			ph[i] = "?"
 		}
-		conds = append(conds, "tags @> ARRAY["+strings.Join(ph, ",")+"]::varchar[]")
+		// cardinality(tags) > 0はGINの部分index(#4331)を使うための条件。
+		conds = append(conds, "(cardinality(tags) > 0 AND tags @> ARRAY["+strings.Join(ph, ",")+"]::varchar[])")
 		for _, t := range clean {
 			args = append(args, t)
 		}
@@ -1370,7 +1511,8 @@ func (r *noteRepository) ListByFileID(fileID, sinceID, untilID string, limit int
 	if limit > 100 {
 		limit = 100
 	}
-	q := r.db.Where(`"fileIds" @> ARRAY[?]::varchar[]`, fileID)
+	// cardinality("fileIds") > 0はGINの部分index(#4331)を使うための条件。
+	q := r.db.Where(`cardinality("fileIds") > 0 AND "fileIds" @> ARRAY[?]::varchar[]`, fileID)
 	if sinceID != "" {
 		q = q.Where(`"id" > ?`, sinceID)
 	}
@@ -1458,8 +1600,8 @@ func applyTimelineFilter(q *gorm.DB, f model.TimelineDBFilter) *gorm.DB {
 		q = q.Where(`(`+cond+`)`, args...)
 	}
 	if f.IncludeMyRenotes != nil && !*f.IncludeMyRenotes && f.ViewerID != "" {
-		// "userId" は JOIN を持つ呼び出し元 (ListByUserList の user_list_membership)
-		// で membership.userId と衝突するため "note". で修飾する (#1498)。
+		// "userId" は ListByUserList で外側の user_list_membership m.userId が見える
+		// (LATERAL、#4332) ので、取り違えないよう "note". で修飾する (#1498)。
 		q = q.Where(`NOT (`+pureRenoteCondSQL+` AND "note"."userId" = ?)`, f.ViewerID)
 	}
 	if f.IncludeRenotedMyNotes != nil && !*f.IncludeRenotedMyNotes && f.ViewerID != "" {
@@ -1536,8 +1678,9 @@ func applyTimelineFilter(q *gorm.DB, f model.TimelineDBFilter) *gorm.DB {
 		// 同じ一覧を使うので、2 つの経路の結果が揃う。
 		//
 		// IN (?, ?, ...) に展開せず配列 1 つで渡すのは、件数ごとに別の文になって
-		// prepared statement が増えないようにするため。"userId" は JOIN 併用時の
-		// 曖昧性回避のため "note". で修飾する (#1498)。
+		// prepared statement が増えないようにするため。"userId" は ListByUserList で
+		// 外側の user_list_membership m.userId が見える (LATERAL、#4332) ので、
+		// 取り違えないよう "note". で修飾する (#1498)。
 		muted := pgarray.StringArray(f.MutedUserIDs)
 		q = q.Where(
 			`"note"."userId" <> ALL(?::varchar[]) AND ("renoteUserId" IS NULL OR "renoteUserId" <> ALL(?::varchar[])) AND ("replyUserId" IS NULL OR "replyUserId" <> ALL(?::varchar[]))`,
@@ -1594,6 +1737,16 @@ func applyTimelineFilter(q *gorm.DB, f model.TimelineDBFilter) *gorm.DB {
 	return q
 }
 
+// hiddenAuthorSQL is the condition on a "user" row aliased su that hides the
+// user's notes from listings: suspended, or a local user who deleted their
+// account (model.User.HiddenFromNonModerators).
+//
+// **退会したローカルの利用者も凍結と同じに扱う (#4385)。** canPurgeAccount が
+// false の退会では行もノートも残る。退会の処理は凍結の印も立てるが、それに
+// 頼ると、isDeleted だけが立った行 (DB を直接書き換えた場合など) で一覧が
+// すべて開く。凍結を見る経路はすべてこの条件を使う。
+const hiddenAuthorSQL = `(su."isSuspended" = true OR (su."isDeleted" = true AND su."host" IS NULL))`
+
 // applySuspendedAuthorExclusion excludes notes whose author, reply target, or
 // renote target belongs to a suspended user (upstream
 // generateSuspendedUserQueryForNote)。viewer に依らず常に適用する。
@@ -1605,7 +1758,7 @@ func applyTimelineFilter(q *gorm.DB, f model.TimelineDBFilter) *gorm.DB {
 // ようにここへ集約する。
 func applySuspendedAuthorExclusion(q *gorm.DB) *gorm.DB {
 	notExists := func(col string) string {
-		return `NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ` + col + ` AND su."isSuspended" = true)`
+		return `NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ` + col + ` AND ` + hiddenAuthorSQL + `)`
 	}
 	return q.Where(
 		notExists(`"note"."userId"`) +
@@ -1630,7 +1783,7 @@ func applyRequireSigninAuthorExclusion(q *gorm.DB) *gorm.DB {
 // ここで落とす。
 func applySuspendedEmbedAuthorExclusion(q *gorm.DB) *gorm.DB {
 	cond := func(col string) string {
-		return `(` + col + ` IS NULL OR ` + col + ` = "note"."userId" OR NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ` + col + ` AND su."isSuspended" = true))`
+		return `(` + col + ` IS NULL OR ` + col + ` = "note"."userId" OR NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ` + col + ` AND ` + hiddenAuthorSQL + `))`
 	}
 	return q.Where(cond(`"note"."replyUserId"`) + ` AND ` + cond(`"note"."renoteUserId"`))
 }
@@ -1656,6 +1809,9 @@ func (r *noteRepository) ListHomeTimeline(userID string, limit int, sinceID, unt
 // ListHomeTimelineUnhydrated is ListHomeTimeline without the pack relations, for callers that
 // merge it with another list and hydrate only the rows they keep (#3611).
 func (r *noteRepository) ListHomeTimelineUnhydrated(userID string, limit int, sinceID, untilID string, filter model.TimelineDBFilter) ([]*model.Note, error) {
+	if filter.FollowingCountKnown && filter.FollowingCount+len(filter.FollowedChannelIDs) <= homeTimelinePerFolloweeMax {
+		return r.listHomeTimelinePerFollowee(userID, limit, sinceID, untilID, filter)
+	}
 	q := r.db
 	if len(filter.FollowedChannelIDs) > 0 {
 		q = q.Where(
@@ -1683,6 +1839,80 @@ func (r *noteRepository) ListHomeTimelineUnhydrated(userID string, limit int, si
 	q = applyTimelineFilter(q, filter)
 	var notes []*model.Note
 	if err := q.Find(&notes).Error; err != nil {
+		return nil, err
+	}
+	return notes, nil
+}
+
+// homeTimelinePerFolloweeMax is the largest number of followed users and
+// followed channels together for which ListHomeTimelineUnhydrated reads each
+// followee's and each channel's notes separately (#4356).
+//
+// 今の形 (note_pkey を新しい方から読み、フォローしている人のノートを拾う) は、
+// 読む行数が「LIMIT × 全体の流量 ÷ フォローしている人の流量」になり、フォローが
+// 少ない人や静かな人だけをフォローしている人ほど遅く、ノートの総数に比例して悪く
+// なる。フォローごとに引く形は費用がフォローの数に比例するので、少ないときだけ
+// こちらにする。
+//
+// 閾値は手元の計測で決めた (#4356。ノート 60 万件の fixture、本番と同じ db.New の
+// 接続 1 本で、同じ問い合わせを 40 回流した後半 30 回の中央値。limit 10、HTL の
+// フィルタ)。フォロー先を無作為に選んだ人では 5 人で 33.7ms→1.0ms、40 人で
+// 9.1ms→2.1ms、100 人でも 6.5ms→3.9ms と速く、200 人で 5.5ms→7.1ms と逆転した。
+// 投稿の多い順に選んだ人では今の形が約 3ms で一定で、40 人で 2.95ms→2.37ms、
+// 50 人で 2.92ms→3.18ms と逆転した。どちらの選び方でも遅くならない 40 人にする。
+// 測ったのはフォローしているチャンネルの無い人だけ。チャンネルも 1 つにつき 1 回
+// 索引を引くので、フォローしている人と合わせて数える (チャンネルを数百フォロー
+// している人が、この形に入って遅くならないように)。
+const homeTimelinePerFolloweeMax = 40
+
+// listHomeTimelinePerFollowee is ListHomeTimelineUnhydrated for viewers who
+// follow few users: it takes the newest notes of the viewer and of each
+// followee separately (LATERAL over ("userId", "id" DESC)), adds the notes of
+// the followed channels, then sorts and limits. It returns the same rows as
+// the general query (#4356). The followed channels are read one by one in the
+// same way.
+//
+// 条件 (可視性・返信・ミュートなど) は今の形と同じものを内側に置く。内側から
+// 外側の u が見えるが、条件の列は内側の note に先に解決される (#4332 と同じ)。
+// 本人とフォローしている人の分は channelId IS NULL、フォローしている
+// チャンネルの分は channelId IN (...) なので、2 つの枝は重ならない。
+func (r *noteRepository) listHomeTimelinePerFollowee(userID string, limit int, sinceID, untilID string, filter model.TimelineDBFilter) ([]*model.Note, error) {
+	inner := func(q *gorm.DB) *gorm.DB {
+		q = applyViewerVisibility(q, userID)
+		if sinceID != "" {
+			q = q.Where(`"note"."id" > ?`, sinceID)
+		}
+		if untilID != "" {
+			q = q.Where(`"note"."id" < ?`, untilID)
+		}
+		q = applyTimelineFilter(q, filter)
+		return q.Order(paginationOrder(sinceID, untilID, `"note"."id"`)).Limit(limit)
+	}
+	perUser := inner(r.db.Model(&model.Note{}).
+		Where(`"note"."userId" = u."uid"`).
+		Where(`"note"."channelId" IS NULL`))
+	users := r.db.Table(`(SELECT ?::varchar AS "uid" UNION SELECT "followeeId" FROM "following" WHERE "followerId" = ?) u`, userID, userID).
+		Select(`n.*`).
+		Joins(`CROSS JOIN LATERAL (?) n`, perUser)
+	q := r.db.Table(`(?) t`, users)
+	if len(filter.FollowedChannelIDs) > 0 {
+		// チャンネルも 1 つずつ引く。`"channelId" IN (...)` に ORDER BY id LIMIT を
+		// 付けると、チャンネルが 2 つ以上では ("channelId", id DESC) の順に読めず、
+		// 主キーを新しい方から読んで絞る (静かなチャンネルで表を全部読む) か、
+		// チャンネルの全ノートを並べ替える形になる。
+		perChannel := inner(r.db.Model(&model.Note{}).Where(`"note"."channelId" = c."cid"`))
+		// 一般の形の IN (...) と同じく、同じ ID が 2 回渡っても 1 回だけ引く
+		// (handler の一覧は OFFSET で読むので、読んでいる間にフォローが増えると重なりうる)。
+		channels := r.db.Table(`(SELECT DISTINCT unnest(?::varchar[]) AS "cid") c`, pgarray.StringArray(filter.FollowedChannelIDs)).
+			Select(`n.*`).
+			Joins(`CROSS JOIN LATERAL (?) n`, perChannel)
+		q = r.db.Table(`((?) UNION ALL (?)) t`, users, channels)
+	}
+	var notes []*model.Note
+	if err := q.Select(`t.*`).
+		Order(paginationOrder(sinceID, untilID, `t."id"`)).
+		Limit(limit).
+		Find(&notes).Error; err != nil {
 		return nil, err
 	}
 	return notes, nil
@@ -1973,8 +2203,8 @@ func (r *noteRepository) DeleteByUserBatch(userID string, batchSize int) (int64,
 }
 
 // ListByUserList returns notes authored by members of the given user list
-// with keyset pagination via paginationOrder. user_list_membership テーブルと
-// INNER JOIN してメンバーのノートだけを返す。channel ノートは除外する (TS互換)。
+// with keyset pagination via paginationOrder. user_list_membership の各メンバーの
+// ノートを LATERAL で新しい順に引いて並べ直す (#4332)。channel ノートは除外する (TS互換)。
 func (r *noteRepository) ListByUserList(listID string, limit int, sinceID, untilID string, filter model.TimelineDBFilter) ([]*model.Note, error) {
 	if limit <= 0 {
 		limit = 10
@@ -1982,43 +2212,33 @@ func (r *noteRepository) ListByUserList(listID string, limit int, sinceID, until
 	// #1452 (visibility) / #1496 (reply) push-down は viewer ID を使う。旧 viewerID
 	// 引数を filter.ViewerID に畳み込んだ (#1498)。
 	viewerID := filter.ViewerID
-	q := r.db.
-		Joins(`INNER JOIN "user_list_membership" m ON m."userId" = "note"."userId" AND m."userListId" = ?`, listID).
+	// メンバーごとに新しい順に上から引き(内側)、最後に並べ直す(外側)形にする
+	// (#4332)。以前はnoteとuser_list_membershipをJOINしてid順にLIMITしていたが、
+	// pgxは文を接続ごとに準備して使い回すので、同じ接続の6回目からPostgreSQLが
+	// 引数に依らない共通の計画(generic plan)に切り替える。この問い合わせでは共通の
+	// 計画が選ばれ、それはメンバーの全ノートを引いて並べ替える(メンバー100人で
+	// 228ms)。メンバーごとに上から引く形は、共通の計画でも同じ形になり、費用は
+	// メンバーの数に比例してノートの総数には比例しない(同じ条件で約6ms)。
+	// 条件は内側に置く。内側からはLATERALで外側のm(user_list_membership)が見える。
+	q := r.db.Model(&model.Note{}).
+		Where(`"note"."userId" = m."userId"`).
 		Where(`"note"."channelId" IS NULL`)
 	// visibility push-down: handler の post-fetch FilterVisible を SQL へ移し、
 	// LIMIT 前に絞ることで under-fill と followers 判定 N+1 を解消する (#1452)。
-	// 条件は FilterVisible (= CanSeeNote) と等価: public/home は常時、followers は
-	// viewer が author 本人か follow 済みのときだけ。specified は list timeline には
-	// 含めない既存挙動を維持する (DM 非表示 / upstream 準拠)。
-	// JOIN した user_list_membership m も "userId" 列を持つため、note 側の列は
-	// "note". で修飾して曖昧性を回避する。
-	if viewerID == "" {
-		q = q.Where(`"note"."visibility" IN ('public','home')`)
-	} else {
-		// upstream generateVisibilityQuery と同じ構造にする。
-		//   public / home は常時
-		//   自分の投稿
-		//   自分宛て (visibleUserIds / mentions に自分が含まれる)
-		//   followers 投稿で自分がフォロワー、または自分の投稿への返信
-		//
-		// 「自分宛て」は visibility を問わない。specified (DM) でも宛先に自分が
-		// 入っていればリスト TL に出る。以前は specified を一律 drop していたが、
-		// upstream にそのような特別扱いは無く、自分宛ての DM が欠落していた。
-		q = q.Where(
-			`("note"."visibility" IN ('public','home') `+
-				`OR "note"."userId" = ? `+
-				`OR ? = ANY("note"."visibleUserIds") `+
-				`OR ? = ANY("note"."mentions") `+
-				`OR ("note"."visibility" = 'followers' AND ("note"."userId" IN (`+
-				`SELECT f."followeeId" FROM "following" f WHERE f."followerId" = ?) `+
-				`OR "note"."replyUserId" = ?)))`,
-			viewerID, viewerID, viewerID, viewerID, viewerID)
-	}
+	// 条件は FilterVisible (= CanSeeNote) と等価。
+	// 内側からは LATERAL で外側の user_list_membership m が見えるので、note 側の列は
+	// "note". で修飾しておく (修飾しない列も内側の note に先に解決されるが、読み手が
+	// 取り違えないため)。
+	// 可視性は他の一覧と同じ条件 (noteVisibleToSQL)。specified (DM) でも宛先に
+	// 自分が入っていればリスト TL に出る。以前は specified を一律 drop していたが、
+	// upstream にそのような特別扱いは無く、自分宛ての DM が欠落していた。
+	visCond, visArgs := noteVisibleToSQL(`"note".`, viewerID)
+	q = q.Where(visCond, visArgs...)
 	// reply 内包: user_list_membership.withReplies を尊重して返信を出し分ける
 	// (#1496, upstream user-list-timeline getFromDb と一致)。返信でない / 自己への
 	// 返信 / viewer 宛ての返信 / メンバーが withReplies=ON のときだけ返信を含め、
-	// それ以外 (第三者宛ての返信) は既定で除外する。withReplies 列は JOIN した
-	// membership 由来なので m. で参照する。
+	// それ以外 (第三者宛ての返信) は既定で除外する。withReplies 列は外側の
+	// membership (LATERAL で見える m) 由来なので m. で参照する。
 	// upstream は各 OR 分岐に `replyId IS NOT NULL AND` ガードを付けるが、非返信は
 	// 先頭の `replyId IS NULL` 分岐が必ず拾うため、後続分岐のガードは冗長で省ける
 	// (replyId NOT NULL の reply にのみ replyUserId / withReplies 条件が効く)。
@@ -2042,8 +2262,15 @@ func (r *noteRepository) ListByUserList(listID string, limit int, sinceID, until
 	// は handler が filter に積むので applyTimelineFilter がここで適用する
 	// (#1681、upstream user-list-timeline の generateBaseNoteFilteringQuery 相当)。
 	q = applyTimelineFilter(q, filter)
+	q = q.Order(paginationOrder(sinceID, untilID, `"note"."id"`)).Limit(limit)
 	var notes []*model.Note
-	if err := q.Order(paginationOrder(sinceID, untilID, `"note"."id"`)).Limit(limit).Find(&notes).Error; err != nil {
+	if err := r.db.Table(`"user_list_membership" m`).
+		Select(`n.*`).
+		Joins(`CROSS JOIN LATERAL (?) n`, q).
+		Where(`m."userListId" = ?`, listID).
+		Order(paginationOrder(sinceID, untilID, `n."id"`)).
+		Limit(limit).
+		Find(&notes).Error; err != nil {
 		return nil, err
 	}
 	return r.hydrate(notes)

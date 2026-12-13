@@ -59,24 +59,34 @@ func TestRecordClientIP_SkipsInternalCalls(t *testing.T) {
 		"通常のリクエストは従来どおり記録すること")
 }
 
+// 印に載せた呼び出し元の名前 (#4398)。名前の無い印は内部呼び出しではあるが、
+// どのプラグインとしても見えない。
 func TestInternalCaller(t *testing.T) {
 	t.Parallel()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/plugin/fxtwitter-preview/lease", nil)
-	_, ok := InternalCaller(req.Context())
+	req := httptest.NewRequest(http.MethodPost, "/api/plugin/b/who", nil)
+	name, ok := InternalCaller(req.Context())
 	require.False(t, ok, "素のリクエストには呼び出し元が無い")
+	require.Empty(t, name)
 
-	_, ok = InternalCaller(MarkInternalCall(req).Context())
-	require.False(t, ok, "名前を載せない印では呼び出し元が無い")
+	host := MarkInternalCall(req)
+	require.True(t, IsInternalCall(host.Context()))
+	_, ok = InternalCaller(host.Context())
+	require.False(t, ok, "本体からの呼び出しには呼び出し元が無い")
 
-	anonymous := MarkInternalCallFrom(req, "")
-	require.True(t, IsInternalCall(anonymous.Context()), "空の名前でも内部呼び出しの印は付く")
-	_, ok = InternalCaller(anonymous.Context())
-	require.False(t, ok)
-
-	named := MarkInternalCallFrom(req, "x-mirror")
-	require.True(t, IsInternalCall(named.Context()))
-	name, ok := InternalCaller(named.Context())
+	fromA := MarkInternalCallFrom(req, "a")
+	require.True(t, IsInternalCall(fromA.Context()), "名前付きの印も内部呼び出しであること")
+	name, ok = InternalCaller(fromA.Context())
 	require.True(t, ok)
-	require.Equal(t, "x-mirror", name)
+	require.Equal(t, "a", name)
+
+	// 前の印は上書きされること。
+	name, ok = InternalCaller(MarkInternalCallFrom(fromA, "b").Context())
+	require.True(t, ok)
+	require.Equal(t, "b", name)
+	_, ok = InternalCaller(MarkInternalCall(fromA).Context())
+	require.False(t, ok, "本体の印で上書きしたら、前のプラグインの名前は残らない")
+
+	_, ok = InternalCaller(nil) //nolint:staticcheck // SA1012: nil Context を渡す挙動そのものを固定している
+	require.False(t, ok)
 }
