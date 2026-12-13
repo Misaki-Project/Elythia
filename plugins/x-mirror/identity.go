@@ -97,6 +97,32 @@ func (s *store) LearnHandle(ctx context.Context, xUserID, handle string, now tim
 	return tx.Commit()
 }
 
+// CurrentHandles returns the handle each account uses now, as far as known
+// (改名を知ったときに LearnHandle が直す、アカウントとプロフィールのハンドル)。
+// 知らない ID は返さない。
+func (s *store) CurrentHandles(ctx context.Context, xUserIDs []string) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT ids.id, COALESCE(a.handle, p.handle)
+		FROM (SELECT DISTINCT unnest($1::text[]) AS id) ids
+		LEFT JOIN xm_account a ON a.x_user_id = ids.id
+		LEFT JOIN xm_profile p ON p.x_user_id = ids.id AND p.payload IS NOT NULL
+		WHERE COALESCE(a.handle, p.handle) IS NOT NULL
+	`, xUserIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	out := map[string]string{}
+	for rows.Next() {
+		var id, handle string
+		if err := rows.Scan(&id, &handle); err != nil {
+			return nil, err
+		}
+		out[id] = handle
+	}
+	return out, rows.Err()
+}
+
 // MarkHandleMissing records that no account uses handle now.
 func (s *store) MarkHandleMissing(ctx context.Context, handle string, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
@@ -159,8 +185,14 @@ func (p *poller) resolveHandle(ctx context.Context, handle, scope string, now ti
 		// 前にこの名前のIDを知っていれば、名前での問い合わせが落ちているだけかも
 		// しれないので、IDで引いて、その人がまだこの名前を使っているかを確かめる。
 		if cached != nil && cached.XUserID != "" {
-			if id, ok, err := p.stillUses(ctx, cached.XUserID, handle, scope, now); err != nil || ok {
+			id, ok, unknown, err := p.stillUses(ctx, cached.XUserID, handle, scope, now)
+			if err != nil || ok {
 				return id, err
+			}
+			if unknown {
+				// IDでも確かめられなかった。名前の404だけで「無い」と決めず、取れない
+				// ことにする (無いと記録すると、確かめ直すまで本当に無い扱いになる)。
+				return "", errFetchUnavailable
 			}
 		}
 		if err := p.store.MarkHandleMissing(ctx, handle, now); err != nil {
@@ -173,24 +205,25 @@ func (p *poller) resolveHandle(ctx context.Context, handle, scope string, now ti
 }
 
 // stillUses checks by ID whether xUserID still uses handle. 確かめられなかった
-// ときは ok を false にし、呼び出し側は名前での答え (404) を使う。
-func (p *poller) stillUses(ctx context.Context, xUserID, handle, scope string, now time.Time) (string, bool, error) {
-	if ok, err := p.spend(ctx, scope, now); err != nil || !ok {
-		return "", false, err
+// (枠が無い・聞けなかった) ときは unknown を true にする。別のハンドルを使って
+// いると分かったときだけ ok も unknown も false。
+func (p *poller) stillUses(ctx context.Context, xUserID, handle, scope string, now time.Time) (id string, ok, unknown bool, err error) {
+	if spent, err := p.spend(ctx, scope, now); err != nil || !spent {
+		return "", false, err == nil, err
 	}
 	got, err := p.client.ProfileByID(ctx, xUserID)
 	if err != nil {
 		_ = p.handle429(ctx, err)
-		return "", false, nil
+		return "", false, true, nil
 	}
 	if err := p.saveFetchedProfile(ctx, got, now); err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	if normalizedScreenName(got.ScreenName) != handle {
-		return "", false, nil
+		return "", false, false, nil
 	}
 	p.log.Info("x-mirror kept a handle that FxTwitter could not look up by name", "handle", handle, "xUserId", xUserID)
-	return xUserID, true, nil
+	return xUserID, true, false, nil
 }
 
 // knownID returns the ID handle was last seen with, however old. 取りに行かない。

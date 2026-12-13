@@ -63,6 +63,20 @@ func (srv *server) profileAccount(ctx context.Context, handle string, now time.T
 	}
 }
 
+// staleProfileOwner returns who used handle last as far as known, without
+// asking X. 名前とIDの対応があればそれを使い (「無い」と記録していれば無し)、
+// 対応が無ければ、そのハンドルで保存したプロフィールの持ち主にする。
+func (srv *server) staleProfileOwner(ctx context.Context, handle string) (string, error) {
+	cached, err := srv.store.HandleLookup(ctx, handle)
+	if err != nil {
+		return "", err
+	}
+	if cached != nil {
+		return cached.XUserID, nil
+	}
+	return srv.store.ProfileIDByHandle(ctx, handle)
+}
+
 // profile returns an X account's profile and the viewer's subscription to it.
 //
 // state は ok(取れた)・not_found(X上に無い)・unavailable(まだ一度も取れていない)。
@@ -82,11 +96,19 @@ func (srv *server) profile(req plugin.Request) (any, error) {
 	out := map[string]any{"handle": body.Handle, "state": "unavailable", "url": "https://x.com/" + body.Handle}
 	xUserID, stored, err := srv.profileAccount(ctx, body.Handle, time.Now())
 	switch {
-	case errors.Is(err, errNoSuchAccount), errors.Is(err, errFetchUnavailable):
+	case errors.Is(err, errNoSuchAccount):
 		// FxTwitter は実在するアカウントにも一時的に404を返すので、404だけで「無い」と
-		// 決めない (#96)。保存済みのプロフィールがあれば、古い中身として出す。無ければ
-		// 「いまは表示できない」にする (画面はしばらくしてから開き直すよう案内する)。
-		if xUserID, err = srv.store.ProfileIDByHandle(ctx, body.Handle); err != nil {
+		// 決めず、「いまは表示できない」にする (#96)。ただし古い中身は出さない。ここに
+		// 来るのは、名前で引けず、前の持ち主がIDで見て別のハンドルを使っていると
+		// 分かったか、前の持ち主を知らないとき。前の持ち主のプロフィールを、この
+		// ハンドルの人として出してしまわないため。
+		out["stale"] = true
+		xUserID = ""
+	case errors.Is(err, errFetchUnavailable):
+		// 取れない (止まっている・聞けない・IDでも確かめられない) あいだは、この
+		// ハンドルの持ち主として最後に分かっている人の保存済みのプロフィールを、古い
+		// 中身として出す。持ち主が分からなければ出さない (#96)。
+		if xUserID, err = srv.staleProfileOwner(ctx, body.Handle); err != nil {
 			return nil, err
 		}
 		if xUserID != "" {
