@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -232,11 +231,7 @@ func fetchVideoWithAdmission(ctx context.Context, base *http.Client, rawURL stri
 }
 
 func validMP4FTYP(body []byte) bool {
-	if len(body) < 12 || string(body[4:8]) != "ftyp" {
-		return false
-	}
-	boxSize := binary.BigEndian.Uint32(body[:4])
-	return boxSize >= 12 && boxSize <= uint32(len(body))
+	return fxvideo.ValidMP4(body)
 }
 
 type videoProxyLimiter struct {

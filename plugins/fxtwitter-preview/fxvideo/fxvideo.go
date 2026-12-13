@@ -4,9 +4,11 @@
 package fxvideo
 
 import (
+	"encoding/binary"
 	"net/url"
 	"path"
 	"strings"
+	"time"
 )
 
 const (
@@ -14,7 +16,18 @@ const (
 	MaxBytes = 32 << 20
 	// MaxBitrate is the highest bitrate chosen.
 	MaxBitrate = 2_500_000
+	// WriteTimeout bounds writing a relayed video to the browser.
+	WriteTimeout = 2 * time.Minute
 )
+
+// ValidMP4 reports whether body starts with an MP4 ftyp box.
+func ValidMP4(body []byte) bool {
+	if len(body) < 12 || string(body[4:8]) != "ftyp" {
+		return false
+	}
+	size := binary.BigEndian.Uint32(body[:4])
+	return size >= 12 && size <= uint32(len(body))
+}
 
 // Video is a video in a FxTwitter status (media.videos)。
 type Video struct {

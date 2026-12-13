@@ -37,3 +37,21 @@ func TestSourcePicksTheBestRenditionThatFits(t *testing.T) {
 		}
 	}
 }
+
+func TestValidMP4(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"ftyp box", "\x00\x00\x00\x0cftypisom", true},
+		{"too short", "\x00\x00\x00\x0cftyp", false},
+		{"no ftyp", "\x00\x00\x00\x0cmoovisom", false},
+		{"box smaller than its header", "\x00\x00\x00\x08ftypisom", false},
+		{"box past the body", "\x00\x00\x00\x20ftypisom", false},
+	} {
+		if got := ValidMP4([]byte(tc.body)); got != tc.want {
+			t.Errorf("%s: ValidMP4 = %v", tc.name, got)
+		}
+	}
+}

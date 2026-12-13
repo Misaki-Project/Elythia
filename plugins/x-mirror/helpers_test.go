@@ -282,11 +282,17 @@ func (x *fakeX) client() *http.Client {
 			if strings.Contains(url, "/html/") {
 				return response(200, "text/html", "<html>"), nil
 			}
-			return response(200, "video/mp4", "mp4-bytes"), nil
+			if strings.Contains(url, "/junk/") {
+				return response(200, "video/mp4", "not an mp4 at all"), nil
+			}
+			return response(200, "video/mp4", testMP4), nil
 		}
 		return nil, fmt.Errorf("unexpected request %s", url)
 	})}
 }
+
+// testMP4 starts with an ftyp box, as a relayed MP4 must.
+const testMP4 = "\x00\x00\x00\x10ftypisom\x00\x00\x02\x00mp4-bytes"
 
 func (x *fakeX) count(prefix string) int {
 	x.mu.Lock()

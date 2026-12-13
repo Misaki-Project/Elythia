@@ -974,7 +974,15 @@ func (srv *server) video(req plugin.Request) (any, error) {
 	if !ok {
 		return nil, plugin.NewCodedStatusError(http.StatusTooManyRequests, "too many videos", "RATE_LIMIT_EXCEEDED")
 	}
-	defer release()
+	// 枠は、取ってきた動画を書き終えるまで (リクエストが終わるまで) 持つ。返した
+	// 時点で放すと、読むのが遅い相手に書いているあいだのメモリが数に入らない。
+	keep := false
+	defer func() {
+		if !keep {
+			release()
+		}
+	}()
+	reqCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, srv.cfg.RequestTimeout)
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
@@ -993,10 +1001,18 @@ func (srv *server) video(req plugin.Request) (any, error) {
 		return nil, plugin.NewCodedStatusError(http.StatusBadGateway, "video unavailable", "MEDIA_UNAVAILABLE")
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, fxvideo.MaxBytes+1))
-	if err != nil || len(data) > fxvideo.MaxBytes {
+	if err != nil || len(data) > fxvideo.MaxBytes || !fxvideo.ValidMP4(data) {
 		return nil, plugin.NewCodedStatusError(http.StatusBadGateway, "video unavailable", "MEDIA_UNAVAILABLE")
 	}
-	return plugin.Blob{ContentType: "video/mp4", Body: data, CacheControl: "private, no-store"}, nil
+	keep = true
+	if reqCtx.Done() == nil {
+		release()
+	} else {
+		context.AfterFunc(reqCtx, release)
+	}
+	// 書き込みにも上限を置く (fxtwitter-preview と同じ)。無いと、読まない相手が
+	// 動画をメモリに持たせたまま、いつまでも枠を塞げる。
+	return plugin.Blob{ContentType: "video/mp4", Body: data, CacheControl: "private, no-store", WriteTimeout: fxvideo.WriteTimeout}, nil
 }
 
 // proxyImage fetches one image from pbs.twimg.com and returns it as is.

@@ -460,9 +460,22 @@ func TestVideoRelayFollowsTheLendersPlaybackMode(t *testing.T) {
 	e2 := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
 	e2.api.videoMode = "nativeProxy"
 	seedTimeline(t, e2)
-	got, err := e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u1", Params: map[string]string{"postId": "1001"}})
-	if blob, ok := got.(plugin.Blob); err != nil || !ok || blob.ContentType != "video/mp4" || string(blob.Body) != "mp4-bytes" || blob.CacheControl != "private, no-store" {
+	// 枠は、リクエストが終わる (書き終える) まで持つ。書き込みにも上限を置く。
+	reqCtx, endRequest := context.WithCancel(context.Background())
+	got, err := e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u1", Ctx: reqCtx, Params: map[string]string{"postId": "1001"}})
+	if blob, ok := got.(plugin.Blob); err != nil || !ok || blob.ContentType != "video/mp4" || string(blob.Body) != testMP4 || blob.CacheControl != "private, no-store" || blob.WriteTimeout <= 0 {
 		t.Fatalf("video = %#v, %v", got, err)
+	}
+	if n := relaysRunning(); n != 1 {
+		t.Fatalf("relays running while writing = %d", n)
+	}
+	endRequest()
+	deadline := time.Now().Add(2 * time.Second)
+	for relaysRunning() != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := relaysRunning(); n != 0 {
+		t.Fatalf("relays running after the request = %d", n)
 	}
 	if e2.x.count("https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/v.mp4") != 1 {
 		t.Fatalf("requests = %v", e2.x.requests)
@@ -491,6 +504,15 @@ func TestVideoRelayFollowsTheLendersPlaybackMode(t *testing.T) {
 	}
 	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u2", Params: map[string]string{"postId": "1001"}})
 	wantStatus(t, err, http.StatusBadGateway)
+	// MP4 でない中身も返さない。断ったときは枠を放す。
+	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET payload = jsonb_set(payload, '{videoSource}', '"https://video.twimg.com/junk/v.mp4"') WHERE post_id = '1001'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u4", Params: map[string]string{"postId": "1001"}})
+	wantStatus(t, err, http.StatusBadGateway)
+	if n := relaysRunning(); n != 0 {
+		t.Fatalf("relays running after a refused video = %d", n)
+	}
 	// 非表示のポストはモデレーターにだけ。
 	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET state = 'hidden', payload = jsonb_set(payload, '{videoSource}', '"https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/v.mp4"') WHERE post_id = '1001'`); err != nil {
 		t.Fatal(err)
@@ -500,6 +522,12 @@ func TestVideoRelayFollowsTheLendersPlaybackMode(t *testing.T) {
 	if _, err := e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "mod", Moderator: true, Params: map[string]string{"postId": "1001"}}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func relaysRunning() int {
+	videoRelay.mu.Lock()
+	defer videoRelay.mu.Unlock()
+	return videoRelay.running
 }
 
 // 同時に運ぶ数と、1人が1分に始める数を絞る。
