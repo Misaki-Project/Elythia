@@ -176,6 +176,20 @@ export async function alert(props: { type?: 'error' | 'info' | 'success' | 'warn
 	await os.alert(props);
 }
 
+export { isYouTubeVideoId } from '@/utility/youtube-embed.js';
+
+/**
+ * Plays a YouTube video in front of the page (#89). 外を押すか Esc で閉じ、
+ * 閉じたらプレイヤーごと外すので再生も止まる。ID でなければ何もせず false。
+ */
+export async function openYouTubePlayer(videoId: string, title?: string): Promise<boolean> {
+	const { isYouTubeVideoId } = await import('@/utility/youtube-embed.js');
+	if (!isYouTubeVideoId(videoId)) return false;
+	const [os, { default: MkYouTubeModal }] = await Promise.all([import('@/os.js'), import('@/components/MkYouTubeModal.vue')]);
+	const { dispose } = os.popup(MkYouTubeModal, { videoId, title }, { closed: () => dispose() });
+	return true;
+}
+
 /** Asks with the host's confirm dialog (`os.confirm`). Resolves true when accepted (#94). */
 export async function confirm(props: { type?: 'error' | 'info' | 'success' | 'warning' | 'question'; title?: string; text?: string; okText?: string; cancelText?: string }): Promise<boolean> {
 	const os = await import('@/os.js');
