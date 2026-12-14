@@ -1205,6 +1205,10 @@ provideReactionTarget({ create: async reaction => {}, delete: async () => {}, us
 開いているあいだに投稿したノート (`PostedNote`: `id` / `text` / `visibility` / `localOnly`)
 を返す。投稿しなければ空の配列。`NoteEvents`の知らせは応答の後に別に動くので、
 投稿したノートを画面へすぐ出したいときは、読み直さずにこの戻り値を使う。
+このフォームは下書きを読みも書きもしない (本体の`instant`)。前に開いたフォームの
+本文が`initialText`に勝ったり、ふだんの書きかけを上書きしたりしないため。
+`initialCaret: 'start'`を渡すと、開いたときのカーソルを本文の先頭に置く (末尾にリンクを
+置き、その上にひとこと書く形)。
 
 YouTube の動画は`openYouTubePlayer(videoId, title?)`で、本体の前面の再生画面で開く (#89)。
 外を押すか Esc で閉じ、閉じたらプレイヤーごと外すので再生も止まる。11文字の動画の ID で

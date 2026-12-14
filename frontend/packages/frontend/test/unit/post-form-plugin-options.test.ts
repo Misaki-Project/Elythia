@@ -584,3 +584,44 @@ describe('MkPostForm remembers plugin note options like the visibility', () => {
 		expect(await submit(next)).toBeUndefined();
 	});
 });
+
+// Misaki: プラグインから開くフォーム (x-mirror の引用) は下書きを読みも消しもせず、
+// 指定があればカーソルを本文の先頭に置く。
+describe('MkPostForm instant forms and the initial caret', () => {
+	const draftKey = 'note:option-test-user';
+	function storeDraft(text: string) {
+		testState.storage.set('drafts', JSON.stringify({ [draftKey]: { updatedAt: new Date().toISOString(), data: { text, useCw: false, cw: null, visibility: 'public', localOnly: false, files: [], quoteId: null, reactionAcceptance: null, scheduledAt: null } } }));
+	}
+
+	test('an instant form keeps its own text and leaves the draft alone', async () => {
+		storeDraft('書きかけ');
+		const view = await mountWithOption({ props: { initialText: '\n\nhttps://x.com/a/status/2' } });
+		expect((view.container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('\n\nhttps://x.com/a/status/2');
+		await fireEvent.click(view.getByTestId('post-form-submit'));
+		await flush();
+		expect(createCalls()).toHaveLength(1);
+		const drafts = JSON.parse(testState.storage.get('drafts') ?? '{}') as Record<string, { data: { text: string } }>;
+		expect(drafts[draftKey]?.data.text).toBe('書きかけ');
+	});
+
+	test('a form with a draft still restores and clears it', async () => {
+		storeDraft('書きかけ');
+		const view = await mountWithOption({ instant: false });
+		expect((view.container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('書きかけ');
+		await fireEvent.click(view.getByTestId('post-form-submit'));
+		await flush();
+		expect(JSON.parse(testState.storage.get('drafts') ?? '{}')[draftKey]).toBeUndefined();
+	});
+
+	test('initialCaret start puts the caret before the text', async () => {
+		const view = await mountWithOption({ props: { initialText: '\n\nhttps://x.com/a/status/2', autofocus: true, initialCaret: 'start' } });
+		const textarea = view.container.querySelector('textarea') as HTMLTextAreaElement;
+		expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([0, 0]);
+	});
+
+	test('without initialCaret the caret goes after the text', async () => {
+		const view = await mountWithOption({ props: { initialText: 'abc', autofocus: true } });
+		const textarea = view.container.querySelector('textarea') as HTMLTextAreaElement;
+		expect(textarea.selectionStart).toBe(3);
+	});
+});

@@ -232,7 +232,7 @@ export async function form<F extends Record<string, PluginFormField>>(title: str
  * 投稿したノートは `NoteEvents` でもサーバー側のプラグインに届くが、そちらは
  * 応答の後に別に動くので、画面はこの戻り値で先に反映する。
  */
-export async function openPostForm(props: { initialText?: string }): Promise<PostedNote[]> {
+export async function openPostForm(props: { initialText?: string; initialCaret?: 'start' | 'end' }): Promise<PostedNote[]> {
 	const [os, { globalEvents }] = await Promise.all([import('@/os.js'), import('@/events.js')]);
 	// 投稿フォームは投稿のたびに notePosted を出す。開いているあいだだけ聞く (#93)。
 	const posted: PostedNote[] = [];
@@ -241,7 +241,10 @@ export async function openPostForm(props: { initialText?: string }): Promise<Pos
 	};
 	globalEvents.on('notePosted', onPosted);
 	try {
-		await os.post({ initialText: props.initialText });
+		// 下書きは読みも書きもしない (instant)。本体の下書きの鍵は「ふつうのノート」で
+		// 1つなので、読むと前に開いたフォームの本文が initialText に勝ち、書くと
+		// ふだんの書きかけを上書きする。
+		await os.post({ initialText: props.initialText, initialCaret: props.initialCaret, instant: true });
 	} finally {
 		globalEvents.off('notePosted', onPosted);
 	}
