@@ -468,6 +468,9 @@ func (srv *server) timeline(req plugin.Request) (any, error) {
 		Reposts string `json:"reposts"`
 		// Replies は show か hide (省くと show)。リポストされた返信も含めて外す。
 		Replies string `json:"replies"`
+		// XUserID narrows the list to one account the user subscribes to (デッキの
+		// カラムで選ぶ)。購読していなければ、空の一覧と notSubscribed を返す。
+		XUserID string `json:"xUserId"`
 	}
 	if err := plugin.BindStrict(req, &body); err != nil {
 		return nil, badRequest("invalid timeline request")
@@ -487,7 +490,28 @@ func (srv *server) timeline(req plugin.Request) (any, error) {
 	if body.Limit <= 0 || body.Limit > pageLimit {
 		body.Limit = 20
 	}
-	posts, err := srv.store.Timeline(req.Context(), timelineQuery{UserID: req.UserID(), Subscribed: body.Scope == "subscribed", HideReposts: body.Reposts == "hide", HideReplies: body.Replies == "hide", UntilID: body.UntilID, Limit: body.Limit})
+	q := timelineQuery{UserID: req.UserID(), Subscribed: body.Scope == "subscribed", HideReposts: body.Reposts == "hide", HideReplies: body.Replies == "hide", UntilID: body.UntilID, Limit: body.Limit}
+	var account *subscription
+	if body.XUserID != "" {
+		if !userIDPattern.MatchString(body.XUserID) {
+			return nil, badRequest("invalid xUserId")
+		}
+		subs, err := srv.store.Subscriptions(req.Context(), req.UserID())
+		if err != nil {
+			return nil, err
+		}
+		for i := range subs {
+			if subs[i].XUserID == body.XUserID {
+				account = &subs[i]
+			}
+		}
+		if account == nil {
+			return map[string]any{"posts": []*postDTO{}, "notSubscribed": true}, nil
+		}
+		// 選んだアカウントだけを出す。購読しているので、範囲は「購読中」と同じ。
+		q.Subscribed, q.Account = true, body.XUserID
+	}
+	posts, err := srv.store.Timeline(req.Context(), q)
 	if err != nil {
 		return nil, err
 	}
@@ -504,6 +528,9 @@ func (srv *server) timeline(req plugin.Request) (any, error) {
 	}
 	if err := srv.withLocal(req.Context(), req.UserID(), out); err != nil {
 		return nil, err
+	}
+	if account != nil {
+		return map[string]any{"posts": out, "account": map[string]string{"xUserId": account.XUserID, "handle": account.Handle}}, nil
 	}
 	return map[string]any{"posts": out}, nil
 }
