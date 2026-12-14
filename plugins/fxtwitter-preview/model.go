@@ -164,7 +164,7 @@ func statusIDFromURL(raw string) (string, bool) {
 		return "", false
 	}
 	parts := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
-	if len(parts) != 3 || parts[1] != "status" {
+	if !statusPathShape(parts) {
 		return "", false
 	}
 	username, err := url.PathUnescape(parts[0])
@@ -215,3 +215,19 @@ func safeHTTPSURL(raw string) string {
 func safeHTTPURL(raw string) string { return fxtext.SafeHTTPURL(raw) }
 
 func xProfileURL(handle string) string { return fxtext.XProfileURL(handle) }
+
+// statusPathShape accepts <user>/status/<id> and the links X makes to one
+// photo or video of it (<user>/status/<id>/photo/<n>、.../video/<n>、n は1〜4)。
+// どれも同じポストの埋め込みとして扱う。
+func statusPathShape(parts []string) bool {
+	switch len(parts) {
+	case 3:
+	case 5:
+		if (parts[3] != "photo" && parts[3] != "video") || len(parts[4]) != 1 || parts[4] < "1" || parts[4] > "4" {
+			return false
+		}
+	default:
+		return false
+	}
+	return parts[1] == "status"
+}

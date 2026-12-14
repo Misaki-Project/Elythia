@@ -615,7 +615,8 @@ test('session change clears owned media and revokes object URLs', async () => {
 });
 test('source matcher rejects forged, non-HTTPS and non-status identities', () => {
 	expect(statusID(input)).toBe('1234567890');
-	for (const href of ['http://x.com/a/status/123', 'https://x.com.evil.test/a/status/123', 'https://user@x.com/a/status/123', 'https://x.com:444/a/status/123', 'https://x.com/a/status/nope', 'https://x.com/a/status/123/extra', 'https://x.com/invalid!/status/123']) expect(statusID({ kind: 'url', href })).toBeNull();
+	for (const href of ['https://x.com/a/status/1234567890/video/1', 'https://x.com/a/status/1234567890/photo/4']) expect(statusID({ kind: 'url', href })).toBe('1234567890');
+	for (const href of ['https://x.com/a/status/123/video/5', 'https://x.com/a/status/123/video', 'https://x.com/a/status/123/media/1', 'https://x.com/a/status/123/video/1/extra', 'http://x.com/a/status/123', 'https://x.com.evil.test/a/status/123', 'https://user@x.com/a/status/123', 'https://x.com:444/a/status/123', 'https://x.com/a/status/nope', 'https://x.com/a/status/123/extra', 'https://x.com/invalid!/status/123']) expect(statusID({ kind: 'url', href })).toBeNull();
 });
 
 test('safe authenticated Blob opens with separate filename, accurate alt and sensitivity', async () => {
