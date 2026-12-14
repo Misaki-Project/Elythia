@@ -18,13 +18,17 @@ type tier struct {
 }
 
 type settings struct {
-	Mode                string    `json:"mode"`
-	MaxAccounts         int       `json:"maxAccounts"`
-	OnlineWindowMinutes int       `json:"onlineWindowMinutes"`
-	ActiveWindowHours   int       `json:"activeWindowHours"`
-	Tiers               []tier    `json:"tiers"`
-	UpdatedAt           time.Time `json:"updatedAt"`
-	UpdatedBy           string    `json:"updatedBy,omitempty"`
+	Mode                string `json:"mode"`
+	MaxAccounts         int    `json:"maxAccounts"`
+	OnlineWindowMinutes int    `json:"onlineWindowMinutes"`
+	ActiveWindowHours   int    `json:"activeWindowHours"`
+	Tiers               []tier `json:"tiers"`
+	// FeedPerHour and TreePerHour override the configuration file when set
+	// (null なら設定ファイルの feedPerHour / treePerHour)。
+	FeedPerHour *int      `json:"feedPerHour"`
+	TreePerHour *int      `json:"treePerHour"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+	UpdatedBy   string    `json:"updatedBy,omitempty"`
 }
 
 func defaultSettings() settings {
@@ -59,6 +63,12 @@ func (s settings) validate() error {
 	if s.ActiveWindowHours*60 < s.OnlineWindowMinutes {
 		return errors.New("activeWindowHours must cover onlineWindowMinutes")
 	}
+	if s.FeedPerHour != nil && (*s.FeedPerHour < 1 || *s.FeedPerHour > 10000) {
+		return errors.New("feedPerHour must be between 1 and 10000")
+	}
+	if s.TreePerHour != nil && (*s.TreePerHour < 0 || *s.TreePerHour > 10000) {
+		return errors.New("treePerHour must be between 0 and 10000")
+	}
 	if len(s.Tiers) > maxTiers {
 		return fmt.Errorf("at most %d tiers", maxTiers)
 	}
@@ -75,6 +85,21 @@ func (s settings) validate() error {
 		}
 	}
 	return nil
+}
+
+// budgetLimit is the per-hour limit of one of x-mirror's own budgets ("feed"
+// か "tree")。管理画面で決めた値を、無ければ設定ファイルの値を使う。
+func (s settings) budgetLimit(cfg config, scope string) int {
+	if scope == "feed" {
+		if s.FeedPerHour != nil {
+			return *s.FeedPerHour
+		}
+		return cfg.FeedPerHour
+	}
+	if s.TreePerHour != nil {
+		return *s.TreePerHour
+	}
+	return cfg.TreePerHour
 }
 
 // activity counts the subscribers of one account. Active includes Online.
@@ -98,12 +123,13 @@ func (s *store) Settings(ctx context.Context) (settings, error) {
 	var out settings
 	var tiers []byte
 	var updatedBy sql.NullString
+	var feedPerHour, treePerHour sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT mode, max_accounts, online_window_minutes,
-		       active_window_hours, tiers, updated_at, updated_by
+		       active_window_hours, tiers, feed_per_hour, tree_per_hour, updated_at, updated_by
 		FROM xm_settings WHERE singleton
 	`).Scan(&out.Mode, &out.MaxAccounts, &out.OnlineWindowMinutes,
-		&out.ActiveWindowHours, &tiers, &out.UpdatedAt, &updatedBy)
+		&out.ActiveWindowHours, &tiers, &feedPerHour, &treePerHour, &out.UpdatedAt, &updatedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return defaultSettings(), nil
 	}
@@ -114,6 +140,8 @@ func (s *store) Settings(ctx context.Context) (settings, error) {
 		return settings{}, fmt.Errorf("decode tiers: %w", err)
 	}
 	out.UpdatedBy = updatedBy.String
+	out.FeedPerHour = nullableInt(feedPerHour)
+	out.TreePerHour = nullableInt(treePerHour)
 	return out, nil
 }
 
@@ -130,22 +158,32 @@ func (s *store) UpdateSettings(ctx context.Context, actor string, value settings
 	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO xm_settings (singleton, mode, max_accounts,
-			online_window_minutes, active_window_hours, tiers, updated_at, updated_by)
-		VALUES (true, $1, $2, $3, $4, $5, $6, $7)
+			online_window_minutes, active_window_hours, tiers, feed_per_hour, tree_per_hour, updated_at, updated_by)
+		VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (singleton) DO UPDATE SET
 			mode = EXCLUDED.mode,
 			max_accounts = EXCLUDED.max_accounts,
 			online_window_minutes = EXCLUDED.online_window_minutes,
 			active_window_hours = EXCLUDED.active_window_hours,
 			tiers = EXCLUDED.tiers,
+			feed_per_hour = EXCLUDED.feed_per_hour,
+			tree_per_hour = EXCLUDED.tree_per_hour,
 			updated_at = EXCLUDED.updated_at,
 			updated_by = EXCLUDED.updated_by
 	`, value.Mode, value.MaxAccounts, value.OnlineWindowMinutes,
-		value.ActiveWindowHours, tiers, now.UTC(), actor)
+		value.ActiveWindowHours, tiers, value.FeedPerHour, value.TreePerHour, now.UTC(), actor)
 	if err != nil {
 		return settings{}, err
 	}
 	value.UpdatedAt = now.UTC()
 	value.UpdatedBy = actor
 	return value, nil
+}
+
+func nullableInt(v sql.NullInt64) *int {
+	if !v.Valid {
+		return nil
+	}
+	n := int(v.Int64)
+	return &n
 }

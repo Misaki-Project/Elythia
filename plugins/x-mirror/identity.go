@@ -239,7 +239,7 @@ func (p *poller) knownID(ctx context.Context, handle string) (string, error) {
 // now, and updates account.Handle. アカウントのフィードの枠を1つ使う。
 // アカウントが無くなっていれば、FxTwitter の not_found をそのまま返す。
 func (p *poller) refreshIdentity(ctx context.Context, account *dueAccount, now time.Time) error {
-	ok, err := p.store.TakeBudget(ctx, "feed", p.cfg.FeedPerHour, now)
+	ok, err := p.takeBudget(ctx, "feed", now)
 	if err != nil {
 		return err
 	}

@@ -78,6 +78,10 @@ export type Settings = {
 	onlineWindowMinutes: number;
 	activeWindowHours: number;
 	tiers: Tier[];
+	// 1時間あたりの取得の上限。null なら設定ファイルの値 (configDefaults) を使う。
+	feedPerHour: number | null;
+	treePerHour: number | null;
+	configDefaults?: { feedPerHour: number; treePerHour: number };
 	updatedAt?: string;
 	updatedBy?: string;
 };

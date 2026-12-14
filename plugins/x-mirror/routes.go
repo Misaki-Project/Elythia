@@ -1127,7 +1127,20 @@ func (srv *server) adminSettings(req plugin.Request) (any, error) {
 	if err := requireModerator(req); err != nil {
 		return nil, err
 	}
-	return srv.store.Settings(req.Context())
+	out, err := srv.store.Settings(req.Context())
+	if err != nil {
+		return nil, err
+	}
+	return srv.settingsResponse(out), nil
+}
+
+// settingsResponse adds the configuration file's limits, which the admin page
+// shows for the limits left empty (保存するときは送り返さない)。
+func (srv *server) settingsResponse(s settings) any {
+	return struct {
+		settings
+		ConfigDefaults map[string]int `json:"configDefaults"`
+	}{s, map[string]int{"feedPerHour": srv.cfg.FeedPerHour, "treePerHour": srv.cfg.TreePerHour}}
 }
 
 func (srv *server) adminUpdateSettings(req plugin.Request) (any, error) {
@@ -1154,7 +1167,7 @@ func (srv *server) adminUpdateSettings(req plugin.Request) (any, error) {
 	after := out
 	after.UpdatedAt, after.UpdatedBy = time.Time{}, ""
 	srv.modlog(req, "updateSettings", "", "", map[string]any{"before": before, "after": after})
-	return out, nil
+	return srv.settingsResponse(out), nil
 }
 
 // adminFetchStatus shows the current hour's fetching to moderators: このプラグイン
@@ -1170,11 +1183,15 @@ func (srv *server) adminFetchStatus(req plugin.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg, err := srv.store.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]any{
 		"externalFetchEnabled": srv.cfg.ExternalFetchEnabled,
 		"hourStart":            now.UTC().Truncate(time.Hour),
-		"feed":                 map[string]int{"used": used["feed"], "perHour": srv.cfg.FeedPerHour},
-		"tree":                 map[string]int{"used": used["tree"], "perHour": srv.cfg.TreePerHour},
+		"feed":                 map[string]int{"used": used["feed"], "perHour": cfg.budgetLimit(srv.cfg, "feed")},
+		"tree":                 map[string]int{"used": used["tree"], "perHour": cfg.budgetLimit(srv.cfg, "tree")},
 	}
 	if fb := srv.poller.feedFallback(); fb.active(now) {
 		fb.mu.Lock()

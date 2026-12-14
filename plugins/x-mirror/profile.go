@@ -458,11 +458,17 @@ func (p *poller) spend(ctx context.Context, scope string, now time.Time) (bool, 
 	if err != nil || paused {
 		return false, err
 	}
-	limit := p.cfg.TreePerHour
-	if scope == "feed" {
-		limit = p.cfg.FeedPerHour
+	return p.takeBudget(ctx, scope, now)
+}
+
+// takeBudget takes one from one of x-mirror's own budgets, with the limit the
+// admin page set (無ければ設定ファイルの値)。保存し直せば、再起動なしで効く。
+func (p *poller) takeBudget(ctx context.Context, scope string, now time.Time) (bool, error) {
+	s, err := p.store.Settings(ctx)
+	if err != nil {
+		return false, err
 	}
-	return p.store.TakeBudget(ctx, scope, limit, now)
+	return p.store.TakeBudget(ctx, scope, s.budgetLimit(p.cfg, scope), now)
 }
 
 // saveFetchedProfile records a profile fetched by handle or by ID. ハンドルとIDの
