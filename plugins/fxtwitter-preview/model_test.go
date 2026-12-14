@@ -48,7 +48,8 @@ func TestNoteContainsExactStatus(t *testing.T) {
 	}
 	if noteContainsStatus(text, "123456789") {
 		t.Fatal("partial status id matched")
-	}	// 1本の動画へのリンクでも、同じポストのリンクとして扱う (画像や動画の取得の前の確認)。
+	}
+	// 1本の動画へのリンクでも、同じポストのリンクとして扱う (画像や動画の取得の前の確認)。
 	if !noteContainsStatus("https://x.com/a/status/2234567890/video/1", "2234567890") {
 		t.Fatal("a link to the post's video was not recognized")
 	}
