@@ -132,7 +132,7 @@ func TestPublishedMediaRegistryBoundsSourceAliases(t *testing.T) {
 func TestPublishedMediaRegistryReusesValidatedSourceAndRefreshesAfterExpiry(t *testing.T) {
 	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 	registry := newPublishedMediaRegistry(32, 4, time.Minute, 32, 2)
-	source := publishedMediaSourceKey("post-1", "https://pbs.twimg.com/media/a.jpg", "2026-11-13T12:00:00Z", "1048576")
+	source := publishedMediaSourceKey("post-1", "https://media.example/media/a.jpg", "2026-11-13T12:00:00Z", "1048576")
 	first, err := registry.PublishForSource("image/jpeg", []byte("same bytes"), source, now)
 	if err != nil {
 		t.Fatal(err)

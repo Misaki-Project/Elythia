@@ -17,7 +17,7 @@ func TestFetchJobUsesMockFxAndCompletesReady(t *testing.T) {
 	db := migratedDB(t)
 	var requests atomic.Int32
 	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).
-		WithConfig(map[string]any{"externalFetchEnabled": true}).
+		WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": true})).
 		WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			requests.Add(1)
 			if r.URL.String() != fxEndpointPrefix+"1234567890" {
@@ -56,7 +56,7 @@ func TestRetentionJobDefaultNoopAndConfiguredDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defaultHarness := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(map[string]any{})
+	defaultHarness := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(withTestHosts(map[string]any{}))
 	if err := defaultHarness.Jobs(Plugin).Run(t, "audit-retention", "null"); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestRetentionJobDefaultNoopAndConfiguredDelete(t *testing.T) {
 		t.Fatalf("default retention deleted %d rows", 1-count)
 	}
 
-	configured := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(map[string]any{"auditRetentionDays": 1})
+	configured := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(withTestHosts(map[string]any{"auditRetentionDays": 1}))
 	if err := configured.Jobs(Plugin).Run(t, "audit-retention", "null"); err != nil {
 		t.Fatal(err)
 	}

@@ -71,14 +71,14 @@ func TestFxClientUsesFixedEndpointAndReturnsSanitizedPost(t *testing.T) {
 		return response(200, "application/json", `{
 			"code":200,"status":{"id":"1234567890","text":"hello","created_at":"Fri Oct 02 00:00:00 +0000 2026","created_timestamp":1790899200,
 			"likes":1,"reposts":2,"quotes":3,"replies":4,
-			"author":{"id":"111111111","name":"Alice","screen_name":"alice","avatar_url":"https://pbs.twimg.com/a.jpg"},
-			"media":{"photos":[{"type":"photo","url":"https://pbs.twimg.com/p.jpg","width":640,"height":480,"altText":"alt"}],
-			"videos":[{"type":"video","url":"https://video.twimg.com/direct.mp4","thumbnail_url":"https://pbs.twimg.com/v.jpg","duration":1200,
-			"formats":[{"url":"https://video.twimg.com/format.mp4"}]}]},
+			"author":{"id":"111111111","name":"Alice","screen_name":"alice","avatar_url":"https://media.example/a.jpg"},
+			"media":{"photos":[{"type":"photo","url":"https://media.example/p.jpg","width":640,"height":480,"altText":"alt"}],
+			"videos":[{"type":"video","url":"https://video.example/direct.mp4","thumbnail_url":"https://media.example/v.jpg","duration":1200,
+			"formats":[{"url":"https://video.example/format.mp4"}]}]},
 			"quote":{"id":"2234567890","text":"quoted text","created_at":"Fri Oct 02 00:00:00 +0000 2026","created_timestamp":1790899200,
 			"likes":5,"reposts":6,"quotes":7,"replies":8,
-			"author":{"id":"222222222","name":"Bob","screen_name":"bob","avatar_url":"https://pbs.twimg.com/b.jpg"},
-			"media":{"photos":[{"type":"photo","url":"https://pbs.twimg.com/q.jpg","width":320,"height":240,"altText":"quoted alt"}]}}
+			"author":{"id":"222222222","name":"Bob","screen_name":"bob","avatar_url":"https://media.example/b.jpg"},
+			"media":{"photos":[{"type":"photo","url":"https://media.example/q.jpg","width":320,"height":240,"altText":"quoted alt"}]}}
 			}
 		}`), nil
 	})
@@ -92,7 +92,7 @@ func TestFxClientUsesFixedEndpointAndReturnsSanitizedPost(t *testing.T) {
 	if post.ID != "1234567890" || post.Text != "hello" || len(post.Images) != 1 || !post.HasVideo {
 		t.Fatalf("unexpected post: %#v", post)
 	}
-	if post.Video == nil || post.Video.PosterURL != "https://pbs.twimg.com/v.jpg" {
+	if post.Video == nil || post.Video.PosterURL != "https://media.example/v.jpg" {
 		t.Fatalf("media.videos[].thumbnail_url was not preserved as the poster: %#v", post.Video)
 	}
 	if !strings.Contains(mustJSON(t, post.Video), `"provider":"x"`) {
@@ -166,7 +166,7 @@ func TestFxClientPhotoLimitIsTwentyAndVideoLimitRemainsFour(t *testing.T) {
 		{name: "five videos", videos: 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := parseFxResponse(makeStatus(tc.photos, tc.videos), "1234567890")
+			_, err := parseFxResponse(makeStatus(tc.photos, tc.videos), "1234567890", testHosts)
 			if tc.wantAccepted && err != nil {
 				t.Fatalf("expected accepted media collection, got %v", err)
 			}
@@ -186,7 +186,7 @@ func TestFxClientPhotoLimitIsTwentyAndVideoLimitRemainsFour(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			body := fmt.Sprintf(`{"code":200,"status":{"id":"1234567890","text":"x","author":{"name":"a","screen_name":"b"},"quote":{"id":"2234567890","text":"q","author":{"name":"c","screen_name":"d"},"media":{"photos":[%s]}}}}`,
 				strings.TrimSuffix(strings.Repeat("{},", tc.quotePhotos), ","))
-			_, err := parseFxResponse([]byte(body), "1234567890")
+			_, err := parseFxResponse([]byte(body), "1234567890", testHosts)
 			if tc.wantAccepted && err != nil {
 				t.Fatalf("expected accepted quoted media collection, got %v", err)
 			}
@@ -199,7 +199,7 @@ func TestFxClientPhotoLimitIsTwentyAndVideoLimitRemainsFour(t *testing.T) {
 
 func TestFxClientDoesNotExposeTombstonedQuote(t *testing.T) {
 	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"main","author":{"name":"a","screen_name":"b"},"quote":{"type":"tombstone","reason":"deleted"}}}`)
-	post, err := parseFxResponse(body, "1234567890")
+	post, err := parseFxResponse(body, "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,12 +209,12 @@ func TestFxClientDoesNotExposeTombstonedQuote(t *testing.T) {
 }
 
 func TestFxClientRecognizesExternalVideoCardWithoutExposingItsDirectURL(t *testing.T) {
-	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"external video","author":{"name":"a","screen_name":"b"},"media":{"external":{"type":"video","url":"https://video.example/watch","thumbnail_url":"https://pbs.twimg.com/card.jpg"}}}}`)
-	post, err := parseFxResponse(body, "1234567890")
+	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"external video","author":{"name":"a","screen_name":"b"},"media":{"external":{"type":"video","url":"https://video.example/watch","thumbnail_url":"https://media.example/card.jpg"}}}}`)
+	post, err := parseFxResponse(body, "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !post.HasVideo || post.Video == nil || post.Video.PosterURL != "https://pbs.twimg.com/card.jpg" {
+	if !post.HasVideo || post.Video == nil || post.Video.PosterURL != "https://media.example/card.jpg" {
 		t.Fatalf("external video card not recognized: %#v", post.Video)
 	}
 	encoded := mustJSON(t, post)
@@ -239,15 +239,15 @@ func TestFxClientKeepsYouTubeVideoIDsForMainAndQuote(t *testing.T) {
 		"https://www.youtube.com/embed/" + videoID,
 	} {
 		t.Run(rawURL, func(t *testing.T) {
-			body := []byte(fmt.Sprintf(`{"code":200,"status":{"id":"1234567890","text":"main","author":{"name":"a","screen_name":"b"},"media":{"external":{"type":"video","url":%q,"thumbnail_url":"https://pbs.twimg.com/main.jpg"}},"quote":{"id":"2234567890","text":"quote","author":{"name":"q","screen_name":"quoted"},"media":{"external":{"type":"video","url":%q,"thumbnail_url":"https://pbs.twimg.com/quote.jpg"}}}}}`, rawURL, rawURL))
-			post, err := parseFxResponse(body, "1234567890")
+			body := []byte(fmt.Sprintf(`{"code":200,"status":{"id":"1234567890","text":"main","author":{"name":"a","screen_name":"b"},"media":{"external":{"type":"video","url":%q,"thumbnail_url":"https://media.example/main.jpg"}},"quote":{"id":"2234567890","text":"quote","author":{"name":"q","screen_name":"quoted"},"media":{"external":{"type":"video","url":%q,"thumbnail_url":"https://media.example/quote.jpg"}}}}}`, rawURL, rawURL))
+			post, err := parseFxResponse(body, "1234567890", testHosts)
 			if err != nil {
 				t.Fatal(err)
 			}
 			encoded := mustJSON(t, post)
-			if post.Video == nil || post.Video.Provider != "youtube" || post.Video.ProviderVideoID != videoID || post.Video.PosterURL != "https://pbs.twimg.com/main.jpg" ||
+			if post.Video == nil || post.Video.Provider != "youtube" || post.Video.ProviderVideoID != videoID || post.Video.PosterURL != "https://media.example/main.jpg" ||
 				len(post.Videos) != 1 || post.Videos[0].Provider != "youtube" || post.Videos[0].ProviderVideoID != videoID || post.Videos[0].PosterURL != post.Video.PosterURL ||
-				post.Quote == nil || post.Quote.Video == nil || post.Quote.Video.Provider != "youtube" || post.Quote.Video.ProviderVideoID != videoID || post.Quote.Video.PosterURL != "https://pbs.twimg.com/quote.jpg" ||
+				post.Quote == nil || post.Quote.Video == nil || post.Quote.Video.Provider != "youtube" || post.Quote.Video.ProviderVideoID != videoID || post.Quote.Video.PosterURL != "https://media.example/quote.jpg" ||
 				len(post.Quote.Videos) != 1 || post.Quote.Videos[0].Provider != "youtube" || post.Quote.Videos[0].ProviderVideoID != videoID || post.Quote.Videos[0].PosterURL != post.Quote.Video.PosterURL {
 				t.Fatalf("YouTube main/quote = %s", encoded)
 			}
@@ -278,8 +278,8 @@ func TestFxClientRejectsNonCanonicalOrUnsafeYouTubeExternalURLs(t *testing.T) {
 		"https://youtube.example/shorts/dQw4w9WgXcQ",
 	} {
 		t.Run(rawURL, func(t *testing.T) {
-			body := []byte(fmt.Sprintf(`{"code":200,"status":{"id":"1234567890","text":"external","author":{"name":"a","screen_name":"b"},"media":{"external":{"type":"video","url":%q,"thumbnail_url":"https://pbs.twimg.com/card.jpg"}}}}`, rawURL))
-			post, err := parseFxResponse(body, "1234567890")
+			body := []byte(fmt.Sprintf(`{"code":200,"status":{"id":"1234567890","text":"external","author":{"name":"a","screen_name":"b"},"media":{"external":{"type":"video","url":%q,"thumbnail_url":"https://media.example/card.jpg"}}}}`, rawURL))
+			post, err := parseFxResponse(body, "1234567890", testHosts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -292,8 +292,8 @@ func TestFxClientRejectsNonCanonicalOrUnsafeYouTubeExternalURLs(t *testing.T) {
 }
 
 func TestFxClientAcceptsFractionalVideoDurationSeconds(t *testing.T) {
-	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"video","author":{"name":"a","screen_name":"b"},"media":{"videos":[{"thumbnail_url":"https://pbs.twimg.com/video.jpg","duration":29.5}]}}}`)
-	post, err := parseFxResponse(body, "1234567890")
+	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"video","author":{"name":"a","screen_name":"b"},"media":{"videos":[{"thumbnail_url":"https://media.example/video.jpg","duration":29.5}]}}}`)
+	post, err := parseFxResponse(body, "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestFxClientAcceptsFractionalVideoDurationSeconds(t *testing.T) {
 
 func TestFxClientPreservesValidatedURLAndUnicodeHashtagFacets(t *testing.T) {
 	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"fallback","author":{"name":"a","screen_name":"b"},"raw_text":{"text":"See https://t.co/a #日本語","facets":[{"type":"url","indices":[4,18],"original":"https://t.co/a","replacement":"https://example.com/article","display":"example.com/article"},{"type":"hashtag","indices":[19,23],"original":"#日本語","replacement":"#日本語","display":"#日本語"},{"type":"url","indices":[4,18],"original":"https://t.co/a","replacement":"ftp://unsafe.example/file","display":"unsafe"}]}}}`)
-	post, err := parseFxResponse(body, "1234567890")
+	post, err := parseFxResponse(body, "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestFxClientPreservesValidatedURLAndUnicodeHashtagFacets(t *testing.T) {
 
 func TestFxClientDecodesVisibleHTMLEntitiesExactlyOnceForMainAndQuote(t *testing.T) {
 	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"fallback","author":{"name":"Alice","screen_name":"alice"},"raw_text":{"text":"&lt;main&gt; &amp;lt;script&amp;gt; &lt;img src=x onerror=alert(1)&gt; &quot;q&quot; &amp;","facets":[]},"quote":{"id":"2234567890","text":"quote fallback","author":{"name":"Bob","screen_name":"bob"},"raw_text":{"text":"&amp;lt;quoted&amp;gt;","facets":[]}}}}`)
-	post, err := parseFxResponse(body, "1234567890")
+	post, err := parseFxResponse(body, "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestFxClientDecodesVisibleHTMLEntitiesExactlyOnceForMainAndQuote(t *testing
 
 func TestFxClientDecodesFallbackTextExactlyOnce(t *testing.T) {
 	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"&lt;fallback&gt; &amp;lt;literal&amp;gt;","author":{"name":"Alice","screen_name":"alice"}}}`)
-	post, err := parseFxResponse(body, "1234567890")
+	post, err := parseFxResponse(body, "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestFxClientReadsFacetIndicesAsCodePoints(t *testing.T) {
 		`{"type":"hashtag","indices":[19,22],"original":"#タグ","replacement":"#タグ","display":"#タグ"},` +
 		`{"type":"mention","indices":[23,27],"original":"@bob","replacement":"@bob","display":"@bob"},` +
 		`{"type":"media","indices":[30,53],"original":"https://t.co/mmmmmmmmmm","replacement":"https://x.com/alice/status/1234567890/video/1","display":"pic.x.com/mmmmmmmmmm"}]}}}`)
-	post, err := parseFxResponse(body, "1234567890")
+	post, err := parseFxResponse(body, "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +398,7 @@ func TestFxClientResolvesFacetsWithoutOriginal(t *testing.T) {
 				text = tc.text
 			}
 			body := []byte(`{"code":200,"status":{"id":"1234567890","text":"fallback","author":{"name":"Alice","screen_name":"alice"},"raw_text":{"text":"` + text + `","facets":[` + tc.facets + `]}}}`)
-			post, err := parseFxResponse(body, "1234567890")
+			post, err := parseFxResponse(body, "1234567890", testHosts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -417,7 +417,7 @@ func TestFxClientResolvesFacetsWithoutOriginal(t *testing.T) {
 
 func TestFxClientDecodesFacetOutputAfterRawUTF16Matching(t *testing.T) {
 	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"fallback","author":{"name":"Alice","screen_name":"alice"},"raw_text":{"text":"😀 https://t.co/a &lt;ok&gt; #tag @bob","facets":[{"type":"url","indices":[3,17],"original":"https://t.co/a","replacement":"https://example.com/a?x=1&amp;y=2&amp;literal=&amp;lt;x&amp;gt;","display":"example.com/a"},{"type":"hashtag","indices":[29,33],"original":"#tag","replacement":"#tag","display":"#tag"},{"type":"mention","indices":[34,38],"original":"@bob","replacement":"@bob","display":"@bob"}]}}}`)
-	post, err := parseFxResponse(body, "1234567890")
+	post, err := parseFxResponse(body, "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +447,7 @@ func TestFxClientDecodesFacetOutputAfterRawUTF16Matching(t *testing.T) {
 
 func TestFxClientBuildsMentionAndAuthorProfileLinksOnlyFromValidHandles(t *testing.T) {
 	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"fallback","author":{"name":"Alice","screen_name":"alice_ok"},"raw_text":{"text":"Hi @bob and mail@example.com and ＠無効","facets":[{"type":"mention","indices":[3,7],"original":"@bob","replacement":"@bob","display":"@bob"},{"type":"mention","indices":[33,36],"original":"＠無効","replacement":"＠無効","display":"＠無効"}]}}}`)
-	post, err := parseFxResponse(body, "1234567890")
+	post, err := parseFxResponse(body, "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,15 +460,15 @@ func TestFxClientBuildsMentionAndAuthorProfileLinksOnlyFromValidHandles(t *testi
 }
 
 func TestFxClientRewritesURLFacetsAndRemovesMediaWithUTF16Offsets(t *testing.T) {
-	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"fallback","author":{"name":"Alice","screen_name":"alice"},"raw_text":{"text":"😀 https://t.co/a https://t.co/m #日本語 https://t.co/b","facets":[{"type":"url","indices":[3,17],"original":"https://t.co/a","replacement":"https://example.com/one","display":"example.com/one"},{"type":"media","indices":[18,32],"original":"https://t.co/m","replacement":"https://pbs.twimg.com/media.jpg","display":"pic.x.com/media"},{"type":"hashtag","indices":[33,37],"original":"#日本語","replacement":"#日本語","display":"#日本語"},{"type":"url","indices":[38,52],"original":"https://t.co/b","replacement":"https://example.org/two","display":"example.org/two"}]}}}`)
-	post, err := parseFxResponse(body, "1234567890")
+	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"fallback","author":{"name":"Alice","screen_name":"alice"},"raw_text":{"text":"😀 https://t.co/a https://t.co/m #日本語 https://t.co/b","facets":[{"type":"url","indices":[3,17],"original":"https://t.co/a","replacement":"https://example.com/one","display":"example.com/one"},{"type":"media","indices":[18,32],"original":"https://t.co/m","replacement":"https://media.example/media.jpg","display":"pic.x.com/media"},{"type":"hashtag","indices":[33,37],"original":"#日本語","replacement":"#日本語","display":"#日本語"},{"type":"url","indices":[38,52],"original":"https://t.co/b","replacement":"https://example.org/two","display":"example.org/two"}]}}}`)
+	post, err := parseFxResponse(body, "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if post.Text != "😀 https://example.com/one #日本語 https://example.org/two" {
 		t.Fatalf("visible text = %q", post.Text)
 	}
-	if strings.Contains(post.Text, "t.co") || strings.Contains(post.Text, "pbs.twimg.com") {
+	if strings.Contains(post.Text, "t.co") || strings.Contains(post.Text, "media.example") {
 		t.Fatalf("short or media URL leaked into visible text: %q", post.Text)
 	}
 	if len(post.TextEntities) != 3 {
@@ -492,7 +492,7 @@ func TestFxClientRewritesURLFacetsAndRemovesMediaWithUTF16Offsets(t *testing.T) 
 func TestFxClientKeepsUnresolvedShortURLAsPlainText(t *testing.T) {
 	for _, replacement := range []string{"javascript:alert(1)", "javascript&#58;alert(1)", "data&#58;text/html,unsafe"} {
 		body := []byte(fmt.Sprintf(`{"code":200,"status":{"id":"1234567890","text":"fallback","author":{"name":"Alice","screen_name":"alice"},"raw_text":{"text":"See https://t.co/a","facets":[{"type":"url","indices":[4,18],"original":"https://t.co/a","replacement":%q,"display":"unsafe"}]}}}`, replacement))
-		post, err := parseFxResponse(body, "1234567890")
+		post, err := parseFxResponse(body, "1234567890", testHosts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -503,8 +503,8 @@ func TestFxClientKeepsUnresolvedShortURLAsPlainText(t *testing.T) {
 }
 
 func TestFxClientNormalizesQuotedRawTextAndSensitivityIndependently(t *testing.T) {
-	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"main fallback","possibly_sensitive":false,"author":{"name":"Alice","screen_name":"alice"},"raw_text":{"text":"Main https://t.co/a","facets":[{"type":"url","indices":[5,19],"original":"https://t.co/a","replacement":"https://example.com/main","display":"example.com/main"}]},"quote":{"id":"2234567890","text":"quote fallback","possibly_sensitive":true,"author":{"name":"Bob","screen_name":"bob"},"raw_text":{"text":"Quote https://t.co/m https://t.co/q","facets":[{"type":"media","indices":[6,20],"original":"https://t.co/m","replacement":"https://pbs.twimg.com/q.jpg","display":"pic.x.com/q"},{"type":"url","indices":[21,35],"original":"https://t.co/q","replacement":"https://example.org/quote","display":"example.org/quote"}]}}}}`)
-	post, err := parseFxResponse(body, "1234567890")
+	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"main fallback","possibly_sensitive":false,"author":{"name":"Alice","screen_name":"alice"},"raw_text":{"text":"Main https://t.co/a","facets":[{"type":"url","indices":[5,19],"original":"https://t.co/a","replacement":"https://example.com/main","display":"example.com/main"}]},"quote":{"id":"2234567890","text":"quote fallback","possibly_sensitive":true,"author":{"name":"Bob","screen_name":"bob"},"raw_text":{"text":"Quote https://t.co/m https://t.co/q","facets":[{"type":"media","indices":[6,20],"original":"https://t.co/m","replacement":"https://media.example/q.jpg","display":"pic.x.com/q"},{"type":"url","indices":[21,35],"original":"https://t.co/q","replacement":"https://example.org/quote","display":"example.org/quote"}]}}}}`)
+	post, err := parseFxResponse(body, "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +518,7 @@ func TestFxClientNormalizesQuotedRawTextAndSensitivityIndependently(t *testing.T
 
 func TestFxClientLeavesMissingSensitivityUnknown(t *testing.T) {
 	body := []byte(`{"code":200,"status":{"id":"1234567890","text":"plain","author":{"name":"Alice","screen_name":"alice"}}}`)
-	post, err := parseFxResponse(body, "1234567890")
+	post, err := parseFxResponse(body, "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}

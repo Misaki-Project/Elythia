@@ -30,7 +30,7 @@ func fetchTestMedia(ctx context.Context, client *http.Client, rawURL string, max
 func fetchTestMediaWithDecoder(ctx context.Context, client *http.Client, rawURL string, maxBytes int, decode func([]byte) (image.Image, error)) (plugin.Blob, error) {
 	responseCtx, done := context.WithCancel(context.Background())
 	defer done()
-	return fetchMediaWithDecoder(ctx, responseCtx, client, rawURL, maxBytes, decode)
+	return fetchMediaWithDecoder(ctx, responseCtx, client, testHosts, rawURL, maxBytes, decode)
 }
 
 func waitMediaRequests(t *testing.T, count int) {
@@ -92,12 +92,12 @@ func TestMediaFetchWaitsBeforeBodyAndHonorsCancellation(t *testing.T) {
 	})}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	_, _, err := fetchMediaWithAdmission(ctx, client, "https://pbs.twimg.com/media/other.png", 128, admission)
+	_, _, err := fetchMediaWithAdmission(ctx, client, testHosts, "https://media.example/media/other.png", 128, admission)
 	if !errors.Is(err, context.DeadlineExceeded) || outbound.Load() != 0 {
 		t.Fatalf("buffer waiter reached upstream: headers=%d err=%v", outbound.Load(), err)
 	}
 	admission.buffered.Release(256)
-	blob, release, err := fetchMediaWithAdmission(context.Background(), client, "https://pbs.twimg.com/media/after.png", 128, admission)
+	blob, release, err := fetchMediaWithAdmission(context.Background(), client, testHosts, "https://media.example/media/after.png", 128, admission)
 	if release != nil {
 		defer release()
 	}
@@ -127,7 +127,7 @@ func TestMediaFetchPreservesParallelHeaderRequests(t *testing.T) {
 	results := make(chan error, images)
 	for i := range images {
 		go func() {
-			_, err := fetchTestMedia(ctx, client, fmt.Sprintf("https://pbs.twimg.com/media/parallel%d.png", i), 1<<20)
+			_, err := fetchTestMedia(ctx, client, fmt.Sprintf("https://media.example/media/parallel%d.png", i), 1<<20)
 			results <- err
 		}()
 	}
@@ -152,7 +152,7 @@ func TestMediaFetchPreservesOrdinaryConcurrentImageBurst(t *testing.T) {
 	results := make(chan error, images)
 	for i := range images {
 		go func() {
-			blob, err := fetchTestMedia(ctx, client, fmt.Sprintf("https://pbs.twimg.com/media/image%d.png", i), 1<<20)
+			blob, err := fetchTestMedia(ctx, client, fmt.Sprintf("https://media.example/media/image%d.png", i), 1<<20)
 			if err == nil && (!bytes.Equal(blob.Body, body) || blob.ContentType != "image/png" || blob.CacheControl != "private, no-store") {
 				err = errors.New("ordinary media response changed")
 			}
@@ -190,14 +190,14 @@ func TestMediaFetchBoundsRequestsBeforeOutbound(t *testing.T) {
 	})}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_, err := fetchTestMedia(ctx, client, "https://pbs.twimg.com/media/full.png", 1<<20)
+	_, err := fetchTestMedia(ctx, client, "https://media.example/media/full.png", 1<<20)
 	if !errors.Is(err, errMediaBusy) || outbound.Load() != 0 {
 		t.Fatalf("over-capacity request: outbound=%d err=%v", outbound.Load(), err)
 	}
 	// 受付枠が戻れば、同じURLも別のURLも通常どおり取得できる。
 	releases[0]()
 	releases[0]() // 解放は二重に呼んでも他のリクエストの枠を返さない。
-	for _, rawURL := range []string{"https://pbs.twimg.com/media/full.png", "https://pbs.twimg.com/media/other.png"} {
+	for _, rawURL := range []string{"https://media.example/media/full.png", "https://media.example/media/other.png"} {
 		blob, err := fetchTestMedia(ctx, client, rawURL, 1<<20)
 		if err != nil || !bytes.Equal(blob.Body, body) {
 			t.Fatalf("request after capacity returned: %v", err)
@@ -217,7 +217,7 @@ func TestMediaFetchHoldsProcessingUntilCanceledDecodeReturns(t *testing.T) {
 	defer cancel()
 	firstDone := make(chan error, 1)
 	go func() {
-		_, err := fetchTestMediaWithDecoder(ctx, client, "https://pbs.twimg.com/media/decoding.png", 1<<20, func(data []byte) (image.Image, error) {
+		_, err := fetchTestMediaWithDecoder(ctx, client, "https://media.example/media/decoding.png", 1<<20, func(data []byte) (image.Image, error) {
 			close(entered)
 			<-release
 			return imagedecode.DecodeImage(data)
@@ -248,7 +248,7 @@ func TestMediaFetchHoldsProcessingUntilCanceledDecodeReturns(t *testing.T) {
 	})}
 	waitCtx, waitCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer waitCancel()
-	_, err := fetchTestMediaWithDecoder(waitCtx, otherClient, "https://pbs.twimg.com/media/next.png", 2<<20, func(data []byte) (image.Image, error) {
+	_, err := fetchTestMediaWithDecoder(waitCtx, otherClient, "https://media.example/media/next.png", 2<<20, func(data []byte) (image.Image, error) {
 		otherDecode.Add(1)
 		return imagedecode.DecodeImage(data)
 	})
@@ -300,7 +300,7 @@ func TestMediaFetchDoesNotStartDecodeAfterCancellation(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"image/png"}}, Body: body}, nil
 	})}
 	called := false
-	_, err := fetchTestMediaWithDecoder(ctx, client, "https://pbs.twimg.com/media/canceled.png", 1<<20, func([]byte) (image.Image, error) {
+	_, err := fetchTestMediaWithDecoder(ctx, client, "https://media.example/media/canceled.png", 1<<20, func([]byte) (image.Image, error) {
 		called = true
 		return nil, nil
 	})
@@ -319,7 +319,7 @@ func assertMediaPipelineAvailable(t *testing.T) {
 	})}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	blob, err := fetchTestMedia(ctx, client, "https://pbs.twimg.com/media/recovered.png", 1<<20)
+	blob, err := fetchTestMedia(ctx, client, "https://media.example/media/recovered.png", 1<<20)
 	if err != nil || !bytes.Equal(blob.Body, body) || blob.CacheControl != "private, no-store" {
 		t.Fatalf("pipeline did not recover: %v", err)
 	}
@@ -388,7 +388,7 @@ func TestMediaFetchReleasesCapacityAfterFailures(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			if _, err := fetchTestMediaWithDecoder(ctx, client, "https://pbs.twimg.com/media/failing.png", limit, decode); err == nil {
+			if _, err := fetchTestMediaWithDecoder(ctx, client, "https://media.example/media/failing.png", limit, decode); err == nil {
 				t.Fatal("invalid input succeeded")
 			}
 			if !tc.transportErr && !body.closed.Load() {
@@ -407,7 +407,7 @@ func TestMediaFetchAlreadyCanceledDoesNotReachOutbound(t *testing.T) {
 		calls.Add(1)
 		return nil, errors.New("unexpected outbound work")
 	})}
-	_, err := fetchTestMedia(ctx, client, "https://pbs.twimg.com/media/canceled.png", 1<<20)
+	_, err := fetchTestMedia(ctx, client, "https://media.example/media/canceled.png", 1<<20)
 	if !errors.Is(err, context.Canceled) || calls.Load() != 0 {
 		t.Fatalf("canceled request: calls=%d err=%v", calls.Load(), err)
 	}
@@ -464,7 +464,7 @@ func TestMediaFetchAccountsForBlockedResponseWrites(t *testing.T) {
 		go func() {
 			defer requestDone()
 			fetchCtx, fetchDone := context.WithCancel(req.Context())
-			blob, release, err := fetchMediaWithAdmission(fetchCtx, client, "https://pbs.twimg.com/media/held.png", 1024, processMediaAdmission)
+			blob, release, err := fetchMediaWithAdmission(fetchCtx, client, testHosts, "https://media.example/media/held.png", 1024, processMediaAdmission)
 			fetchDone() // routes' fetch deadline ends before the host writes the Blob.
 			if err == nil {
 				_, err = writer.Write(blob.Body)
@@ -485,7 +485,7 @@ func TestMediaFetchAccountsForBlockedResponseWrites(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	_, err := fetchTestMedia(ctx, client, "https://pbs.twimg.com/media/held.png", 1024)
+	_, err := fetchTestMedia(ctx, client, "https://media.example/media/held.png", 1024)
 	if !errors.Is(err, errMediaBusy) || calls.Load() != responses {
 		t.Fatalf("blocked response bodies escaped admission: outbound=%d err=%v", calls.Load(), err)
 	}
@@ -517,12 +517,12 @@ func TestMediaFetchBoundsBufferedResponsesBeforeRead(t *testing.T) {
 	})}
 	waitCtx, waitDone := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer waitDone()
-	_, _, err = fetchMediaWithAdmission(waitCtx, client, "https://pbs.twimg.com/media/third-large-limit.png", maxBytes, admission)
+	_, _, err = fetchMediaWithAdmission(waitCtx, client, testHosts, "https://media.example/media/third-large-limit.png", maxBytes, admission)
 	if !errors.Is(err, context.DeadlineExceeded) || headers.Load() != 0 {
 		t.Fatalf("buffer budget bypassed before outbound: headers=%d err=%v", headers.Load(), err)
 	}
 	firstRelease()
-	small, release, err := fetchMediaWithAdmission(context.Background(), client, "https://pbs.twimg.com/media/small.png", 1<<20, admission)
+	small, release, err := fetchMediaWithAdmission(context.Background(), client, testHosts, "https://media.example/media/small.png", 1<<20, admission)
 	if release != nil {
 		defer release()
 	}
@@ -540,7 +540,7 @@ func TestMediaFetchRejectsUnavailableResponseLifetime(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, responseCtx := range []context.Context{nil, context.Background(), canceled} {
-		if _, err := fetchMediaWithDecoder(context.Background(), responseCtx, client, "https://pbs.twimg.com/media/lifetime.png", 1<<20, imagedecode.DecodeImage); err == nil {
+		if _, err := fetchMediaWithDecoder(context.Background(), responseCtx, client, testHosts, "https://media.example/media/lifetime.png", 1<<20, imagedecode.DecodeImage); err == nil {
 			t.Error("missing or canceled response lifetime accepted")
 		}
 	}
@@ -561,7 +561,7 @@ func TestMediaFetchRetainsCreditsUntilHTTPHandlerReturns(t *testing.T) {
 	serverErrors := make(chan error, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		fetchCtx, fetchDone := context.WithCancel(req.Context())
-		blob, releaseMedia, err := fetchMediaWithAdmission(fetchCtx, imageClient, "https://pbs.twimg.com/media/http.png", 1024, processMediaAdmission)
+		blob, releaseMedia, err := fetchMediaWithAdmission(fetchCtx, imageClient, testHosts, "https://media.example/media/http.png", 1024, processMediaAdmission)
 		fetchDone()
 		if releaseMedia != nil {
 			defer releaseMedia()

@@ -28,6 +28,22 @@ plugins:
 | `mediaMaxBytes` | 10 MiB | 1 KiB〜50 MiB | 画像を中継するときの、1つの画像の大きさの上限 |
 | `pollAccountsPerRun` | 5 | 1〜100 | 1回の巡回で見るアカウントの数 |
 | `newPostsPerPoll` | 10 | 1〜50 | 1回の巡回で1アカウントから新しく取り込むポストの数の上限 |
+| `mediaImageHost` | (なし) | ホスト名 (スキーム・ポート・パスは付けない) | Xの画像のホスト。`externalFetchEnabled` が true のときは必須 |
+| `mediaVideoHost` | (なし) | ホスト名 | Xの動画のホスト。`externalFetchEnabled` が true のときは必須 |
+| `mediaProxy` | (空) | `http://` `https://` `socks5://` `socks5h://` のproxyのアドレス | 画像と動画のホストから取るときに経由するproxy。空なら直接取りに行く |
+
+Xの画像と動画のホスト名は、ソースに持たず、設定ファイルに書きます。2026年12月時点のXでは、次のとおりです。
+
+```yaml
+plugins:
+  x-mirror:
+    mediaImageHost: pbs.twimg.com
+    mediaVideoHost: video.twimg.com
+```
+
+`externalFetchEnabled` が true なのに2つのどちらかが無いと、起動の時点で設定の誤りとして止まります。保存するポストの画像・アバター・バナーのURLと、中継する動画のURLは、このホストの https のものだけを受け付けます (ほかのURLは保存しません)。fxtwitter-previewにも同じ名前の設定があり、それぞれに書きます。
+
+`mediaProxy` を設定すると、Xの画像と動画だけをそのproxyを経由して取りに行きます (例: `http://100.64.0.10:3128`、`socks5h://relay.example.ts.net:1080`)。Tailscaleのアドレス (`100.x`) やMagicDNSの名前も使えます。MagicDNSの名前を使うときは、Elythiaのコンテナから名前を引けるようにしてください (引けないならIPアドレスで書きます)。proxyにつながらないときは、直接には取りに行かず、取得の失敗として扱います。FxTwitterへの取得は、これまでどおり直接行います。fxtwitter-previewにも同じ名前の設定があり、それぞれに書きます。
 
 status (ポスト1件) の取得は fxtwitter-preview の枠を借ります。FxTwitterから429を受けたら、どちらのプラグインの取得も止まります。
 
@@ -87,7 +103,7 @@ migration 6 へ上げるときは、これまでリポストした人の一覧�
 
 ポストの下のボタンは、本体のノートと同じくリノート・リアクション・その他の3つです。リノートのボタンから、XのURLだけのノート (リノート) と、ひとこと添えたノート (引用) を選べます。リアクションはElythiaの中だけで、連合には出ません。Xへの返信はできません。何度でもリノートでき、取り消すときは本体で自分のノートとして削除します。
 
-ポストの動画の出し方は、fxtwitter-preview の `videoPlaybackMode` に揃えます (#95)。`nativeProxy` のときは、fxtwitter-preview と同じ部品 (`FxVideoPreview`) でその場で再生します。動画は x-mirror が `video.twimg.com` から中継し、選び方と上限は fxtwitter-preview と同じです (MP4 だけ、H.264、32MiB まで、`private, no-store`)。中継先は保存したときに選び、画面からは指定できません。同時に運ぶのは2本まで、1人が1分に始められるのは4本までです。`officialEmbed` と `linkOnly` では、これまでどおり「Xで再生」から X で開きます。
+ポストの動画の出し方は、fxtwitter-preview の `videoPlaybackMode` に揃えます (#95)。`nativeProxy` のときは、fxtwitter-preview と同じ部品 (`FxVideoPreview`) でその場で再生します。動画は x-mirror が動画のホスト (`mediaVideoHost`) から中継し、選び方と上限は fxtwitter-preview と同じです (MP4 だけ、H.264、32MiB まで、`private, no-store`)。中継先は保存したときに選び、画面からは指定できません。同時に運ぶのは2本まで、1人が1分に始められるのは4本までです。`officialEmbed` と `linkOnly` では、これまでどおり「Xで再生」から X で開きます。
 
 動画は fxtwitter-preview と同じく、1つのポストに4本まで持ち、画像と並べて出します。動画の持ち方を変えた版より前に保存したポスト (`mediaVersion` が古いもの) は、タイムラインでは手元の内容 (動画は1本目だけ) で出し、詳細を開いたときと動画を再生するときに X から取り直します。取り直しは fxtwitter-preview の取得枠から借ります。取りに行けないあいだは手元の内容を出し、次に開いたときに取り直します。Xに無かったものは、もう取り直しません。
 

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
 // profile is what x-mirror keeps for one X account's profile. Fx の応答を
@@ -148,9 +150,9 @@ func safeWebsite(raw, display string) *profileLink {
 	return &profileLink{URL: raw, Display: display}
 }
 
-// toProfile validates and narrows a profile. 画像は post と同じく pbs.twimg.com の
+// toProfile validates and narrows a profile. 画像は post と同じく画像のホストの
 // https だけを残す。
-func (fp fxProfile) toProfile() (profile, error) {
+func (fp fxProfile) toProfile(hosts xmedia.Hosts) (profile, error) {
 	if _, ok := normalizeHandle(fp.ScreenName); !ok || !userIDPattern.MatchString(fp.ID) {
 		return profile{}, errors.New("invalid profile")
 	}
@@ -158,8 +160,8 @@ func (fp fxProfile) toProfile() (profile, error) {
 		ID:          fp.ID,
 		Name:        cleanText(fp.Name, maxProfileShort),
 		ScreenName:  fp.ScreenName,
-		AvatarURL:   allowedImage(deref(fp.AvatarURL)),
-		BannerURL:   allowedImage(deref(fp.BannerURL)),
+		AvatarURL:   allowedImage(deref(fp.AvatarURL), hosts),
+		BannerURL:   allowedImage(deref(fp.BannerURL), hosts),
 		Description: cleanText(fp.Description, maxProfileText),
 		Location:    cleanText(fp.Location, maxProfileShort),
 		Protected:   fp.Protected,
@@ -244,7 +246,7 @@ func (c *fxClient) fetchProfile(ctx context.Context, ref string) (profile, error
 	if err := json.Unmarshal(body, &res); err != nil || res.User == nil {
 		return profile{}, &fetchError{class: "schema", err: errors.New("missing user")}
 	}
-	p, err := res.User.toProfile()
+	p, err := res.User.toProfile(c.cfg.Media)
 	if err != nil {
 		return profile{}, &fetchError{class: "schema", err: err}
 	}
@@ -299,13 +301,13 @@ func (c *fxClient) ProfileFeed(ctx context.Context, xUserID string, feed profile
 		if item.Type != "" && item.Type != "status" {
 			continue
 		}
-		p, err := item.toPost(item.ID)
+		p, err := item.toPost(item.ID, c.cfg.Media)
 		if err != nil {
 			continue
 		}
 		posts = append(posts, p)
 		if item.Quote != nil {
-			if q, err := item.Quote.toPost(item.Quote.ID); err == nil {
+			if q, err := item.Quote.toPost(item.Quote.ID, c.cfg.Media); err == nil {
 				quoted = append(quoted, q)
 			}
 		}

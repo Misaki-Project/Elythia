@@ -44,7 +44,7 @@ type post struct {
 	Photos      []photo   `json:"photos"`
 	HasVideo    bool      `json:"hasVideo"`
 	VideoThumb  string    `json:"videoThumb,omitempty"`
-	// VideoSource is the video.twimg.com MP4 to relay (保存だけで、画面には出さない)。
+	// VideoSource is the MP4 on the video host to relay (保存だけで、画面には出さない)。
 	VideoSource string `json:"videoSource,omitempty"`
 	// VideoDurationMS is the length of the video (分かれば)。
 	VideoDurationMS int64 `json:"videoDurationMs,omitempty"`
@@ -97,7 +97,7 @@ func statusURL(handle, id string) string {
 // video is one video of a post.
 type video struct {
 	Thumb string `json:"thumb,omitempty"`
-	// Source is the video.twimg.com MP4 to relay (保存だけで、画面には出さない)。
+	// Source is the MP4 on the video host to relay (保存だけで、画面には出さない)。
 	Source     string `json:"source,omitempty"`
 	DurationMS int64  `json:"durationMs,omitempty"`
 }

@@ -31,22 +31,22 @@ func TestSelectNativeVideoSourceChoosesSafeBoundedMP4(t *testing.T) {
 	got := selectVideoSource(fxVideo{
 		Duration: 120,
 		Formats: []fxVideoFormat{
-			{URL: "https://video.twimg.com/low.mp4", Container: "mp4", Codec: "h264", Bitrate: 400_000},
-			{URL: "https://video.twimg.com/high.mp4?tag=14", Container: "mp4", Codec: "avc1", Bitrate: 900_000},
-			{URL: "https://video.twimg.com/list.m3u8", Container: "m3u8", Codec: "h264", Bitrate: 1_000_000},
+			{URL: "https://video.example/low.mp4", Container: "mp4", Codec: "h264", Bitrate: 400_000},
+			{URL: "https://video.example/high.mp4?tag=14", Container: "mp4", Codec: "avc1", Bitrate: 900_000},
+			{URL: "https://video.example/list.m3u8", Container: "m3u8", Codec: "h264", Bitrate: 1_000_000},
 			{URL: "https://evil.example/evil.mp4", Container: "mp4", Codec: "h264", Bitrate: 1_100_000},
-			{URL: "https://video.twimg.com/too-large.mp4", Container: "mp4", Codec: "h264", Bitrate: nativeVideoMaxBitrate},
+			{URL: "https://video.example/too-large.mp4", Container: "mp4", Codec: "h264", Bitrate: nativeVideoMaxBitrate},
 		},
-	})
-	if got.URL != "https://video.twimg.com/high.mp4?tag=14" {
+	}, testHosts)
+	if got.URL != "https://video.example/high.mp4?tag=14" {
 		t.Fatalf("selected source = %q", got.URL)
 	}
 	for _, raw := range []string{
-		"http://video.twimg.com/a.mp4", "https://video.twimg.com.evil.example/a.mp4",
-		"https://user@video.twimg.com/a.mp4", "https://video.twimg.com:443/a.mp4",
-		"https://video.twimg.com/a.m3u8", "https://evil.example/a.mp4",
+		"http://video.example/a.mp4", "https://video.example.evil.example/a.mp4",
+		"https://user@video.example/a.mp4", "https://video.example:443/a.mp4",
+		"https://video.example/a.m3u8", "https://evil.example/a.mp4",
 	} {
-		if _, ok := safeNativeVideoURL(raw); ok {
+		if _, ok := safeNativeVideoURL(raw, testHosts); ok {
 			t.Errorf("accepted unsafe video URL %q", raw)
 		}
 	}
@@ -65,8 +65,8 @@ func TestNativeVideoCacheKeepsSourcesPrivateAndResolvesOneMainOrQuoteIndex(t *te
 		Videos: []PublicVideoMetadata{{Provider: "x"}, {Provider: "x"}},
 		Quote:  &PublicQuotedPost{ID: "2234567890", Text: "quote", Author: PublicAuthor{ID: "222222222", Name: "Q", ScreenName: "q"}, HasVideo: true, Video: &PublicVideo{Provider: "x"}, Videos: []PublicVideoMetadata{{Provider: "x"}}},
 		privateVideoSources: privateVideoSources{Version: 1,
-			Main:  []privateVideoSource{{URL: "https://video.twimg.com/main-0.mp4"}, {URL: "https://video.twimg.com/main-1.mp4"}},
-			Quote: []privateVideoSource{{URL: "https://video.twimg.com/quote-0.mp4"}},
+			Main:  []privateVideoSource{{URL: "https://video.example/main-0.mp4"}, {URL: "https://video.example/main-1.mp4"}},
+			Quote: []privateVideoSource{{URL: "https://video.example/quote-0.mp4"}},
 		},
 	}
 	if _, err := s.CompleteReady(context.Background(), *l, post, now); err != nil {
@@ -84,8 +84,8 @@ func TestNativeVideoCacheKeepsSourcesPrivateAndResolvesOneMainOrQuoteIndex(t *te
 		index  int
 		want   string
 	}{
-		{"main", 1, "https://video.twimg.com/main-1.mp4"},
-		{"quote", 0, "https://video.twimg.com/quote-0.mp4"},
+		{"main", 1, "https://video.example/main-1.mp4"},
+		{"quote", 0, "https://video.example/quote-0.mp4"},
 	} {
 		got, err := s.ResolveNativeVideoSource(context.Background(), l.PostID, entry.PlaybackToken, tc.target, tc.index, now)
 		if err != nil || got != tc.want {
@@ -112,7 +112,7 @@ func TestNativeVideoCacheKeepsSourcesPrivateAndResolvesOneMainOrQuoteIndex(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"video.twimg.com", "_fxVideoSources", `"playbackToken"`} {
+	for _, secret := range []string{"video.example", "_fxVideoSources", `"playbackToken"`} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("private source or standalone token leaked: %q in %s", secret, raw)
 		}
@@ -121,7 +121,7 @@ func TestNativeVideoCacheKeepsSourcesPrivateAndResolvesOneMainOrQuoteIndex(t *te
 	if err := s.db.QueryRow(`SELECT payload::text FROM x_post WHERE post_id='1234567890'`).Scan(&normalized); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(normalized, "video.twimg.com") || strings.Contains(normalized, "_fxVideoSources") {
+	if strings.Contains(normalized, "video.example") || strings.Contains(normalized, "_fxVideoSources") {
 		t.Fatalf("private video source entered normalized X post: %s", normalized)
 	}
 }
@@ -155,7 +155,7 @@ func TestNativeVideoRouteRechecksPolicyAndVisibleNoteBeforeReturningBoundedMP4(t
 	post := PublicPost{
 		ID: lease.PostID, Text: "video", Author: PublicAuthor{ID: "111111111", Name: "A", ScreenName: "a"}, HasVideo: true,
 		Video: &PublicVideo{Provider: "x"}, Videos: []PublicVideoMetadata{{Provider: "x"}},
-		privateVideoSources: privateVideoSources{Version: 1, Main: []privateVideoSource{{URL: "https://video.twimg.com/clip.mp4?tag=14"}}},
+		privateVideoSources: privateVideoSources{Version: 1, Main: []privateVideoSource{{URL: "https://video.example/clip.mp4?tag=14"}}},
 	}
 	if _, err := s.CompleteReady(context.Background(), *lease, post, now); err != nil {
 		t.Fatal(err)
@@ -168,13 +168,13 @@ func TestNativeVideoRouteRechecksPolicyAndVisibleNoteBeforeReturningBoundedMP4(t
 	var outbound int
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		outbound++
-		if r.URL.Host != "video.twimg.com" {
+		if r.URL.Host != "video.example" {
 			t.Fatalf("video fetch escaped allowlisted host: %s", r.URL.Host)
 		}
 		return response(http.StatusOK, "video/mp4", string(testVideoMP4FTYP())), nil
 	})}
 	config := map[string]any{"externalFetchEnabled": true, "videoPlaybackMode": "nativeProxy"}
-	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(api).WithHTTPClient(client).WithConfig(config).Routes(Plugin)
+	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(api).WithHTTPClient(client).WithConfig(withTestHosts(config)).Routes(Plugin)
 	request := plugintest.Request{
 		UserID:              "u1",
 		Params:              map[string]string{"postId": post.ID, "target": "main", "index": "0"},

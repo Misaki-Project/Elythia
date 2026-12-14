@@ -20,6 +20,8 @@ import (
 
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxtext"
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxvideo"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
 // fetchError classifies an outbound failure. class が "upstream_429" のときは
@@ -243,9 +245,9 @@ func (st fxStatus) replyTarget() (id, handle string) {
 	return id, handle
 }
 
-// toPost validates and narrows a status. 画像のURLは pbs.twimg.com の https
+// toPost validates and narrows a status. 画像のURLは画像のホスト (mediaImageHost) の https
 // だけを残す(表示は同一オリジンのプロキシ越しで、取りに行く先を固定するため)。
-func (st fxStatus) toPost(wantID string) (post, error) {
+func (st fxStatus) toPost(wantID string, hosts xmedia.Hosts) (post, error) {
 	if st.ID != wantID || !statusIDPattern.MatchString(st.ID) {
 		return post{}, errors.New("status id mismatch")
 	}
@@ -263,7 +265,7 @@ func (st fxStatus) toPost(wantID string) (post, error) {
 		CreatedAt: time.Unix(st.CreatedTimestamp, 0).UTC(),
 		Author: author{
 			ID: st.Author.ID, Name: truncate(st.Author.Name, 200), ScreenName: st.Author.ScreenName,
-			AvatarURL: allowedImage(st.Author.AvatarURL),
+			AvatarURL: allowedImage(st.Author.AvatarURL, hosts),
 		},
 		Photos:    []photo{},
 		HasVideo:  len(st.Media.Videos) > 0,
@@ -277,7 +279,7 @@ func (st fxStatus) toPost(wantID string) (post, error) {
 		if len(p.Photos) == maxPhotos {
 			break
 		}
-		if u := allowedImage(ph.URL); u != "" {
+		if u := allowedImage(ph.URL, hosts); u != "" {
 			p.Photos = append(p.Photos, photo{URL: u, Width: ph.Width, Height: ph.Height, Alt: truncate(ph.AltText, 1000)})
 		}
 	}
@@ -286,7 +288,7 @@ func (st fxStatus) toPost(wantID string) (post, error) {
 			break
 		}
 		// 中継する MP4 は保存だけし、画面には出さない (publicPost が外す)。
-		item := video{Thumb: allowedImage(v.ThumbnailURL), Source: fxvideo.Source(v)}
+		item := video{Thumb: allowedImage(v.ThumbnailURL, hosts), Source: fxvideo.Source(v, hosts)}
 		if v.Duration > 0 && v.Duration < 24*60*60 {
 			item.DurationMS = int64(math.Round(v.Duration * 1000))
 		}
@@ -320,8 +322,9 @@ func truncate(s string, max int) string {
 	return s[:max]
 }
 
-func allowedImage(raw string) string {
-	if strings.HasPrefix(raw, "https://pbs.twimg.com/") && !strings.ContainsAny(raw, " \"'<>\\") {
+// allowedImage returns raw when it is an https URL on the image host, else "".
+func allowedImage(raw string, hosts xmedia.Hosts) string {
+	if prefix := hosts.ImagePrefix(); prefix != "" && strings.HasPrefix(raw, prefix) && !strings.ContainsAny(raw, " \"'<>\\") {
 		return raw
 	}
 	return ""
@@ -361,13 +364,13 @@ func (c *fxClient) fetchStatus(ctx context.Context, id string, allowRepost bool)
 	if allowRepost && res.Status.ID != id && statusIDPattern.MatchString(res.Status.ID) && newerID(id, res.Status.ID) {
 		want, repostID = res.Status.ID, id
 	}
-	p, err := res.Status.toPost(want)
+	p, err := res.Status.toPost(want, c.cfg.Media)
 	if err != nil {
 		return post{}, nil, "", &fetchError{class: "schema", err: err}
 	}
 	var quote *post
 	if res.Status.Quote != nil {
-		if q, err := res.Status.Quote.toPost(res.Status.Quote.ID); err == nil {
+		if q, err := res.Status.Quote.toPost(res.Status.Quote.ID, c.cfg.Media); err == nil {
 			quote = &q
 		}
 	}
@@ -410,7 +413,7 @@ func (c *fxClient) Conversation(ctx context.Context, id string) (replies []post,
 		if item.Type != "" && item.Type != "status" {
 			continue
 		}
-		p, err := item.toPost(item.ID)
+		p, err := item.toPost(item.ID, c.cfg.Media)
 		if err != nil {
 			continue
 		}
@@ -423,7 +426,7 @@ func (c *fxClient) Conversation(ctx context.Context, id string) (replies []post,
 		}
 		replies = append(replies, p)
 		if item.Quote != nil {
-			if q, err := item.Quote.toPost(item.Quote.ID); err == nil {
+			if q, err := item.Quote.toPost(item.Quote.ID, c.cfg.Media); err == nil {
 				quoted = append(quoted, q)
 			}
 		}

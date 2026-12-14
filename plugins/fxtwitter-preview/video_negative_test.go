@@ -19,7 +19,7 @@ func TestFetchVideoRejectsUnsafeResponsesAndReleasesAdmission(t *testing.T) {
 	}{
 		{name: "redirect", resp: func() *http.Response {
 			r := response(http.StatusFound, "video/mp4", "")
-			r.Header.Set("Location", "https://video.twimg.com/other.mp4")
+			r.Header.Set("Location", "https://video.example/other.mp4")
 			return r
 		}()},
 		{name: "unsafe mime", resp: response(http.StatusOK, "application/octet-stream", string(testVideoMP4FTYP()))},
@@ -34,13 +34,13 @@ func TestFetchVideoRejectsUnsafeResponsesAndReleasesAdmission(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			admission := newMediaAdmission(1, 1, 64)
 			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return tc.resp, nil })}
-			if _, release, err := fetchVideoWithAdmission(context.Background(), client, "https://video.twimg.com/clip.mp4", 16, admission); err == nil || release != nil {
+			if _, release, err := fetchVideoWithAdmission(context.Background(), client, testHosts, "https://video.example/clip.mp4", 16, admission); err == nil || release != nil {
 				t.Fatalf("unsafe response = release:%v err:%v", release != nil, err)
 			}
 			valid := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return response(http.StatusOK, "video/mp4", string(testVideoMP4FTYP())), nil
 			})}
-			_, release, err := fetchVideoWithAdmission(context.Background(), valid, "https://video.twimg.com/clip.mp4", 16, admission)
+			_, release, err := fetchVideoWithAdmission(context.Background(), valid, testHosts, "https://video.example/clip.mp4", 16, admission)
 			if err != nil || release == nil {
 				t.Fatalf("admission remained occupied after rejected response: release:%v err:%v", release != nil, err)
 			}
@@ -61,7 +61,7 @@ func TestNativeVideoResponseHoldsRequestAndByteReservationsUntilCanceled(t *test
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return response(http.StatusOK, "video/mp4", string(testVideoMP4FTYP())), nil
 	})}
-	_, releaseBytes, err := fetchVideoWithAdmission(ctx, client, "https://video.twimg.com/clip.mp4", 16, admission)
+	_, releaseBytes, err := fetchVideoWithAdmission(ctx, client, testHosts, "https://video.example/clip.mp4", 16, admission)
 	if err != nil || releaseBytes == nil {
 		t.Fatalf("first video response = release:%v err:%v", releaseBytes != nil, err)
 	}
@@ -146,7 +146,7 @@ func TestNativeVideoRouteKillSwitchAndModeBlockBeforeNoteLookup(t *testing.T) {
 		{"externalFetchEnabled": false, "videoPlaybackMode": "nativeProxy"},
 		{"externalFetchEnabled": true, "videoPlaybackMode": "linkOnly"},
 	} {
-		routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(migratedDB(t)).WithAPI(api).WithHTTPClient(client).WithConfig(config).Routes(Plugin)
+		routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(migratedDB(t)).WithAPI(api).WithHTTPClient(client).WithConfig(withTestHosts(config)).Routes(Plugin)
 		_, err := routes.Call(t, "GET /media/video/:postId/:target/:index", plugintest.Request{
 			UserID: "u1", Params: map[string]string{"postId": "1234567890", "target": "main", "index": "0"},
 			Query: map[string]string{"noteId": "note1", "token": strings.Repeat("a", 32)}, CheckedRolePolicies: allowPreviewPolicies(),
@@ -173,7 +173,7 @@ func TestNativeVideoRouteRechecksCurrentDescriptorAfterFetch(t *testing.T) {
 	post := PublicPost{
 		ID: lease.PostID, HasVideo: true, Video: &PublicVideo{Provider: "x"},
 		Videos:              []PublicVideoMetadata{{Provider: "x"}},
-		privateVideoSources: privateVideoSources{Version: 1, Main: []privateVideoSource{{URL: "https://video.twimg.com/old.mp4"}}},
+		privateVideoSources: privateVideoSources{Version: 1, Main: []privateVideoSource{{URL: "https://video.example/old.mp4"}}},
 	}
 	if _, err := s.CompleteReady(context.Background(), *lease, post, now); err != nil {
 		t.Fatal(err)
@@ -186,14 +186,14 @@ func TestNativeVideoRouteRechecksCurrentDescriptorAfterFetch(t *testing.T) {
 	var outbound int
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		outbound++
-		if _, err := db.Exec(`UPDATE public_post_cache SET payload = jsonb_set(payload, '{_fxVideoSources,main,0,url}', to_jsonb('https://video.twimg.com/new.mp4'::text), false) WHERE post_id = $1`, post.ID); err != nil {
+		if _, err := db.Exec(`UPDATE public_post_cache SET payload = jsonb_set(payload, '{_fxVideoSources,main,0,url}', to_jsonb('https://video.example/new.mp4'::text), false) WHERE post_id = $1`, post.ID); err != nil {
 			t.Fatalf("mutate descriptor during fetch: %v", err)
 		}
 		return response(http.StatusOK, "video/mp4", string(testVideoMP4FTYP())), nil
 	})}
-	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(api).WithHTTPClient(client).WithConfig(map[string]any{
+	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(api).WithHTTPClient(client).WithConfig(withTestHosts(map[string]any{
 		"externalFetchEnabled": true, "videoPlaybackMode": "nativeProxy",
-	}).Routes(Plugin)
+	})).Routes(Plugin)
 	_, err = routes.Call(t, "GET /media/video/:postId/:target/:index", plugintest.Request{
 		UserID: "descriptor-user", Params: map[string]string{"postId": post.ID, "target": "main", "index": "0"},
 		Query: map[string]string{"noteId": "note1", "token": entry.PlaybackToken}, CheckedRolePolicies: allowPreviewPolicies(),

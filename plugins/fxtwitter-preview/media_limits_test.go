@@ -220,8 +220,8 @@ func TestMediaRequestGateLeavesOneMaximumReservationForAnotherUser(t *testing.T)
 func TestMediaResponseCacheCopiesExpiresAndEvictsByByteAndEntryCaps(t *testing.T) {
 	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 	cache := newMediaResponseCache(5, 2, time.Minute)
-	firstKey := mediaCacheKey{PostID: "1234567890", FetchedAt: now, SourceURL: "https://pbs.twimg.com/a.png", MaxBytes: 1024}
-	secondKey := mediaCacheKey{PostID: "1234567891", FetchedAt: now, SourceURL: "https://pbs.twimg.com/b.png", MaxBytes: 1024}
+	firstKey := mediaCacheKey{PostID: "1234567890", FetchedAt: now, SourceURL: "https://media.example/a.png", MaxBytes: 1024}
+	secondKey := mediaCacheKey{PostID: "1234567891", FetchedAt: now, SourceURL: "https://media.example/b.png", MaxBytes: 1024}
 	cache.Set(firstKey, plugin.Blob{ContentType: "image/png", Body: []byte("abcd")}, now)
 	cache.Set(secondKey, plugin.Blob{ContentType: "image/png", Body: []byte("xy")}, now)
 	if _, ok := cache.Get(firstKey, now); ok {

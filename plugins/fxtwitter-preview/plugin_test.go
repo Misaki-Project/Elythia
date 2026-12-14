@@ -60,7 +60,7 @@ func TestMigrationsSeparatePublicAndAuditData(t *testing.T) {
 }
 
 func TestLoadConfigDefaultsAndValidation(t *testing.T) {
-	ctx := plugintest.New(t).WithConfig(nil).Context()
+	ctx := plugintest.New(t).WithConfig(withTestHosts(nil)).Context()
 	cfg, err := loadConfig(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestLoadConfigDefaultsAndValidation(t *testing.T) {
 	if cfg.VideoPlaybackMode != "officialEmbed" {
 		t.Fatalf("video mode = %q", cfg.VideoPlaybackMode)
 	}
-	native, err := loadConfig(plugintest.New(t).WithConfig(map[string]any{"videoPlaybackMode": "nativeProxy"}).Context())
+	native, err := loadConfig(plugintest.New(t).WithConfig(withTestHosts(map[string]any{"videoPlaybackMode": "nativeProxy"})).Context())
 	if err != nil || native.VideoPlaybackMode != "nativeProxy" {
 		t.Fatalf("nativeProxy video mode = %q, err=%v", native.VideoPlaybackMode, err)
 	}
@@ -85,19 +85,19 @@ func TestLoadConfigDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("cold fetch defaults = hourly:%d daily:%d global:%d", cfg.AuthenticatedBudget, cfg.AuthenticatedDailyBudget, cfg.GlobalBudget)
 	}
 
-	bad := plugintest.New(t).WithConfig(map[string]any{"refetchIntervalMinutes": 0}).Context()
+	bad := plugintest.New(t).WithConfig(withTestHosts(map[string]any{"refetchIntervalMinutes": 0})).Context()
 	if _, err := loadConfig(bad); err == nil {
 		t.Fatal("zero refetch interval accepted")
 	}
 }
 
 func TestRoleColdFetchLimitsUseMaximumEntitlementPerDimension(t *testing.T) {
-	ctx := plugintest.New(t).WithConfig(map[string]any{
+	ctx := plugintest.New(t).WithConfig(withTestHosts(map[string]any{
 		"roleColdFetchLimits": map[string]any{
 			"role-a": map[string]any{"perHour": 250, "perDay": 700},
 			"role-b": map[string]any{"perHour": 150, "perDay": 1200},
 		},
-	}).Context()
+	})).Context()
 	cfg, err := loadConfig(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -242,7 +242,7 @@ func TestReturningUserTriggersCatchupOnce(t *testing.T) {
 	if len(due) != 1 || due[0].Handle != "stale" || due[0].Reason != "catchup" {
 		t.Fatalf("due after return = %+v", due)
 	}
-	if err := s.MarkPolled(ctx, xid("stale"), "100", false, &author{Name: "Stale", AvatarURL: "https://pbs.twimg.com/s.jpg"}, "", now); err != nil {
+	if err := s.MarkPolled(ctx, xid("stale"), "100", false, &author{Name: "Stale", AvatarURL: "https://media.example/s.jpg"}, "", now); err != nil {
 		t.Fatal(err)
 	}
 	// 戻ってきた直後の2回目は、印を付け直さない。
@@ -426,7 +426,7 @@ func TestSubscriptionsCarryTheStoredAvatar(t *testing.T) {
 	now := time.Now()
 	approvedAccount(t, s, "alice", nil, "u1")
 	approvedAccount(t, s, "bob", nil, "u1")
-	if err := s.SaveProfile(ctx, xid("alice"), "alice", &profile{ID: xid("alice"), ScreenName: "alice", AvatarURL: "https://pbs.twimg.com/profile_images/1/a_normal.jpg"}, "ok", "", now); err != nil {
+	if err := s.SaveProfile(ctx, xid("alice"), "alice", &profile{ID: xid("alice"), ScreenName: "alice", AvatarURL: "https://media.example/profile_images/1/a_normal.jpg"}, "ok", "", now); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SaveProfile(ctx, xid("bob"), "bob", &profile{ID: xid("bob"), ScreenName: "bob"}, "ok", "", now); err != nil {

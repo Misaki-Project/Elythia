@@ -596,7 +596,7 @@ test('CW collapse aborts an in-flight video prepare before public bytes reach th
 	expect(viewer).not.toHaveBeenCalled();
 });
 test.each([
-	'https://pbs.twimg.com/a.png', '//evil.test/api/plugin/fxtwitter-preview/media/1234567890/image/0',
+	'https://media.example/a.png', '//evil.test/api/plugin/fxtwitter-preview/media/1234567890/image/0',
 	'/api/plugin/fxtwitter-preview/media/1234567890/image/0?noteId=other',
 	'/api/plugin/fxtwitter-preview/media/1234567890/image/0?noteId=note-1&noteId=other',
 	'/api/plugin/fxtwitter-preview/media/999/image/0?noteId=note-1',

@@ -147,7 +147,7 @@ func TestStoreRefreshClearsStalePayloadAndExpiresPoster(t *testing.T) {
 	l, _ := s.AcquireFetch(context.Background(), "1234567890", "u1", now)
 	post := PublicPost{
 		ID: l.PostID, Text: "video", Author: PublicAuthor{Name: "A", ScreenName: "a"},
-		Video: &PublicVideo{PosterURL: "https://pbs.twimg.com/poster.jpg", DurationMS: 1000}, HasVideo: true,
+		Video: &PublicVideo{PosterURL: "https://media.example/poster.jpg", DurationMS: 1000}, HasVideo: true,
 	}
 	if _, err := s.CompleteReady(context.Background(), *l, post, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
@@ -280,7 +280,7 @@ func TestStoreNormalizesUsersPostsAndQuotesWithoutLosingAuditEvidence(t *testing
 		}
 	}
 
-	shared := PublicAuthor{ID: "111111111", Name: "Alice old", ScreenName: "alice", AvatarURL: "https://pbs.twimg.com/old.jpg"}
+	shared := PublicAuthor{ID: "111111111", Name: "Alice old", ScreenName: "alice", AvatarURL: "https://media.example/old.jpg"}
 	quoteAuthor := PublicAuthor{ID: "222222222", Name: "Bob", ScreenName: "bob"}
 	complete(PublicPost{
 		ID: "1234567890", Text: "evidence", Author: shared,

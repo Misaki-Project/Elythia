@@ -1,39 +1,43 @@
 package fxvideo
 
-import "testing"
+import (
+	"testing"
 
-// 中継するのは video.twimg.com の H.264 の MP4 だけで、上限に収まるもののうち
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
+)
+
+// 中継するのは video.example の H.264 の MP4 だけで、上限に収まるもののうち
 // ビットレートが一番高いもの。
 func TestSourcePicksTheBestRenditionThatFits(t *testing.T) {
 	video := Video{
-		URL:      "https://video.twimg.com/a/fallback.mp4",
+		URL:      "https://video.example/a/fallback.mp4",
 		Duration: 60,
 		Formats: []Format{
-			{URL: "https://video.twimg.com/a/low.mp4", Container: "mp4", Codec: "h264", Bitrate: 800_000},
-			{URL: "https://video.twimg.com/a/high.mp4", Container: "mp4", Codec: "h264", Bitrate: 2_000_000},
-			{URL: "https://video.twimg.com/a/too-high.mp4", Container: "mp4", Codec: "h264", Bitrate: 3_000_000},
-			{URL: "https://video.twimg.com/a/hevc.mp4", Container: "mp4", Codec: "hevc", Bitrate: 1_000_000},
-			{URL: "https://video.twimg.com/a/list.m3u8", Container: "m3u8", Bitrate: 2_100_000},
+			{URL: "https://video.example/a/low.mp4", Container: "mp4", Codec: "h264", Bitrate: 800_000},
+			{URL: "https://video.example/a/high.mp4", Container: "mp4", Codec: "h264", Bitrate: 2_000_000},
+			{URL: "https://video.example/a/too-high.mp4", Container: "mp4", Codec: "h264", Bitrate: 3_000_000},
+			{URL: "https://video.example/a/hevc.mp4", Container: "mp4", Codec: "hevc", Bitrate: 1_000_000},
+			{URL: "https://video.example/a/list.m3u8", Container: "m3u8", Bitrate: 2_100_000},
 			{URL: "https://evil.example/a/other.mp4", Container: "mp4", Bitrate: 2_200_000},
 		},
 	}
-	if got := Source(video); got != "https://video.twimg.com/a/high.mp4" {
+	if got := Source(video, testHosts); got != "https://video.example/a/high.mp4" {
 		t.Fatalf("source = %q", got)
 	}
 	// 長い動画で上限を超えるものは選ばない。
 	video.Duration = 200
-	if got := Source(video); got != "https://video.twimg.com/a/low.mp4" {
+	if got := Source(video, testHosts); got != "https://video.example/a/low.mp4" {
 		t.Fatalf("source of a long video = %q", got)
 	}
-	if got := Source(Video{URL: "https://video.twimg.com/a/only.mp4"}); got != "https://video.twimg.com/a/only.mp4" {
+	if got := Source(Video{URL: "https://video.example/a/only.mp4"}, testHosts); got != "https://video.example/a/only.mp4" {
 		t.Fatalf("fallback source = %q", got)
 	}
-	if got := Source(Video{URL: "http://video.twimg.com/a/only.mp4"}); got != "" {
+	if got := Source(Video{URL: "http://video.example/a/only.mp4"}, testHosts); got != "" {
 		t.Fatalf("an unsafe source was chosen: %q", got)
 	}
-	for _, bad := range []string{"", "https://video.twimg.com:443/a.mp4", "https://u@video.twimg.com/a.mp4", "https://video.twimg.com/a.mp4#x", "https://video.twimg.com/a.m3u8", "https://video.twimg.com.evil.example/a.mp4"} {
-		if _, ok := SafeURL(bad); ok {
-			t.Errorf("SafeURL(%q) accepted", bad)
+	for _, bad := range []string{"", "https://video.example:443/a.mp4", "https://u@video.example/a.mp4", "https://video.example/a.mp4#x", "https://video.example/a.m3u8", "https://video.example.evil.example/a.mp4"} {
+		if _, ok := SafeURL(bad, testHosts); ok {
+			t.Errorf("SafeURL(%q, testHosts) accepted", bad)
 		}
 	}
 }
@@ -55,3 +59,5 @@ func TestValidMP4(t *testing.T) {
 		}
 	}
 }
+
+var testHosts = xmedia.Hosts{Image: "media.example", Video: "video.example"}

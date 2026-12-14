@@ -170,7 +170,7 @@ func TestFeedStatusAcceptsOnlyRepostsOfOlderPosts(t *testing.T) {
 	}
 	// reposted_by のIDがおかしければ、リポストとして扱わない。
 	st := fxStatusFrom(t, statusMap("bob", "4000", "x", func(m map[string]any) { m["reposted_by"] = map[string]any{"id": "abc"} }))
-	if got, err := st.toPost("4000"); err != nil || got.RepostedByID != "" {
+	if got, err := st.toPost("4000", testHosts); err != nil || got.RepostedByID != "" {
 		t.Fatalf("bad reposted_by = %+v, %v", got, err)
 	}
 }
@@ -246,9 +246,9 @@ func TestRepostsFollowModerationAndBlocks(t *testing.T) {
 	approvedAccount(t, e.store, "alice", nil, "u1")
 	alice := xid("alice")
 	own := testPost("alice", "6000", now.Add(-time.Hour))
-	own.Photos = []photo{{URL: "https://pbs.twimg.com/media/o.jpg"}}
+	own.Photos = []photo{{URL: "https://media.example/media/o.jpg"}}
 	reposted := testPost("bob", "5900", now.Add(-3*time.Hour))
-	reposted.Photos = []photo{{URL: "https://pbs.twimg.com/media/r.jpg"}}
+	reposted.Photos = []photo{{URL: "https://media.example/media/r.jpg"}}
 	for _, sp := range []struct {
 		owner string
 		p     post

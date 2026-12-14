@@ -22,7 +22,7 @@ func (timeoutNetError) Timeout() bool   { return true }
 func (timeoutNetError) Temporary() bool { return true }
 
 func TestNativeVideoFetchClassifiesSourceFailures(t *testing.T) {
-	const source = "https://video.twimg.com/amplify_video/1/vid/avc1/1280x720/clip.mp4?tag=29"
+	const source = "https://video.example/amplify_video/1/vid/avc1/1280x720/clip.mp4?tag=29"
 	cases := []struct {
 		name       string
 		status     int
@@ -52,7 +52,7 @@ func TestNativeVideoFetchClassifiesSourceFailures(t *testing.T) {
 			})}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_, release, err := fetchVideoWithAdmission(ctx, client, source, nativeVideoMaxBytes, newMediaAdmission(1, 1, nativeVideoMaxBytes+2))
+			_, release, err := fetchVideoWithAdmission(ctx, client, testHosts, source, nativeVideoMaxBytes, newMediaAdmission(1, 1, nativeVideoMaxBytes+2))
 			if release != nil {
 				release()
 			}

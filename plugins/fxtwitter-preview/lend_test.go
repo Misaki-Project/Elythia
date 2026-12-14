@@ -150,7 +150,7 @@ func TestPauseStopsBorrowersAndThePreviewAndNeverShrinks(t *testing.T) {
 func lendHarness(t *testing.T, config map[string]any) (plugintest.Handlers, *store) {
 	t.Helper()
 	db := migratedDB(t)
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(config)
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(withTestHosts(config))
 	cfg, err := loadConfig(h.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +234,7 @@ func TestReport429PausesForTheLongerOfConfigAndRetryAfter(t *testing.T) {
 func TestFetchJobPausesEveryoneOnUpstream429(t *testing.T) {
 	db := migratedDB(t)
 	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).
-		WithConfig(map[string]any{"externalFetchEnabled": true, "pauseAfter429Minutes": 20}).
+		WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": true, "pauseAfter429Minutes": 20})).
 		WithHTTPClient(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return response(http.StatusTooManyRequests, "application/json", `{}`), nil
 		})})
@@ -271,12 +271,12 @@ func TestLoadConfigValidatesLendSettings(t *testing.T) {
 		"borrower uppercase": {"lendBorrowers": []string{"Xmirror"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := loadConfig(plugintest.New(t).WithConfig(raw).Context()); err == nil {
+			if _, err := loadConfig(plugintest.New(t).WithConfig(withTestHosts(raw)).Context()); err == nil {
 				t.Fatalf("config %v was accepted", raw)
 			}
 		})
 	}
-	cfg, err := loadConfig(plugintest.New(t).WithConfig(map[string]any{}).Context())
+	cfg, err := loadConfig(plugintest.New(t).WithConfig(withTestHosts(map[string]any{})).Context())
 	if err != nil || cfg.LendReservePerHour != 100 || cfg.PauseAfter429 != 15*time.Minute || len(cfg.LendBorrowers) != 0 {
 		t.Fatalf("defaults = %#v, %v", cfg, err)
 	}

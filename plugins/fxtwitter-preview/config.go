@@ -5,9 +5,12 @@ package fxtwitterpreview
 
 import (
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/elythia-network/elythia/plugin"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
 type config struct {
@@ -26,6 +29,21 @@ type config struct {
 	LendBorrowers            []string
 	LendReservePerHour       int
 	PauseAfter429            time.Duration
+	// Media are the hosts of X's images and videos (設定ファイルの mediaImageHost /
+	// mediaVideoHost)。ここに無いホストの画像と動画は、保存も取得もしない。
+	Media xmedia.Hosts
+	// MediaHTTP fetches X's media (mediaProxy を設定したときだけ、その proxy を経由する)。
+	// nil なら本体の client (ctx.HTTP()) を使う。
+	MediaHTTP *http.Client
+}
+
+// mediaHTTP is the client that fetches media. 画像と動画のホストへの取得は
+// mediaProxy を経由し、それ以外は本体の client で取りに行く。
+func (c config) mediaHTTP(ctx plugin.Context) *http.Client {
+	if c.MediaHTTP != nil {
+		return c.MediaHTTP
+	}
+	return ctx.HTTP()
 }
 
 type coldFetchBudget struct {
@@ -54,6 +72,9 @@ type rawConfig struct {
 	LendBorrowers                   []string                         `json:"lendBorrowers"`
 	LendReservePerHour              int                              `json:"lendReservePerHour"`
 	PauseAfter429Minutes            int                              `json:"pauseAfter429Minutes"`
+	MediaProxy                      string                           `json:"mediaProxy"`
+	MediaImageHost                  string                           `json:"mediaImageHost"`
+	MediaVideoHost                  string                           `json:"mediaVideoHost"`
 }
 
 func loadConfig(ctx plugin.Context) (config, error) {
@@ -115,6 +136,14 @@ func loadConfig(ctx plugin.Context) (config, error) {
 			return config{}, fmt.Errorf("lendBorrowers contains an invalid plugin name %q", name)
 		}
 	}
+	proxy, err := xmedia.ParseProxy(raw.MediaProxy)
+	if err != nil {
+		return config{}, err
+	}
+	hosts, err := xmedia.ParseHosts(raw.MediaImageHost, raw.MediaVideoHost, raw.ExternalFetchEnabled)
+	if err != nil {
+		return config{}, err
+	}
 	roleBudgets := make(map[string]coldFetchBudget, len(raw.RoleColdFetchLimits))
 	for roleID, limits := range raw.RoleColdFetchLimits {
 		if len(roleID) == 0 || len(roleID) > 32 {
@@ -141,6 +170,8 @@ func loadConfig(ctx plugin.Context) (config, error) {
 		LendReservePerHour:       raw.LendReservePerHour,
 		PauseAfter429:            time.Duration(raw.PauseAfter429Minutes) * time.Minute,
 		VideoPlaybackMode:        raw.VideoPlaybackMode,
+		Media:                    hosts,
+		MediaHTTP:                xmedia.Client(ctx.HTTP(), proxy, hosts),
 	}, nil
 }
 
