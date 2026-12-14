@@ -615,10 +615,18 @@ export type PluginPage = {
 };
 
 /** A per-column choice a plugin timeline offers in the deck (#75). */
+export type PluginTimelineOption = { value: string; label: string };
+
 export type PluginTimelineSetting = {
 	key: string;
 	label: string;
-	options: { value: string; label: string }[];
+	options: PluginTimelineOption[];
+	/**
+	 * Options that depend on the user (購読中のアカウントの一覧など)。メニューを開く
+	 * たびに読み、options の後ろに並べる。これを持つ設定は、ここから選んだ値を
+	 * 保存したまま渡す (今もその値があるかは、プラグインの側で確かめる)。
+	 */
+	moreOptions?: () => Promise<PluginTimelineOption[]>;
 	/** 省くと options の先頭。 */
 	default?: string;
 };
@@ -650,6 +658,15 @@ export type PluginTimeline = {
 export type PluginTimelineProps = {
 	settings: Record<string, string>;
 	inDeck: boolean;
+};
+
+/**
+ * Events a plugin timeline component may emit. `title` は、デッキのカラムの見出しを
+ * 中身に合わせて変える (選んだアカウントの名前など)。null で元の見出しに戻す。
+ * カラムに名前を付けてあれば、そちらが優先される。タブでは使わない。
+ */
+export type PluginTimelineEmits = {
+	(ev: 'title', title: string | null): void;
 };
 
 export type PluginHost = {
@@ -1095,7 +1112,8 @@ export function timelineSettings(tl: PluginTimeline, saved: Record<string, strin
 	for (const setting of tl.settings ?? []) {
 		const value = saved?.[setting.key];
 		const fallback = setting.default ?? setting.options[0]?.value;
-		if (value != null && setting.options.some(o => o.value === value)) {
+		// moreOptions の値は、開いたときにしか分からないので、保存した値をそのまま渡す。
+		if (value != null && (setting.options.some(o => o.value === value) || (setting.moreOptions != null && value !== ''))) {
 			out[setting.key] = value;
 		} else if (fallback != null) {
 			out[setting.key] = fallback;
@@ -1114,16 +1132,30 @@ export function pluginTimelineSettingItems(tl: PluginTimeline, saved: () => Reco
 	// computed で渡す)。開いたときの値で固めると、選び直した後も古い方に印が残り、
 	// 印の付いた項目は押せないので元に戻せなくなる。
 	const current = computed(() => timelineSettings(tl, saved()));
+	const items = (options: PluginTimelineOption[], key: string): MenuItem[] => options.map(option => ({
+		type: 'radioOption' as const,
+		text: option.label,
+		active: computed(() => current.value[key] === option.value),
+		action: () => set(key, option.value),
+	}));
 	return (tl.settings ?? []).map(setting => ({
 		type: 'parent' as const,
 		text: setting.label,
-		children: setting.options.map(option => ({
-			type: 'radioOption' as const,
-			text: option.label,
-			active: computed(() => current.value[setting.key] === option.value),
-			action: () => set(setting.key, option.value),
-		})),
+		children: setting.moreOptions == null ? items(setting.options, setting.key) : async () => items(await timelineSettingOptions(setting), setting.key),
 	}));
+}
+
+/**
+ * Lists every option of a setting: options and, when it has them, the ones
+ * moreOptions reads now. 読めなかったときは options だけにする。
+ */
+export async function timelineSettingOptions(setting: PluginTimelineSetting): Promise<PluginTimelineOption[]> {
+	if (setting.moreOptions == null) return setting.options;
+	const more = await setting.moreOptions().catch((err: unknown) => {
+		console.error('[plugin] failed to load timeline setting options', err);
+		return [];
+	});
+	return [...setting.options, ...more.filter(o => !setting.options.some(s => s.value === o.value))];
 }
 
 /** Returns the mounts registered for a slot, ordered by plugin name. */

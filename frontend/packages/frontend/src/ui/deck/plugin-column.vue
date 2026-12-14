@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <template>
 <XColumn :menu="menu" :column="column" :isStacked="isStacked" :refresher="refresh">
 	<template #header>
-		<i :class="timeline?.icon ?? 'ti ti-plug'"></i><span style="margin-left: 8px;">{{ column.name || timeline?.title || column.timelineNameCache }}</span>
+		<i :class="timeline?.icon ?? 'ti ti-plug'"></i><span style="margin-left: 8px;">{{ column.name || contentTitle || timeline?.title || column.timelineNameCache }}</span>
 	</template>
 
 	<component
@@ -16,6 +16,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		:key="column.pluginTimeline + JSON.stringify(settings)"
 		:settings="settings"
 		:inDeck="true"
+		@title="contentTitle = $event"
 	/>
 </XColumn>
 </template>
@@ -29,7 +30,7 @@ import { updateColumn } from '@/deck.js';
 import * as os from '@/os.js';
 import { $i } from '@/i.js';
 import { availableBasicTimelines } from '@/timelines.js';
-import { resolvePluginTimeline, timelineSettings } from '@/plugin-api.js';
+import { resolvePluginTimeline, timelineSettingOptions, timelineSettings } from '@/plugin-api.js';
 import { serverPlugins } from '@/server-plugins.generated.js';
 
 const props = defineProps<{
@@ -40,6 +41,8 @@ const props = defineProps<{
 const timeline = computed(() => resolvePluginTimeline(serverPlugins, $i, props.column.pluginTimeline ?? ''));
 const settings = computed(() => (timeline.value ? timelineSettings(timeline.value, props.column.pluginSettings) : {}));
 const pluginTimeline = ref<{ reloadTimeline?: () => void | Promise<void> } | null>(null);
+// 中身が知らせた見出し (選んだアカウントなど)。カラムの名前があればそちらを使う。
+const contentTitle = ref<string | null>(null);
 
 async function refresh(): Promise<void> {
 	await pluginTimeline.value?.reloadTimeline?.();
@@ -62,9 +65,10 @@ const menu = computed<MenuItem[]>(() => (timeline.value?.settings ?? []).map(set
 	icon: 'ti ti-adjustments',
 	text: setting.label,
 	action: async () => {
+		const options = await timelineSettingOptions(setting);
 		const { canceled, result } = await os.select({
 			title: setting.label,
-			items: setting.options.map(o => ({ value: o.value, label: o.label })),
+			items: options.map(o => ({ value: o.value, label: o.label })),
 			default: settings.value[setting.key],
 		});
 		if (canceled || result == null) return;
