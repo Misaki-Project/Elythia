@@ -171,13 +171,14 @@ const ro = new ResizeObserver((entries, observer) => {
 	narrow.value = entries[0].borderBoxSize[0].inlineSize < NARROW_THRESHOLD;
 });
 
-// プラグインが宣言した管理画面をメニュー項目に写す。
-const pluginAdminMenu = computed(() => collectPages(serverPlugins, true).map(p => ({
+// プラグインが宣言した管理画面をメニュー項目に写す。authoring.md のとおり、
+// navTitle の無い画面 (一覧から開く `/account/:id` など) はメニューに出さない。
+const pluginAdminMenu = computed(() => collectPages(serverPlugins, true).flatMap(p => p.navTitle == null ? [] : [{
 	icon: p.navIcon ?? 'ti ti-puzzle',
-	text: p.navTitle ?? p.plugin,
+	text: p.navTitle,
 	to: `/admin${p.fullPath}`,
 	active: currentPage.value?.route.name === `plugin:${p.plugin}`,
-})));
+}]));
 
 const menuDef = computed<SuperMenuDef[]>(() => [{
 	title: i18n.ts.quickAction,

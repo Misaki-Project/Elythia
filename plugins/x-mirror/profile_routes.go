@@ -158,6 +158,12 @@ func (srv *server) profile(req plugin.Request) (any, error) {
 		}
 		out["poll"] = poll
 	}
+	// 購読者の数は誰にでも出す (誰が購読しているかはモデレーターの画面だけ)。
+	count, err := srv.store.SubscriberCount(ctx, xUserID)
+	if err != nil {
+		return nil, err
+	}
+	out["subscriberCount"] = count
 	subs, err := srv.store.Subscriptions(ctx, req.UserID())
 	if err != nil {
 		return nil, err

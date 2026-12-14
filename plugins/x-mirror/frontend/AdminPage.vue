@@ -34,7 +34,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<li v-for="a in pending" :key="a.xUserId" :class="$style.row">
 					<div :class="$style.who">
 						<a :href="`https://x.com/${a.handle}`" target="_blank" rel="noopener noreferrer">@{{ a.handle }}</a>
-						<span :class="$style.muted">購読希望 {{ a.subscribers }} 人</span>
+						<MkA :to="adminAccountPath(a.xUserId)" :class="$style.muted">購読希望 {{ a.subscribers }} 人</MkA>
 					</div>
 					<button class="_button" :class="$style.approve" @click="review(a.xUserId, true)">承認</button>
 					<button class="_button" :class="$style.reject" @click="review(a.xUserId, false)">却下</button>
@@ -116,10 +116,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<MkFolder>
 			<template #label>購読中のアカウント</template>
 			<template #suffix>{{ approved.length }}</template>
+			<!-- 行を開くと、そのアカウントの購読者とモデレーションの画面へ移る。 -->
 			<ul :class="$style.list">
-				<li v-for="a in approved" :key="a.xUserId" :class="$style.row">
+				<li v-for="a in approved" :key="a.xUserId" :class="$style.row" data-testid="x-admin-approved">
 					<div :class="$style.who">
-						<span>@{{ a.handle }}</span>
+						<MkA :to="adminAccountPath(a.xUserId)">@{{ a.handle }}</MkA>
 						<span :class="$style.muted">{{ a.subscribers }} 人</span>
 						<span v-if="a.lastError" :class="$style.err">{{ a.lastError }}</span>
 						<span v-if="a.gapDetectedAt" :class="$style.warn">取りこぼしあり</span>
@@ -135,6 +136,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { computed, onMounted, ref } from 'vue';
 import { api } from './api.js';
+import { adminAccountPath } from './moderation.js';
 import type { Block, Settings } from './api.js';
 import { MkA, MkButton, MkFolder, MkInput, MkSelect, MkSwitch, MkTime } from '@/plugin-api.js';
 

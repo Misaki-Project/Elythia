@@ -96,7 +96,7 @@ import { $i } from '@/i.js';
 import { misskeyApi } from '@/utility/misskey-api.js';
 import { definePage } from '@/page.js';
 import { i18n } from '@/i18n.js';
-import { collectPages } from '@/plugin-api.js';
+import { collectPages, hasRouteParam } from '@/plugin-api.js';
 import { serverPlugins } from '@/server-plugins.generated.js';
 
 type ServerPluginInfo = Elythia.ServerPluginInfo;
@@ -121,12 +121,13 @@ function capabilities(p: ServerPluginInfo): string {
 // navIcon を宣言していないプラグインもあるので既定を用意する。
 const defaultPageIcon = 'ti ti-external-link';
 
+// パスに引数があるページ (`/user/:handle` など) は、そのまま開けないので並べない。
 function pagesOf(name: string): { to: string; label: string; icon: string }[] {
 	const normal = collectPages(serverPlugins, false)
-		.filter(pg => pg.plugin === name)
+		.filter(pg => pg.plugin === name && !hasRouteParam(pg.fullPath))
 		.map(pg => ({ to: pg.fullPath, label: pg.navTitle ?? pg.fullPath, icon: pg.navIcon ?? defaultPageIcon }));
 	const admin = collectPages(serverPlugins, true)
-		.filter(pg => pg.plugin === name)
+		.filter(pg => pg.plugin === name && !hasRouteParam(pg.fullPath))
 		.map(pg => ({
 			to: `/admin${pg.fullPath}`,
 			label: i18n.tsx._mkgoServerPlugins.adminPage({ name: pg.navTitle ?? pg.fullPath }),

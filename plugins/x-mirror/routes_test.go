@@ -94,7 +94,7 @@ func TestRoutesRequireLogin(t *testing.T) {
 		_, err := e.do(t, route, plugintest.Request{Body: `{}`})
 		wantStatus(t, err, http.StatusUnauthorized)
 	}
-	for _, route := range []string{"POST /admin/settings", "POST /admin/accounts", "POST /admin/review", "POST /admin/posts/visibility", "POST /admin/blocks", "POST /admin/blocks/add", "POST /admin/blocks/remove"} {
+	for _, route := range []string{"POST /admin/settings", "POST /admin/accounts", "POST /admin/review", "POST /admin/posts/visibility", "POST /admin/blocks", "POST /admin/blocks/add", "POST /admin/blocks/remove", "POST /admin/account", "POST /admin/account/subscribers", "POST /admin/account/subscribers/remove"} {
 		_, err := e.do(t, route, plugintest.Request{UserID: "u1", Body: `{}`})
 		wantStatus(t, err, http.StatusForbidden)
 	}
