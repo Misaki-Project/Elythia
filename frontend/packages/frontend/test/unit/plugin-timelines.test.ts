@@ -12,6 +12,7 @@ import {
 	pluginTimelineId,
 	resolvePluginTimeline,
 	pluginTimelineSettingItems,
+	timelineSettingOptions,
 	timelineSettings,
 } from '@/plugin-api.js';
 import type { PluginDefinition, PluginTimeline } from '@/plugin-api.js';
@@ -95,5 +96,45 @@ describe('plugin timelines (#75)', () => {
 		// メニューを開いたまま、印が選んだ方へ移る (閉じなくても選び直せる)。
 		expect(parent.children.map(c => unref(c.active))).toEqual([true, false]);
 		expect(pluginTimelineSettingItems(timeline('plain'), () => undefined, () => {})).toEqual([]);
+	});
+
+	// 人によって変わる選択肢 (購読中のアカウントなど) は、開くたびに読む。
+	test('reads moreOptions when the menu opens and keeps their saved values', async () => {
+		let calls = 0;
+		const tl = timeline('x', {
+			settings: [{
+				key: 'account',
+				label: 'アカウント',
+				options: [{ value: '', label: 'すべて' }],
+				moreOptions: async () => {
+					calls++;
+					return [{ value: '111', label: '@alice' }, { value: '', label: 'dup' }];
+				},
+			}],
+		});
+		// 保存した値は、開くまで有るか分からないので、そのまま渡す。空はいつもの既定に戻す。
+		expect(timelineSettings(tl, { account: '111' })).toEqual({ account: '111' });
+		expect(timelineSettings(tl, { account: '' })).toEqual({ account: '' });
+		expect(timelineSettings(tl, undefined)).toEqual({ account: '' });
+
+		const setting = tl.settings![0];
+		expect(await timelineSettingOptions(setting)).toEqual([{ value: '', label: 'すべて' }, { value: '111', label: '@alice' }]);
+		const saved = ref<Record<string, string>>({ account: '111' });
+		const set: [string, string][] = [];
+		const items = pluginTimelineSettingItems(tl, () => saved.value, (k, v) => { set.push([k, v]); });
+		expect(calls).toBe(1);
+		const parent = items[0] as unknown as { children: () => Promise<{ text: string; active: Ref<boolean>; action: () => void }[]> };
+		expect(typeof parent.children).toBe('function');
+		const children = await parent.children();
+		expect(calls).toBe(2);
+		expect(children.map(c => [c.text, unref(c.active)])).toEqual([['すべて', false], ['@alice', true]]);
+		children[0].action();
+		expect(set).toEqual([['account', '']]);
+	});
+
+	test('falls back to the fixed options when moreOptions fails', async () => {
+		const setting = { key: 'a', label: 'a', options: [{ value: '', label: 'all' }], moreOptions: () => Promise.reject(new Error('offline')) };
+		expect(await timelineSettingOptions(setting)).toEqual([{ value: '', label: 'all' }]);
+		expect(await timelineSettingOptions({ key: 'b', label: 'b', options: [{ value: 'x', label: 'x' }] })).toEqual([{ value: 'x', label: 'x' }]);
 	});
 });

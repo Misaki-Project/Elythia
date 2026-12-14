@@ -10,6 +10,7 @@ import ProfilePage from './ProfilePage.vue';
 import SubscriptionsPage from './SubscriptionsPage.vue';
 import AdminPage from './AdminPage.vue';
 import AdminAccountPage from './AdminAccountPage.vue';
+import type { Subscription } from './api.js';
 import { definePlugin } from '@/plugin-api.js';
 
 // 更新の間隔は購読者の最終アクティブ時刻で決まるので、開いている間は
@@ -57,6 +58,16 @@ export default definePlugin({
 			key: 'replies',
 			label: '返信',
 			options: [{ value: 'show', label: '表示する' }, { value: 'hide', label: '表示しない' }],
+		}, {
+			// 購読中のアカウントから1つ選ぶと、そのアカウントのポストとリポストだけを出す。
+			// 一覧は人によって違うので、メニューを開くたびに読む。値はIDで、改名しても追う。
+			key: 'account',
+			label: 'アカウント',
+			options: [{ value: '', label: '購読中のすべて' }],
+			moreOptions: async () => {
+				const me = await api<{ subscriptions: Subscription[] }>('me');
+				return me.subscriptions.filter(s => s.status === 'approved').map(s => ({ value: s.xUserId, label: `@${s.handle}` }));
+			},
 		}],
 		// Xのタイムラインはノートを書く場所ではないので、上の投稿フォームを出さない (#94)。
 		postForm: false,

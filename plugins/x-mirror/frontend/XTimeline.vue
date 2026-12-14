@@ -7,7 +7,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 <!-- 本体のタイムラインと同じく、設定に従って上から引っ張ると読み直す (#94)。 -->
 <component :is="prefs.pullToRefresh.value ? MkPullToRefresh : 'div'" :refresher="() => load(false)" :class="[$style.root, { [$style.inDeck]: inDeck }]">
 	<div v-if="!inDeck" :class="$style.bar">
-		<div :class="$style.scopes">
+		<!-- アカウントを選んでいるときは、範囲の切り替えの代わりにそのアカウントを出す。 -->
+		<div v-if="accountId" :class="$style.scopes">
+			<MkA v-if="account" :to="profilePath(account.handle)" :class="[$style.scope, $style.active]">@{{ account.handle }}</MkA>
+		</div>
+		<div v-else :class="$style.scopes">
 			<button class="_button" :class="[$style.scope, { [$style.active]: scope === 'subscribed' }]" @click="scope = 'subscribed'">購読中</button>
 			<button class="_button" :class="[$style.scope, { [$style.active]: scope === 'all' }]" @click="scope = 'all'">すべて</button>
 		</div>
@@ -16,7 +20,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<MkLoading v-if="posts == null && !denied"/>
 	<div v-else-if="denied" :class="$style.empty">あなたのロールでは、Xのタイムラインを使えません。</div>
 	<div v-else-if="posts == null || posts.length === 0" :class="$style.empty">
-		<template v-if="scope === 'subscribed'">
+		<template v-if="notSubscribed">
+			<p>選んだアカウントを購読していません。カラムの「アカウント」から選び直してください。</p>
+			<MkA to="/plugin/x-mirror/subscriptions" :class="$style.link">購読の管理</MkA>
+		</template>
+		<p v-else-if="accountId">このアカウントのポストはまだありません。</p>
+		<template v-else-if="scope === 'subscribed'">
 			<p>購読中のアカウントのポストはまだありません。</p>
 			<MkA to="/plugin/x-mirror/subscriptions" :class="$style.link">購読するアカウントを追加する</MkA>
 		</template>
@@ -34,13 +43,20 @@ SPDX-License-Identifier: AGPL-3.0-only
 </template>
 
 <script lang="ts" setup>
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import XNote from './XNote.vue';
-import { api, deniedByRole } from './api.js';
+import { api, deniedByRole, profilePath } from './api.js';
 import type { XPost } from './api.js';
 import { MkA, MkLoading, MkPullToRefresh, timelinePreferences } from '@/plugin-api.js';
 
 const props = defineProps<{ settings: Record<string, string>; inDeck: boolean }>();
+// デッキのカラムの見出しを、選んだアカウントに合わせる (本体の plugin-api の PluginTimelineEmits)。
+const emit = defineEmits<{ (ev: 'title', title: string | null): void }>();
+
+// アカウントを選んでいれば、そのアカウントのポストとリポストだけを出す。
+const accountId = computed(() => props.settings.account || '');
+const account = ref<{ xUserId: string; handle: string } | null>(null);
+const notSubscribed = ref(false);
 
 const scope = ref(props.settings.scope === 'all' ? 'all' : 'subscribed');
 const posts = ref<XPost[] | null>(null);
@@ -66,8 +82,21 @@ async function load(append: boolean): Promise<void> {
 		const current = append ? posts.value ?? [] : [];
 		const last = current.at(-1);
 		const untilId = last != null ? last.entryId ?? last.id : '';
-		const res = await api<{ posts: XPost[] }>('timeline', { scope: scope.value, reposts: props.settings.reposts === 'hide' ? 'hide' : 'show', replies: props.settings.replies === 'hide' ? 'hide' : 'show', untilId, limit: pageSize });
+		const res = await api<{ posts: XPost[]; account?: { xUserId: string; handle: string }; notSubscribed?: boolean }>('timeline', {
+			scope: scope.value,
+			reposts: props.settings.reposts === 'hide' ? 'hide' : 'show',
+			replies: props.settings.replies === 'hide' ? 'hide' : 'show',
+			...(accountId.value !== '' ? { xUserId: accountId.value } : {}),
+			untilId,
+			limit: pageSize,
+		});
 		if (mine !== generation) return;
+		if (accountId.value !== '') {
+			account.value = res.account ?? null;
+			notSubscribed.value = res.notSubscribed === true;
+			// ハンドルが変わっても、IDで選んでいるので見出しは今のハンドルになる。
+			emit('title', res.account != null ? `X: @${res.account.handle}` : null);
+		}
 		posts.value = [...current, ...res.posts];
 		more.value = res.posts.length === pageSize;
 	} catch (err) {
