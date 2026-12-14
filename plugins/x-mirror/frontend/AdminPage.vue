@@ -62,6 +62,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 						<template #label>アクティブとみなす時間(時間)</template>
 					</MkInput>
 				</div>
+				<div :class="$style.grid">
+					<MkInput v-model="settings.feedPerHour" type="number" :min="1" :max="10000" :placeholder="String(settings.configDefaults?.feedPerHour ?? '')" data-testid="x-admin-feed-per-hour">
+						<template #label>新しいポストを見つける取得(1時間あたりの上限)</template>
+						<template #caption>空にすると設定ファイルの値({{ settings.configDefaults?.feedPerHour }} 回)を使います。</template>
+					</MkInput>
+					<MkInput v-model="settings.treePerHour" type="number" :min="0" :max="10000" :placeholder="String(settings.configDefaults?.treePerHour ?? '')" data-testid="x-admin-tree-per-hour">
+						<template #label>返信とプロフィールの取得(1時間あたりの上限)</template>
+						<template #caption>空にすると設定ファイルの値({{ settings.configDefaults?.treePerHour }} 回)を使います。上げすぎると FxTwitter から 429 を受けやすくなります。</template>
+					</MkInput>
+				</div>
 				<div>
 					<div :class="$style.label">更新の段(上から順に、最初に満たした段の間隔で更新。どれも満たさなければ更新しない)</div>
 					<div v-for="(t, i) in settings.tiers" :key="i" :class="$style.tier">
@@ -210,19 +220,28 @@ async function review(xUserId: string, approve: boolean): Promise<void> {
 	await reload();
 }
 
+// 空の入力欄は null (設定ファイルの値を使う) にする。数の入力欄は、空にすると NaN を返す。
+function optionalNumber(v: number | null): number | null {
+	return v == null || Number.isNaN(v) ? null : v;
+}
+
 async function save(): Promise<void> {
 	if (settings.value == null) return;
 	saving.value = true;
 	message.value = null;
 	try {
-		const { updatedAt: _a, updatedBy: _b, ...body } = settings.value;
+		const { updatedAt: _a, updatedBy: _b, configDefaults: _c, ...body } = settings.value;
 		settings.value = await api<Settings>('admin/settings/update', {
 			...body,
 			maxAccounts: Number(body.maxAccounts),
 			onlineWindowMinutes: Number(body.onlineWindowMinutes),
 			activeWindowHours: Number(body.activeWindowHours),
+			feedPerHour: optionalNumber(body.feedPerHour),
+			treePerHour: optionalNumber(body.treePerHour),
 		});
 		message.value = '保存しました';
+		// 上限の表示 (今の1時間の取得) も保存した値に揃える。
+		fetchStatus.value = await api<FetchStatus>('admin/fetch-status').catch(() => fetchStatus.value);
 	} catch {
 		message.value = '保存できませんでした。値を確かめてください';
 	} finally {

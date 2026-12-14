@@ -287,4 +287,7 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	-- (詳細を開いた) ときには、それまでの反応が揃っている。
 	ALTER TABLE xm_local_quote DROP CONSTRAINT xm_local_quote_post_id_fkey;
 	ALTER TABLE xm_local_quote ADD CONSTRAINT xm_local_quote_post_id_check CHECK (post_id ~ '^[0-9]{1,20}$');
+`}, {Version: 10, SQL: `
+	-- 1時間あたりの取得の上限を管理画面で変えられるようにする。NULL は設定ファイルの値。
+	ALTER TABLE xm_settings ADD COLUMN feed_per_hour integer, ADD COLUMN tree_per_hour integer;
 `}}

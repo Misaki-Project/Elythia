@@ -102,7 +102,7 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 	if paused {
 		return errPaused
 	}
-	ok, err := p.store.TakeBudget(ctx, "feed", p.cfg.FeedPerHour, now)
+	ok, err := p.takeBudget(ctx, "feed", now)
 	if err != nil {
 		return err
 	}
@@ -126,7 +126,7 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 		}
 		checked = true
 		if account.Handle != before {
-			if ok, err := p.store.TakeBudget(ctx, "feed", p.cfg.FeedPerHour, now); err != nil {
+			if ok, err := p.takeBudget(ctx, "feed", now); err != nil {
 				return err
 			} else if !ok {
 				return errBudgetExceeded
@@ -304,7 +304,7 @@ func (p *poller) timelineIDs(ctx context.Context, account dueAccount, now time.T
 		p.log.Warn("x-mirror switched to the timeline with replies", "handle", account.Handle, "class", errorClass(err), "for", feedFallbackWindow)
 		fallback.start(now)
 		// 2回目の取得も、このプラグインのフィードの枠から使う。
-		ok, err := p.store.TakeBudget(ctx, "feed", p.cfg.FeedPerHour, now)
+		ok, err := p.takeBudget(ctx, "feed", now)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -391,7 +391,7 @@ func (p *poller) FetchConversation(ctx context.Context, id string, now time.Time
 	if err != nil || paused {
 		return err
 	}
-	ok, err := p.store.TakeBudget(ctx, "tree", p.cfg.TreePerHour, now)
+	ok, err := p.takeBudget(ctx, "tree", now)
 	if err != nil || !ok {
 		return err
 	}
