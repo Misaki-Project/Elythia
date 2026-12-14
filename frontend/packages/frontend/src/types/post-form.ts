@@ -28,4 +28,7 @@ export interface PostFormProps {
 	// Elythia: 投稿済みのノートを編集するときの対象 (#4321)
 	editNote?: Misskey.entities.Note;
 	instant?: boolean;
+	// Misaki: 開いたときのカーソルの位置。'start' は本文の先頭 (既定は末尾)。
+	// 末尾にリンクを置いて、その上にひとこと書く形 (x-mirror の引用) で使う。
+	initialCaret?: 'start' | 'end';
 };

@@ -74,7 +74,9 @@ test('toast, alert and openPostForm use the host dialogs', async () => {
 	await alert({ type: 'error', text: 'x' });
 	expect(mocks.alert).toHaveBeenCalledWith({ type: 'error', text: 'x' });
 	expect(await openPostForm({ initialText: 'https://x.com/a/status/1' })).toEqual([]);
-	expect(mocks.post).toHaveBeenCalledWith({ initialText: 'https://x.com/a/status/1' });
+	expect(mocks.post).toHaveBeenCalledWith({ initialText: 'https://x.com/a/status/1', initialCaret: undefined, instant: true });
+	await openPostForm({ initialText: '\n\nhttps://x.com/a/status/2', initialCaret: 'start' });
+	expect(mocks.post).toHaveBeenLastCalledWith({ initialText: '\n\nhttps://x.com/a/status/2', initialCaret: 'start', instant: true });
 });
 
 // プラグインのタイムラインも、本体のタイムラインと同じ設定に従う (#94)。

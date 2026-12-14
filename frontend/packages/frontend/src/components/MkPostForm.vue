@@ -531,6 +531,18 @@ function focus() {
 	}
 }
 
+// Misaki: 開いたときだけ、指定があればカーソルを本文の先頭に置く (initialCaret)。
+function focusOnOpen() {
+	if (props.initialCaret !== 'start') {
+		focus();
+		return;
+	}
+	if (textareaEl.value) {
+		textareaEl.value.focus();
+		textareaEl.value.setSelectionRange(0, 0);
+	}
+}
+
 function chooseFileFromPc(ev: PointerEvent) {
 	if (props.mock) return;
 
@@ -1038,6 +1050,9 @@ function keepRegisteredPluginOptions(stored: Record<string, unknown> | undefined
 }
 
 function deleteDraft() {
+	// Misaki: 下書きを残さないフォーム (instant) は、同じ鍵のほかの下書きを消さない。
+	// 消すと、共有やプラグインから開いたフォームで投稿したときに、ふだんの書きかけが消える。
+	if (props.instant || props.mock) return;
 	const draftsData = JSON.parse(miLocalStorage.getItem('drafts') ?? '{}') as StoredDrafts;
 
 	delete draftsData[draftKey.value];
@@ -1631,10 +1646,10 @@ function showTour() {
 
 onMounted(() => {
 	if (props.autofocus) {
-		focus();
+		focusOnOpen();
 
 		nextTick(() => {
-			focus();
+			focusOnOpen();
 		});
 	}
 
