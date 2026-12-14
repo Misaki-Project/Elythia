@@ -9,6 +9,9 @@ func TestStatusIDFromURL(t *testing.T) {
 	for _, raw := range []string{
 		"https://x.com/example/status/1234567890",
 		"https://www.twitter.com/example/status/1234567890?ref=home",
+		"https://x.com/example/status/1234567890/video/1",
+		"https://x.com/example/status/1234567890/photo/4",
+		"https://x.com/example/status/1234567890/photo/2/",
 	} {
 		id, ok := statusIDFromURL(raw)
 		if !ok || id != "1234567890" {
@@ -25,6 +28,12 @@ func TestStatusIDFromURL(t *testing.T) {
 		"https://x.com/example/status/not-a-number",
 		"https://x.com/example/status/1",
 		"https://x.com/example/status/1234567890/extra",
+		"https://x.com/example/status/1234567890/video/5",
+		"https://x.com/example/status/1234567890/video/0",
+		"https://x.com/example/status/1234567890/video",
+		"https://x.com/example/status/1234567890/media/1",
+		"https://x.com/example/status/1234567890/video/1/extra",
+		"https://x.com/example/status/1234567890/video/10",
 	} {
 		if _, ok := statusIDFromURL(raw); ok {
 			t.Fatalf("accepted %q", raw)
@@ -39,6 +48,9 @@ func TestNoteContainsExactStatus(t *testing.T) {
 	}
 	if noteContainsStatus(text, "123456789") {
 		t.Fatal("partial status id matched")
+	}	// 1本の動画へのリンクでも、同じポストのリンクとして扱う (画像や動画の取得の前の確認)。
+	if !noteContainsStatus("https://x.com/a/status/2234567890/video/1", "2234567890") {
+		t.Fatal("a link to the post's video was not recognized")
 	}
 }
 

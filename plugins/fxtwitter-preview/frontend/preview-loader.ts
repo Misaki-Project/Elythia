@@ -17,7 +17,10 @@ export function statusID(input: PreviewInput): string | null {
 		const url = new URL(input.href);
 		if (url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.port !== '' || !statusHosts.has(url.hostname.toLowerCase())) return null;
 		const parts = url.pathname.replace(/^\/+|\/+$/g, '').split('/');
-		if (parts.length !== 3 || !/^[A-Za-z0-9_]{1,15}$/.test(decodeURIComponent(parts[0])) || parts[1] !== 'status' || !/^[0-9]{2,20}$/.test(parts[2])) return null;
+		// X が1枚の写真・1本の動画へ張るリンク (.../photo/1、.../video/1) も、同じポストの埋め込みにする。
+		// サーバーの statusPathShape と同じ形だけを受け付ける。
+		const mediaSuffix = parts.length === 5 && (parts[3] === 'photo' || parts[3] === 'video') && /^[1-4]$/.test(parts[4]);
+		if ((parts.length !== 3 && !mediaSuffix) || !/^[A-Za-z0-9_]{1,15}$/.test(decodeURIComponent(parts[0])) || parts[1] !== 'status' || !/^[0-9]{2,20}$/.test(parts[2])) return null;
 		return parts[2];
 	} catch {
 		return null;

@@ -11,6 +11,8 @@
 
 ## 公開経路と認可
 
+カードにするリンクは `https://x.com/<ユーザー名>/status/<ID>` と、X が写真・動画の1つへ張る `.../status/<ID>/photo/<1〜4>`・`.../status/<ID>/video/<1〜4>` です (どれも同じポストのカードにします)。
+
 ログインした viewer ごとに `notes/show` を呼び、note の可視性と、その note に含まれる正確な X/Twitter post ID を検証してから、公開 cache の参照・lease・画像・embed・video を許可します。権限と利用者別取得上限はホストの `admin/roles` checked policy (`canUseFxTwitterPreview`, `fxTwitterColdFetchesPerHour`, `fxTwitterColdFetchesPerDay`) だけで解決し、照会不能時は拒否します。Fx 管理画面/APIからロール・利用者ごとの権限値は変更できません。cache hit と lease 敗者は cold-fetch quota を消費しません。
 
 Fx への送信は固定 `https://api.fxtwitter.com/2/status/{numeric-id}` のみです。host の SSRF 対策済み HTTP client を使い、redirect を拒否し、response bytes、text、media 件数と画像 decode の上限を維持します。note 本文、viewer ID、cookie、認証情報を Fx に送りません。
