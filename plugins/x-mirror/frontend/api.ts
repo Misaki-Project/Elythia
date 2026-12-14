@@ -255,7 +255,7 @@ const noLanguage = new Set(['zxx', 'qme', 'qht', 'qam', 'qct']);
 
 /**
  * Whether a post is in another language than targetLang, so the translate
- * button is shown. X の言語 (lang) で決め、分からないとき (前の版で保存した、
+ * translate item is shown in the menu. X の言語 (lang) で決め、分からないとき (前の版で保存した、
  * und、qst) は本文から決める: 訳す先が日本語なら、仮名を含む本文は日本語とみなす。
  */
 export function needsTranslation(post: { text: string; lang?: string }, targetLang: string): boolean {

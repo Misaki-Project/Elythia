@@ -46,15 +46,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 				</MkA>
 				<MkA v-if="!detailed" :to="postPath(post.id)" :class="$style.time"><MkTime :time="post.createdAt"/></MkA>
 			</header>
-			<!-- 日本語 (表示の言語) 以外のポストは、IDと本文の間に翻訳のボタンを出す。訳は本体のノートと
-			同じ部品で、本文の下に出す。 -->
-			<button v-if="canTranslate" class="_button" :class="$style.translate" :disabled="translating" data-testid="x-note-translate" @click="translate">
-				<i class="ti ti-language-hiragana"></i> 翻訳
-			</button>
 
 			<div :class="$style.body">
 				<!-- 本文は fxtwitter-preview のカードと同じ部品で出す。詳細では全文、一覧では省略する (#91)。 -->
 				<FxRichText v-if="post.text !== ''" :text="post.text" :entities="post.textEntities" :truncate="!detailed" :moreTo="postPath(post.id)" :mentionTo="profilePath" :textClass="$style.text" :moreClass="$style.more"/>
+				<!-- 「…」の「翻訳」で訳したものを、本体のノートと同じ部品で本文の下に出す。 -->
 				<MkTranslation :translating="translating" :translation="translation"/>
 				<div v-if="post.photos.length > 0 || videos.length > 0" :class="$style.media">
 					<!-- 画像と動画の並べ方は fxtwitter-preview と同じ (動画も複数)。 -->
@@ -159,8 +155,8 @@ const emit = defineEmits<{ renoted: [created: { noteId: string; kind: 'renote' |
 // (同じポストで、カードとこの画面の数がずれないように)。
 const repostCount = computed(() => Math.max(0, props.post.counts.reposts) + Math.max(0, props.post.counts.quotes));
 
-// 翻訳は本体のノートと同じく、サーバーの翻訳 (DeepL) とロールの canUseTranslator で使える
-// ときだけ。表示の言語と同じ言語のポストには出さない。
+// 翻訳は本体のノートと同じく「…」のメニューから。サーバーの翻訳 (DeepL) とロールの
+// canUseTranslator で使えるときだけ出し、表示の言語と同じ言語のポストには出さない。
 const canTranslate = computed(() => translatorAvailable() && needsTranslation(props.post, translationTargetLang()));
 const translating = ref(false);
 const translation = ref<{ sourceLang: string; text: string } | null>(null);
@@ -333,6 +329,8 @@ function openMenu(ev: MouseEvent): void {
 		{ type: 'a', text: 'Xで開く', icon: 'ti ti-external-link', href: props.post.url, target: '_blank' },
 		{ text: 'リンクをコピー', icon: 'ti ti-link', action: () => { void copyLink(); } },
 	);
+	// 本体のノートのメニューと同じく、リンクの後に「翻訳」を置く。
+	if (canTranslate.value) items.push({ text: '翻訳', icon: 'ti ti-language-hiragana', action: () => { void translate(); } });
 	if (isModerator.value && state.value !== 'deleted') {
 		items.push({ type: 'divider' });
 		items.push(state.value === 'visible'
@@ -617,17 +615,6 @@ async function copyLink(): Promise<void> {
 .main {
 	flex: 1;
 	min-width: 0;
-}
-
-.translate {
-	display: block;
-	margin: 2px 0 4px;
-	font-size: 0.85em;
-	color: var(--MI_THEME-accent);
-
-	&:disabled {
-		opacity: 0.6;
-	}
 }
 
 .header {
