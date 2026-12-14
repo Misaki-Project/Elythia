@@ -59,6 +59,9 @@ type post struct {
 	QuoteID       string `json:"quoteId,omitempty"`
 	Counts        counts `json:"counts"`
 	Sensitive     bool   `json:"sensitive"`
+	// Lang is the language X gave the post (ja、en など)。分からなければ空で、
+	// 画面は本文から日本語かどうかを決める (翻訳のボタンを出すか)。
+	Lang string `json:"lang,omitempty"`
 	// RepostedByID is who reposted this post, when it came in a timeline as a
 	// repost (FxTwitter の reposted_by)。保存しない (リポストは xm_repost に持つ)。
 	RepostedByID string `json:"-"`

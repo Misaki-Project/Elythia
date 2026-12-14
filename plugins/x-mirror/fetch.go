@@ -176,6 +176,7 @@ type fxStatus struct {
 	Quotes           int64  `json:"quotes"`
 	Replies          int64  `json:"replies"`
 	Sensitive        *bool  `json:"possibly_sensitive"`
+	Lang             string `json:"lang"`
 	Author           struct {
 		ID         string `json:"id"`
 		Name       string `json:"name"`
@@ -271,6 +272,7 @@ func (st fxStatus) toPost(wantID string, hosts xmedia.Hosts) (post, error) {
 		HasVideo:  len(st.Media.Videos) > 0,
 		Counts:    counts{Likes: st.Likes, Reposts: st.Reposts, Replies: st.Replies, Quotes: st.Quotes},
 		Sensitive: st.Sensitive != nil && *st.Sensitive,
+		Lang:      normalizeLang(st.Lang),
 	}
 	if st.CreatedTimestamp <= 0 {
 		return post{}, errors.New("missing created_timestamp")
