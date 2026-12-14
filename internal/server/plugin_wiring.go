@@ -23,6 +23,7 @@ import (
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
 	coremodlog "github.com/elythia-network/elythia/internal/core/moderationlog"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
+	coretranslate "github.com/elythia-network/elythia/internal/core/translate"
 	"github.com/elythia-network/elythia/internal/pluginjson"
 	"github.com/elythia-network/elythia/internal/pluginstore"
 	"github.com/elythia-network/elythia/internal/queue"
@@ -108,6 +109,9 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 			// 口を渡すと、他のプラグインの値を名指しで読めてしまう。
 			secrets: s.pluginSecretService().ForPlugin(def.Name),
 			modLog:  s.pluginModLog,
+			translator: func() coretranslate.Translator {
+				return s.pluginTranslator
+			},
 		}
 		if s.roleService != nil {
 			pctx.policyResolver = s.roleService
@@ -447,6 +451,8 @@ type pluginContext struct {
 	goStart        func(func())
 	background     *bgwork.Group
 	modLog         *coremodlog.Service
+	// translator は本体の翻訳器を返す。プラグインより後に作られるので、呼ぶたびに引く。
+	translator func() coretranslate.Translator
 }
 
 func (c *pluginContext) Name() string            { return c.name }
@@ -467,6 +473,28 @@ func (c *pluginContext) CheckedUserRolePolicies(userID string, keys ...string) (
 }
 
 var _ plugin.CheckedUserRolePolicyContext = (*pluginContext)(nil)
+
+// Translate translates text with the host's translator (plugin.TranslatorContext)。
+// 翻訳の設定が無ければ plugin.ErrTranslatorUnavailable を返す。
+func (c *pluginContext) Translate(ctx context.Context, text, targetLang string) (plugin.Translation, error) {
+	var t coretranslate.Translator
+	if c.translator != nil {
+		t = c.translator()
+	}
+	if t == nil {
+		return plugin.Translation{}, plugin.ErrTranslatorUnavailable
+	}
+	res, err := t.Translate(ctx, text, targetLang)
+	if errors.Is(err, coretranslate.ErrNotConfigured) {
+		return plugin.Translation{}, plugin.ErrTranslatorUnavailable
+	}
+	if err != nil {
+		return plugin.Translation{}, err
+	}
+	return plugin.Translation{SourceLang: res.SourceLang, Text: res.Text}, nil
+}
+
+var _ plugin.TranslatorContext = (*pluginContext)(nil)
 
 // LogModeration writes one plugin action to the moderation log.
 //

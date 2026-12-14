@@ -46,10 +46,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 				</MkA>
 				<MkA v-if="!detailed" :to="postPath(post.id)" :class="$style.time"><MkTime :time="post.createdAt"/></MkA>
 			</header>
+			<!-- 日本語 (表示の言語) 以外のポストは、IDと本文の間に翻訳のボタンを出す。訳は本体のノートと
+			同じ部品で、本文の下に出す。 -->
+			<button v-if="canTranslate" class="_button" :class="$style.translate" :disabled="translating" data-testid="x-note-translate" @click="translate">
+				<i class="ti ti-language-hiragana"></i> 翻訳
+			</button>
 
 			<div :class="$style.body">
 				<!-- 本文は fxtwitter-preview のカードと同じ部品で出す。詳細では全文、一覧では省略する (#91)。 -->
 				<FxRichText v-if="post.text !== ''" :text="post.text" :entities="post.textEntities" :truncate="!detailed" :moreTo="postPath(post.id)" :mentionTo="profilePath" :textClass="$style.text" :moreClass="$style.more"/>
+				<MkTranslation :translating="translating" :translation="translation"/>
 				<div v-if="post.photos.length > 0 || videos.length > 0" :class="$style.media">
 					<!-- 画像と動画の並べ方は fxtwitter-preview と同じ (動画も複数)。 -->
 					<FxMediaGrid :images="images" :videoCount="videos.length" :isSensitive="post.sensitive" @open="openPhoto">
@@ -134,12 +140,12 @@ import FxMediaGrid from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import FxRichText from '../../fxtwitter-preview/frontend/FxRichText.vue';
 import FxVideoPreview from '../../fxtwitter-preview/frontend/FxVideoPreview.vue';
 import XMedia from './XMedia.vue';
-import { XMirrorApiError, api, fetchMediaBlob, formatCount, linkKind, linkedPostIds, openMedia, postPath, profilePath, viewer, xRenoteVisibility, fetchVideoBlob } from './api.js';
+import { XMirrorApiError, api, fetchMediaBlob, formatCount, linkKind, linkedPostIds, needsTranslation, openMedia, postPath, profilePath, viewer, xRenoteVisibility, fetchVideoBlob } from './api.js';
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import type { LocalReactions, Viewer, XPost, XVideo } from './api.js';
 import type { FxVideoSource } from '../../fxtwitter-preview/frontend/api.js';
 import type { MenuItem, PreviewContext } from '@/plugin-api.js';
-import { MkA, MkReactionsViewer, MkTime, alert, confirmReaction, getUsers, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, toast } from '@/plugin-api.js';
+import { MkA, MkReactionsViewer, MkTime, MkTranslation, alert, confirmReaction, getUsers, openPostForm, popupMenu, provideReactionTarget, renoteVisibility, showReactionPicker, toast, translationTargetLang, translatorAvailable } from '@/plugin-api.js';
 
 // hideQuoteOf: 引用先がこのIDのときは埋め込みを出さない(詳細画面で、引用元の一覧に並べるとき)。
 // sub: 返信元として上に小さく出すとき (MkNoteSub と同じ役割。フッターなどを出さない)。
@@ -152,6 +158,25 @@ const emit = defineEmits<{ renoted: [created: { noteId: string; kind: 'renote' |
 // Xのリポストの数は、fxtwitter-preview のカードと同じくリポストと引用を足して出す
 // (同じポストで、カードとこの画面の数がずれないように)。
 const repostCount = computed(() => Math.max(0, props.post.counts.reposts) + Math.max(0, props.post.counts.quotes));
+
+// 翻訳は本体のノートと同じく、サーバーの翻訳 (DeepL) とロールの canUseTranslator で使える
+// ときだけ。表示の言語と同じ言語のポストには出さない。
+const canTranslate = computed(() => translatorAvailable() && needsTranslation(props.post, translationTargetLang()));
+const translating = ref(false);
+const translation = ref<{ sourceLang: string; text: string } | null>(null);
+
+async function translate(): Promise<void> {
+	if (translating.value || translation.value != null) return;
+	translating.value = true;
+	try {
+		translation.value = await api<{ sourceLang: string; text: string }>('translate', { postId: props.post.id, targetLang: translationTargetLang() });
+	} catch {
+		void alert({ type: 'error', text: '翻訳できませんでした' });
+	} finally {
+		translating.value = false;
+	}
+}
+
 const reactions = ref<LocalReactions>(props.post.reactions ?? { counts: {}, quotes: 0 });
 const reactButton = useTemplateRef('reactButton');
 const busy = ref(false);
@@ -592,6 +617,17 @@ async function copyLink(): Promise<void> {
 .main {
 	flex: 1;
 	min-width: 0;
+}
+
+.translate {
+	display: block;
+	margin: 2px 0 4px;
+	font-size: 0.85em;
+	color: var(--MI_THEME-accent);
+
+	&:disabled {
+		opacity: 0.6;
+	}
 }
 
 .header {

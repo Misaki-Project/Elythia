@@ -156,6 +156,8 @@ type server struct {
 	http   *http.Client
 	log    *slog.Logger
 	pctx   plugin.Context
+	// translations keeps recent translations of posts (translate.go)。
+	translations translationCache
 
 	videoMu     sync.Mutex
 	videoMode   string
@@ -202,6 +204,7 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/subscribe", srv.subscribe)
 	r.POST("/unsubscribe", srv.unsubscribe)
 	r.POST("/timeline", srv.timeline)
+	r.POST("/translate", srv.translate)
 	r.POST("/show", srv.show)
 	r.POST("/react", srv.react)
 	r.POST("/unreact", srv.unreact)

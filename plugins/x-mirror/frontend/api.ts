@@ -20,6 +20,8 @@ export type XPost = {
 	id: string;
 	url: string;
 	text: string;
+	// X が付けた本文の言語 (ja、en など)。前の版で保存したポストには無い。
+	lang?: string;
 	// 本文のリンク(fxtwitter-preview と同じ形)。ハッシュタグは Elythia のハッシュタグへつなぐ。
 	textEntities?: PublicTextEntity[];
 	createdAt: string;
@@ -246,4 +248,23 @@ export function linkKind(text: string): 'renote' | 'quote' {
 // 一番狭いフォロワー限定にする。ほかは本体のリノートの決め方のまま。
 export function xRenoteVisibility(v: 'public' | 'home' | 'followers' | 'specified'): 'public' | 'home' | 'followers' {
 	return v === 'specified' ? 'followers' : v;
+}
+
+// 本文が言語を持たないと X が決めたもの (メディアだけ、ハッシュタグだけなど)。訳さない。
+const noLanguage = new Set(['zxx', 'qme', 'qht', 'qam', 'qct']);
+
+/**
+ * Whether a post is in another language than targetLang, so the translate
+ * button is shown. X の言語 (lang) で決め、分からないとき (前の版で保存した、
+ * und、qst) は本文から決める: 訳す先が日本語なら、仮名を含む本文は日本語とみなす。
+ */
+export function needsTranslation(post: { text: string; lang?: string }, targetLang: string): boolean {
+	const text = post.text.replace(/https?:\/\/\S+/g, '');
+	if (!/\p{L}/u.test(text)) return false;
+	const target = targetLang.split('-')[0].toLowerCase();
+	const lang = (post.lang ?? '').split('-')[0].toLowerCase();
+	if (noLanguage.has(lang)) return false;
+	if (lang !== '' && lang !== 'und' && lang !== 'qst') return lang !== target;
+	if (target === 'ja') return !/[\u3040-\u30ff]/.test(text);
+	return true;
 }

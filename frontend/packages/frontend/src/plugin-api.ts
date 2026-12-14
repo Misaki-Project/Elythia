@@ -35,6 +35,7 @@ import { $i } from '@/i.js';
 import { instance } from '@/instance.js';
 import { DI } from '@/di.js';
 import { prefer } from '@/preferences.js';
+import { miLocalStorage } from '@/local-storage.js';
 import type { MenuItem } from '@/types/menu.js';
 import type { ReactionTarget } from '@/utility/reaction-target.js';
 
@@ -117,6 +118,26 @@ export type { MenuItem, ReactionTarget };
  * (`timelinePreferences().pullToRefresh`) が無効なら使わない。
  */
 export const MkPullToRefresh = defineAsyncComponent(() => import('@/components/MkPullToRefresh.vue'));
+/**
+ * The box the host's notes show a translation in (翻訳中の表示と、「〇〇から翻訳」と訳文)。
+ * props: { translating: boolean; translation: { sourceLang: string; text: string } | null }
+ */
+export const MkTranslation = defineAsyncComponent(() => import('@/components/MkTranslation.vue'));
+
+/**
+ * Whether the viewer may use the server's translator: 本体のノートのメニューの
+ * 「翻訳」と同じく、ロールの canUseTranslator と、サーバーに翻訳の設定があること。
+ * 実際に訳すのはプラグインのバックエンド (plugin.TranslatorContext) で、そちらでも
+ * ロールを確かめる。
+ */
+export function translatorAvailable(): boolean {
+	return $i?.policies.canUseTranslator === true && instance.translatorAvailable;
+}
+
+/** The language to translate into: 本体のノートの翻訳と同じく、表示の言語の設定か、ブラウザの言語。 */
+export function translationTargetLang(): string {
+	return miLocalStorage.getItem('lang') ?? navigator.language;
+}
 
 /**
  * The user's settings the host timelines follow (#94).

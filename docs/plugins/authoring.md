@@ -1391,6 +1391,32 @@ if policies["policyKeyUsedByThisRoute"] != true {
 }
 ```
 
+### 本体の翻訳器で訳す
+
+本体のノートの翻訳と同じ翻訳器 (管理画面の DeepL の設定) で、プラグインが扱う本文を訳せる。
+`plugin.TranslatorContext` に型アサーションして使う。翻訳の設定が無ければ
+`plugin.ErrTranslatorUnavailable` を返す。訳す先の言語の地域の部分 (`ja-JP` の `-JP`) は本体が落とす。
+
+**誰が訳してよいかは本体が見ない。** 本体の `notes/translate` と同じく、ロールの
+`canUseTranslator` を `CheckedRolePolicyRequest` で確かめ、利用者が見てよい本文だけを訳すこと。
+DeepL の文字数を使うので、同じ本文を何度も送らないよう、プラグインの側で結果を持っておくとよい。
+
+```go
+translator, ok := ctx.(plugin.TranslatorContext)
+if !ok {
+	return nil, plugin.Errorf(http.StatusBadRequest, "translator unavailable")
+}
+t, err := translator.Translate(req.Context(), "Hello", "ja-JP")
+if errors.Is(err, plugin.ErrTranslatorUnavailable) {
+	return nil, plugin.Errorf(http.StatusBadRequest, "translator unavailable")
+}
+_ = t.Text
+```
+
+frontend では、`translatorAvailable()` (ロールとサーバーの設定の両方で翻訳を使えるか) と
+`translationTargetLang()` (本体のノートの翻訳と同じ訳す先の言語) で翻訳のボタンを出すかを決め、
+訳は本体のノートと同じ見た目の `MkTranslation` (props: `translating`、`translation`) で出す。
+
 ### モデレーションログに残す
 
 モデレーターの操作 (投稿の削除、アカウントの停止など) は、`plugin.LogModeration` で本体の
@@ -1905,6 +1931,16 @@ const MaxModerationLogReason
 const MaxModerationLogInfoBytes
 var ErrModerationLogUnavailable error
 
+type TranslatorContext interface
+  Context
+  Translate(context.Context, string, string) (Translation, error)
+
+type Translation struct
+  SourceLang string
+  Text string
+
+var ErrTranslatorUnavailable error
+
 type Peer interface
   Send(context.Context, string, any) (string, error)
   Handle(PeerHandler)
@@ -2092,7 +2128,7 @@ PluginPage: { path, component, navTitle?, navIcon?, explore?, loginRequired?, ad
     PasteTextTransform / PasteTextTransformOptions / PluginMediaItem
     NoteOptionDefinition / NoteHeaderBadgeDefinition / BadgeNote
     PluginTimeline / PluginTimelineSetting / PluginTimelineProps
-関数: getUsers(ids)
+関数: getUsers(ids) / translatorAvailable() / translationTargetLang()
 再公開: MkInput / MkButton / MkFolder / MkLoading
         MkSelect / MkSwitch / MkRadios / MkAvatar / MkUserName / MkTime / PageWithHeader
         MkA / MkUrl
@@ -2100,6 +2136,7 @@ PluginPage: { path, component, navTitle?, navIcon?, explore?, loginRequired?, ad
         useMkSelect / definePage
         MkPluginSecrets (秘密の値の入力欄。props: plugin)
         MkSensitiveMedia (センシティブなメディアを隠す枠。props: isSensitive / type / size / controls)
+        MkTranslation (ノートと同じ翻訳の枠。props: translating / translation)
 ```
 
 ## やってはいけないこと

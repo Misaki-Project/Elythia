@@ -23,7 +23,7 @@ type routeEnv struct {
 	api    *fakeAPI
 }
 
-func newRouteEnv(t *testing.T, config map[string]any) routeEnv {
+func newRouteEnv(t *testing.T, config map[string]any, opts ...func(*plugintest.Harness) *plugintest.Harness) routeEnv {
 	t.Helper()
 	db := migratedDB(t)
 	x := newFakeX()
@@ -33,6 +33,9 @@ func newRouteEnv(t *testing.T, config map[string]any) routeEnv {
 	resetSharedFeedFallback()
 	t.Cleanup(resetSharedFeedFallback)
 	h := plugintest.New(t).WithName("x-mirror").WithDB(db).WithAPI(api).WithHTTPClient(x.client()).WithConfig(withTestHosts(config))
+	for _, opt := range opts {
+		h = opt(h)
+	}
 	e := routeEnv{routes: h.Routes(Plugin), store: newStore(db), x: x, api: api, h: h}
 	// テストでよく使うアカウントは、ハンドルとIDの対応を知っている状態から始める
 	// (外への取得を止めた設定でも購読できるように)。対応を引くこと自体は、これら以外の
@@ -90,7 +93,7 @@ func wantStatus(t *testing.T, err error, status int) {
 
 func TestRoutesRequireLogin(t *testing.T) {
 	e := newRouteEnv(t, map[string]any{})
-	for _, route := range []string{"POST /activity", "POST /me", "POST /subscribe", "POST /unsubscribe", "POST /timeline", "POST /show", "POST /react", "POST /unreact", "POST /reactions", "POST /related", "POST /renote", "GET /media/:postId/:kind/:index"} {
+	for _, route := range []string{"POST /activity", "POST /me", "POST /subscribe", "POST /unsubscribe", "POST /timeline", "POST /show", "POST /react", "POST /unreact", "POST /reactions", "POST /related", "POST /renote", "POST /translate", "GET /media/:postId/:kind/:index"} {
 		_, err := e.do(t, route, plugintest.Request{Body: `{}`})
 		wantStatus(t, err, http.StatusUnauthorized)
 	}

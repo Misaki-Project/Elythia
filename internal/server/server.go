@@ -32,6 +32,7 @@ import (
 	corereaction "github.com/elythia-network/elythia/internal/core/reaction"
 	"github.com/elythia-network/elythia/internal/core/relayhealth"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
+	coretranslate "github.com/elythia-network/elythia/internal/core/translate"
 	"github.com/elythia-network/elythia/internal/misc/password"
 	"github.com/elythia-network/elythia/internal/misc/redact"
 	"github.com/elythia-network/elythia/internal/queue"
@@ -151,6 +152,10 @@ type Server struct {
 	// pluginModLog はプラグインがモデレーターの操作を書くモデレーションログ。
 	// setupPlugins より前に入れる。nil なら plugin.LogModeration は使えない。
 	pluginModLog *coremodlog.Service
+	// pluginTranslator はプラグインに渡す翻訳器 (本体の notes/translate と同じ
+	// DeepL の設定)。setupRoutes で入れる。nil なら plugin.TranslatorContext は
+	// ErrTranslatorUnavailable を返す。
+	pluginTranslator coretranslate.Translator
 
 	// pluginSetupErr はプラグイン登録の失敗を New まで運ぶ (#2478)。
 	// setupRoutes は巨大で戻り値を持たないため、signature を変えずに

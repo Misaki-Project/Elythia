@@ -59,6 +59,7 @@ type Harness struct {
 	invalidator          plugin.EffectivePolicyInvalidator
 	checkedUserPolicies  map[string]any
 	checkedUserPolicyErr error
+	translate            func(ctx context.Context, text, targetLang string) (plugin.Translation, error)
 
 	// peer 経路 (#2537) の記録。Handle / OnReply はプラグインが登録し、
 	// テストは DeliverPeer / DeliverPeerReply から叩く。
@@ -138,6 +139,13 @@ func (h *Harness) WithAPI(api plugin.API) *Harness {
 // WithCheckedUserRolePolicies configures background role-policy checks.
 func (h *Harness) WithCheckedUserRolePolicies(values map[string]any, err error) *Harness {
 	h.checkedUserPolicies, h.checkedUserPolicyErr = values, err
+	return h
+}
+
+// WithTranslator sets what [plugin.TranslatorContext.Translate] does. 未設定なら
+// 本体に翻訳の設定が無いときと同じく [plugin.ErrTranslatorUnavailable] を返す。
+func (h *Harness) WithTranslator(fn func(ctx context.Context, text, targetLang string) (plugin.Translation, error)) *Harness {
+	h.translate = fn
 	return h
 }
 
@@ -562,6 +570,15 @@ func (c *fakeContext) Name() string          { return c.h.name }
 func (c *fakeContext) Logger() *slog.Logger  { return slog.Default() }
 func (c *fakeContext) API() plugin.API       { return c.h.api }
 func (c *fakeContext) Config() plugin.Config { return &fakeConfig{values: c.h.config} }
+func (c *fakeContext) Translate(ctx context.Context, text, targetLang string) (plugin.Translation, error) {
+	if c.h.translate == nil {
+		return plugin.Translation{}, plugin.ErrTranslatorUnavailable
+	}
+	return c.h.translate(ctx, text, targetLang)
+}
+
+var _ plugin.TranslatorContext = (*fakeContext)(nil)
+
 func (c *fakeContext) CheckedUserRolePolicies(userID string, keys ...string) (map[string]any, error) {
 	if userID == "" {
 		return nil, errors.New("plugintest: checked role policy lookup requires a user ID")
