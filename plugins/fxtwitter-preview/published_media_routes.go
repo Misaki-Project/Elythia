@@ -95,7 +95,7 @@ func registerPublishedMediaRoutes(ctx plugin.Context, r plugin.Router, s *store,
 		}
 		fetchCtx, cancelFetch := context.WithTimeout(req.Context(), cfg.RequestTimeout)
 		defer cancelFetch()
-		blob, releaseMedia, err := fetchMediaWithAdmission(fetchCtx, ctx.HTTP(), rawURL, cfg.StaticImageMaxBytes, processMediaAdmission)
+		blob, releaseMedia, err := fetchMediaWithAdmission(fetchCtx, cfg.mediaHTTP(ctx), cfg.Media, rawURL, cfg.StaticImageMaxBytes, processMediaAdmission)
 		if err != nil {
 			return nil, mediaUnavailable(ctx.Logger(), body.PostID, body.Kind, err)
 		}
@@ -167,7 +167,7 @@ func resolvePublishedStaticSource(ctx context.Context, s *store, body publishedM
 		return nil, "", time.Time{}, errors.New("public X media descriptor is unavailable")
 	}
 	u, parseErr := url.Parse(rawURL)
-	if parseErr != nil || u.Scheme != "https" || u.User != nil || !allowedMediaHost(u.Host) {
+	if parseErr != nil || !s.cfg.Media.IsImage(u) {
 		return nil, "", time.Time{}, errors.New("public X media source is not allowlisted")
 	}
 	return entry, rawURL, *fetchedAt, nil
@@ -257,7 +257,7 @@ func preparePublishedVideo(req plugin.Request, ctx plugin.Context, s *store, cfg
 	}
 	fetchCtx, cancelFetch := context.WithTimeout(req.Context(), cfg.RequestTimeout)
 	defer cancelFetch()
-	blob, releaseVideo, err := fetchVideoWithAdmission(fetchCtx, ctx.HTTP(), rawURL, nativeVideoMaxBytes, processNativeVideoAdmission)
+	blob, releaseVideo, err := fetchVideoWithAdmission(fetchCtx, cfg.mediaHTTP(ctx), cfg.Media, rawURL, nativeVideoMaxBytes, processNativeVideoAdmission)
 	if err != nil {
 		return nil, nativeVideoUnavailable(ctx.Logger(), body.PostID, err)
 	}

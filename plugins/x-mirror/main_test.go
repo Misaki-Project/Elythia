@@ -67,6 +67,6 @@ func dbUnavailable(t *testing.T, err error) {
 func migratedDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db := testDB(t)
-	plugintest.New(t).WithName("x-mirror").WithDB(db).WithConfig(map[string]any{}).Routes(Plugin)
+	plugintest.New(t).WithName("x-mirror").WithDB(db).WithConfig(withTestHosts(map[string]any{})).Routes(Plugin)
 	return db
 }

@@ -16,7 +16,7 @@ import (
 
 // 画像の取得の失敗を、取得先の削除・通信の失敗と、こちらのサーバーでの処理の失敗に分ける (#62)。
 func TestMediaFetchClassifiesImageFailures(t *testing.T) {
-	const source = "https://pbs.twimg.com/media/example.png?name=orig"
+	const source = "https://media.example/media/example.png?name=orig"
 	png := tinyImage(t, "png")
 	cases := []struct {
 		name        string
@@ -58,7 +58,7 @@ func TestMediaFetchClassifiesImageFailures(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_, release, err := fetchMediaWithAdmission(ctx, client, source, maxBytes, newMediaAdmission(1, 1, (1<<20)+2))
+			_, release, err := fetchMediaWithAdmission(ctx, client, testHosts, source, maxBytes, newMediaAdmission(1, 1, (1<<20)+2))
 			if release != nil {
 				release()
 			}

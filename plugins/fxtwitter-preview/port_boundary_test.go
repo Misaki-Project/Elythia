@@ -85,11 +85,11 @@ func TestPortExternalOffBlocksCachedMediaPreviewEmbedAndQueuedJob(t *testing.T) 
 	db := migratedDB(t)
 	s := newStore(db, testConfig())
 	now := time.Now().UTC()
-	mediaCache(t, s, now, "https://pbs.twimg.com/a.png")
+	mediaCache(t, s, now, "https://media.example/a.png")
 	a := &stubAPI{body: `{"id":"note1","text":"https://x.com/a/status/1234567890"}`}
 	calls := 0
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { calls++; return nil, errors.New("must not dial") })}
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(map[string]any{"externalFetchEnabled": false})
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": false}))
 	routes := h.Routes(Plugin)
 	got, err := routes.Call(t, "POST /preview", plugintest.Request{UserID: "u1", Body: `{"noteId":"note1","postId":"1234567890"}`})
 	if err != nil || !strings.Contains(mustJSON(t, got), `"state":"disabled"`) {
@@ -118,14 +118,14 @@ func TestPortExternalOffBlocksCachedMediaPreviewEmbedAndQueuedJob(t *testing.T) 
 func TestPortMediaRechecksACLAfterSuccessfulViewerRequest(t *testing.T) {
 	db := migratedDB(t)
 	s := newStore(db, testConfig())
-	mediaCache(t, s, time.Now().UTC(), "https://pbs.twimg.com/a.png")
+	mediaCache(t, s, time.Now().UTC(), "https://media.example/a.png")
 	a := &stubAPI{body: `{"id":"note1","text":"https://x.com/a/status/1234567890"}`}
 	calls := 0
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		calls++
 		return response(200, "image/png", string(tinyImage(t, "png"))), nil
 	})}
-	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(map[string]any{"externalFetchEnabled": true}).Routes(Plugin)
+	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": true})).Routes(Plugin)
 	requestCtx, requestDone := context.WithCancel(context.Background())
 	defer requestDone()
 	req := plugintest.Request{Ctx: requestCtx, UserID: "u1", Params: map[string]string{"postId": "1234567890", "kind": "image", "index": "0"}, Query: map[string]string{"noteId": "note1"}, CheckedRolePolicies: allowPreviewPolicies()}

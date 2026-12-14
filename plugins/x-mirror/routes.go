@@ -22,6 +22,7 @@ import (
 
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxtext"
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxvideo"
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
 const (
@@ -186,7 +187,9 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 	}
 	s := newStore(ctx.Storage().DB())
 	srv := &server{
-		store: s, cfg: cfg, api: ctx.API(), http: ctx.HTTP(), log: ctx.Logger(), pctx: ctx,
+		// 画像と動画の中継だけに使う client。mediaProxy を設定すると、画像と動画の
+		// ホストへの取得は、その proxy を経由する。
+		store: s, cfg: cfg, api: ctx.API(), http: xmedia.Client(ctx.HTTP(), cfg.MediaProxy, cfg.Media), log: ctx.Logger(), pctx: ctx,
 		poller: &poller{store: s, client: newFxClient(ctx.HTTP(), cfg), lender: lender{api: ctx.API(), name: cfg.Lender}, cfg: cfg, log: ctx.Logger()},
 	}
 	srv.register(r)
@@ -933,12 +936,12 @@ func (srv *server) renote(req plugin.Request) (any, error) {
 	return map[string]any{"noteId": created.CreatedNote.ID, "kind": kind}, nil
 }
 
-// smallImage returns the small rendition of a pbs.twimg.com image (name=small)。
+// smallImage returns the small rendition of an image on the image host (name=small)。
 // 一覧の小さい表示で原寸(数百KB〜1MB)を運ばないため。形式(format)などほかの
 // 指定は残す。読めないURLは空にする(proxyImage が 404 で返す)。
-func smallImage(raw string) string {
+func smallImage(raw string, hosts xmedia.Hosts) string {
 	u, err := url.Parse(raw)
-	if err != nil || allowedImage(raw) == "" {
+	if err != nil || allowedImage(raw, hosts) == "" {
 		return ""
 	}
 	q := u.Query()
@@ -950,7 +953,7 @@ func smallImage(raw string) string {
 var allowedImageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true, "image/gif": true}
 
 // media proxies only URLs already stored for the post. 任意のURLを受け取らない
-// ので、外への取得先は保存時に検査した pbs.twimg.com に限られる。
+// ので、外への取得先は保存時に検査した画像のホストに限られる。
 func (srv *server) media(req plugin.Request) (any, error) {
 	if _, err := allow(req, canAny, "x-mirror"); err != nil {
 		return nil, err
@@ -974,7 +977,7 @@ func (srv *server) media(req plugin.Request) (any, error) {
 	case kind == "photo" && index < len(stored.Post.Photos):
 		target = stored.Post.Photos[index].URL
 	case kind == "thumb" && index < len(stored.Post.Photos):
-		target = smallImage(stored.Post.Photos[index].URL)
+		target = smallImage(stored.Post.Photos[index].URL, srv.cfg.Media)
 	case kind == "video" && index < len(stored.Post.videos()):
 		target = stored.Post.videos()[index].Thumb
 	}
@@ -1004,7 +1007,7 @@ func (srv *server) currentVideoMode(ctx context.Context) string {
 // fxtwitter-preview と同じく、1本32MiBまでをメモリに持つので、同時に運ぶ数を絞る。
 var videoRelay = newRelayGate(2, 4)
 
-// video relays the post's MP4 from video.twimg.com (#95)。fxtwitter-preview が
+// video relays the post's MP4 from the video host (#95)。fxtwitter-preview が
 // nativeProxy のときだけ。中継先は保存したときに選んだもので、画面からは指せない。
 func (srv *server) video(req plugin.Request) (any, error) {
 	if _, err := allow(req, canPost, "X post details"); err != nil {
@@ -1053,7 +1056,7 @@ func (srv *server) video(req plugin.Request) (any, error) {
 	if index >= len(videos) {
 		return nil, notFound
 	}
-	target, ok := fxvideo.SafeURL(videos[index].Source)
+	target, ok := fxvideo.SafeURL(videos[index].Source, srv.cfg.Media)
 	if !ok {
 		return nil, notFound
 	}
@@ -1090,10 +1093,10 @@ func (srv *server) video(req plugin.Request) (any, error) {
 	return plugin.Blob{ContentType: "video/mp4", Body: data, CacheControl: "private, no-store", WriteTimeout: fxvideo.WriteTimeout}, nil
 }
 
-// proxyImage fetches one image from pbs.twimg.com and returns it as is.
-// 取りに行く先は allowedImage で pbs.twimg.com の https に限る。
+// proxyImage fetches one image from the image host and returns it as is.
+// 取りに行く先は allowedImage で画像のホスト (mediaImageHost) の https に限る。
 func (srv *server) proxyImage(ctx context.Context, target string) (any, error) {
-	if allowedImage(target) == "" || !srv.cfg.ExternalFetchEnabled {
+	if allowedImage(target, srv.cfg.Media) == "" || !srv.cfg.ExternalFetchEnabled {
 		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "media not found", "NO_SUCH_MEDIA")
 	}
 	ctx, cancel := context.WithTimeout(ctx, srv.cfg.RequestTimeout)

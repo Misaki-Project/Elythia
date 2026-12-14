@@ -75,9 +75,11 @@ plugins:
     refetchIntervalMinutes: 60
     auditRetentionDays: 0
     videoPlaybackMode: linkOnly
+    mediaImageHost: pbs.twimg.com
+    mediaVideoHost: video.twimg.com
 ```
 
-`enabled` は plugin の runtime 有効性、`externalFetchEnabled` は Fx の外部取得許可です。未指定時の外部取得は **false**。上の `linkOnly` は初回の段階設定として明示しています。実コードの動画モード省略時値は `officialEmbed` ですが、外部取得 OFF のままでは embed を発行しません。後から変更した設定の反映には、環境の既存手順で再起動／切替が必要です。
+`enabled` は plugin の runtime 有効性、`externalFetchEnabled` は Fx の外部取得許可です。`mediaImageHost` と `mediaVideoHost` は X の画像と動画のホストで、外部取得を ON にするときは必須です (無いと起動の時点で止まります)。未指定時の外部取得は **false**。上の `linkOnly` は初回の段階設定として明示しています。実コードの動画モード省略時値は `officialEmbed` ですが、外部取得 OFF のままでは embed を発行しません。後から変更した設定の反映には、環境の既存手順で再起動／切替が必要です。
 
 初回の rate limit 設定は YAML の `authenticatedColdFetchesPerHour`、`authenticatedColdFetchesPerDay`、`globalColdFetchesPerHour`、`roleColdFetchLimits` を seed とし、未指定時はそれぞれ100/時、600/日、300/時、role別指定なしです。DB に設定が作られた後は管理画面に保存した値を使い、YAML を変えても保存値を上書きしません。外部許可・動画モード・再取得間隔・監査保持は runtime 設定です。他のプラグインへの取得枠の貸し出し (`lendBorrowers`、`lendReservePerHour`、`pauseAfter429Minutes`) も YAML で決め、既定では誰にも貸しません (`plugins/fxtwitter-preview/README.md` の「他のプラグインへの取得枠の貸し出し」)。初回後は管理画面で保存済みの rate limit も確認します。管理者の設定操作と moderator の監査閲覧権限は別です。
 
@@ -97,7 +99,7 @@ plugins:
 
 この節は今後の運営者の操作です。本変更の配布既定は外部取得 OFF のままです。外部送信先・利用条件・予算・監査保持方針を確認後、まず隔離環境で `externalFetchEnabled: true` にして反映します。video は `linkOnly` のままでも preview を検証できます。公式埋め込みを許す段階でだけ `videoPlaybackMode: officialEmbed` にします。
 
-ログイン済み利用者が可視 note の詳細を表示し、CW があれば開いた後に、投稿 ID に対する Fx API (`api.fxtwitter.com`) への要求が起こり得ます。画像・avatar・poster は認証付き same-origin proxy を経由し、サーバーが許可した `pbs.twimg.com` だけを取得します。タイムラインや note の収集はしません。動画の直接配信／YouTube player は使わず、対応外は元投稿へのリンクへ戻ります。公式全投稿 iframe は明示クリック後だけ `platform.twitter.com/embed/index.html` を browser に読み込ませ、X 側への browser 通信が起こり得ます。
+ログイン済み利用者が可視 note の詳細を表示し、CW があれば開いた後に、投稿 ID に対する Fx API (`api.fxtwitter.com`) への要求が起こり得ます。画像・avatar・poster は認証付き same-origin proxy を経由し、サーバーが許可した画像のホスト (`mediaImageHost`) だけを取得します。タイムラインや note の収集はしません。動画の直接配信／YouTube player は使わず、対応外は元投稿へのリンクへ戻ります。公式全投稿 iframe は明示クリック後だけ `platform.twitter.com/embed/index.html` を browser に読み込ませ、X 側への browser 通信が起こり得ます。
 
 運営者が選んだ公開投稿で、no-CW timeline では Fx 取得なし、未開封 CW ではなし、詳細で開封後だけ取得、CW 再閉鎖・タブ非活性・画面離脱で media/iframe が片付くことを確認します。公式 embed をクリックした場合、失敗・timeout 時も元投稿リンクが残ることを確認します。実 browser の CSP、sandbox、通信環境によって表示できるかは別途確認が必要です。
 

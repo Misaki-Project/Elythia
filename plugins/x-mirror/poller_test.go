@@ -44,7 +44,7 @@ func TestToPostNarrowsAndValidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Media.Videos = append(st.Media.Videos, fxvideo.Video{ThumbnailURL: "https://evil.example/t.jpg", URL: "https://evil.example/v.mp4", Duration: 12.3})
-	p, err := st.toPost("1234")
+	p, err := st.toPost("1234", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestToPostNarrowsAndValidates(t *testing.T) {
 		len(p.Photos) != 1 || !p.HasVideo || p.VideoThumb != "" || p.VideoSource != "" || p.VideoDurationMS != 12300 || p.Counts.Quotes != 4 {
 		t.Fatalf("post = %+v", p)
 	}
-	if _, err := st.toPost("9999"); err == nil {
+	if _, err := st.toPost("9999", testHosts); err == nil {
 		t.Fatal("mismatched id was accepted")
 	}
 
@@ -73,7 +73,7 @@ func TestToPostNarrowsAndValidates(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			copy := st
 			mutate(&copy)
-			if _, err := copy.toPost("1234"); err == nil {
+			if _, err := copy.toPost("1234", testHosts); err == nil {
 				t.Fatal("invalid status was accepted")
 			}
 		})
@@ -448,7 +448,7 @@ func TestToPostKeepsUpToTwentyPhotosAndTheSensitiveFlag(t *testing.T) {
 	m := statusMap("alice", "1234", "many photos")
 	photos := []map[string]any{}
 	for i := range maxPhotos + 3 {
-		photos = append(photos, map[string]any{"url": fmt.Sprintf("https://pbs.twimg.com/media/%d.jpg", i), "width": 10, "height": 10})
+		photos = append(photos, map[string]any{"url": fmt.Sprintf("https://media.example/media/%d.jpg", i), "width": 10, "height": 10})
 	}
 	photos = append(photos[:1], append([]map[string]any{{"url": "https://evil.example/x.jpg"}}, photos[1:]...)...)
 	m["media"] = map[string]any{"photos": photos}
@@ -458,18 +458,18 @@ func TestToPostKeepsUpToTwentyPhotosAndTheSensitiveFlag(t *testing.T) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		t.Fatal(err)
 	}
-	p, err := st.toPost("1234")
+	p, err := st.toPost("1234", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Photos) != 20 || p.Photos[1].URL != "https://pbs.twimg.com/media/1.jpg" || !p.Sensitive {
+	if len(p.Photos) != 20 || p.Photos[1].URL != "https://media.example/media/1.jpg" || !p.Sensitive {
 		t.Fatalf("photos = %d (%v), sensitive = %v", len(p.Photos), p.Photos[:2], p.Sensitive)
 	}
 	delete(m, "possibly_sensitive")
 	raw, _ = json.Marshal(m)
 	st = fxStatus{}
 	_ = json.Unmarshal(raw, &st)
-	if p, _ := st.toPost("1234"); p.Sensitive {
+	if p, _ := st.toPost("1234", testHosts); p.Sensitive {
 		t.Fatal("a post without the flag became sensitive")
 	}
 }
@@ -484,7 +484,7 @@ func TestToPostBuildsTextLikeFxtwitterPreview(t *testing.T) {
 			{"type": "url", "indices": []int{7, 21}, "original": "https://t.co/q", "replacement": "https://x.com/carol/status/1100"},
 		},
 	}
-	p, err := fxStatusFrom(t, m).toPost("1234")
+	p, err := fxStatusFrom(t, m).toPost("1234", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +497,7 @@ func TestToPostBuildsTextLikeFxtwitterPreview(t *testing.T) {
 
 	// 大きすぎる facet の並びは受け取らない(fxtwitter-preview と同じ上限)。
 	m["raw_text"] = map[string]any{"text": "x", "facets": make([]map[string]any, maxFacets+1)}
-	if _, err := fxStatusFrom(t, m).toPost("1234"); err == nil {
+	if _, err := fxStatusFrom(t, m).toPost("1234", testHosts); err == nil {
 		t.Fatal("too many facets were accepted")
 	}
 }

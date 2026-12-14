@@ -21,7 +21,7 @@ func TestProfileNarrowsAndValidates(t *testing.T) {
 	}
 	if p.Name != "Alice Alice" || p.ScreenName != "Alice" || p.Description != "公式アカウントです https://example.test" || p.Location != "東京" ||
 		p.Followers != 1200 || p.Following != 30 || p.Statuses != 4500 || p.MediaCount != 800 || p.Likes != 10 ||
-		p.AvatarURL != "https://pbs.twimg.com/profile_images/a_normal.jpg" || p.BannerURL != "https://pbs.twimg.com/profile_banners/b.jpg" {
+		p.AvatarURL != "https://media.example/profile_images/a_normal.jpg" || p.BannerURL != "https://media.example/profile_banners/b.jpg" {
 		t.Fatalf("profile = %+v", p)
 	}
 	if p.JoinedAt == nil || p.JoinedAt.Format("2006-01-02") != "2006-03-21" {
@@ -45,7 +45,7 @@ func TestProfileNarrowsAndValidates(t *testing.T) {
 	// 危ない値と、無い項目は落とす。ユーザー名の変更は about_account の外に置かれても読む。
 	x.bodies[profileEndpoint+"bob?about_account=1"] = profileJSON(t, "bob", func(u map[string]any) {
 		u["avatar_url"] = "https://evil.example/a.jpg"
-		u["banner_url"] = "http://pbs.twimg.com/profile_banners/b.jpg"
+		u["banner_url"] = "http://media.example/profile_banners/b.jpg"
 		u["website"] = map[string]any{"url": "ftp://files.example/x", "display_url": "x"}
 		u["birthday"] = map[string]any{"day": 40, "month": 1}
 		u["verification"] = map[string]any{"verified": false}
@@ -430,13 +430,13 @@ func TestProfileRoutes(t *testing.T) {
 	}
 	// アイコンだけを取れなくして、ヘッダー画像とアイコンが別のURLを見ていることを確かめる。
 	// アイコンは、保存した小さい版 (_normal) ではなく大きい版 (_400x400) を取りに行く (#94)。
-	e.x.status["https://pbs.twimg.com/profile_images/a_400x400.jpg"] = http.StatusNotFound
+	e.x.status["https://media.example/profile_images/a_400x400.jpg"] = http.StatusNotFound
 	if blob, err := media(xid("alice"), "banner"); err != nil || blob.(plugin.Blob).ContentType != "image/png" {
 		t.Fatalf("banner = %v, %v", blob, err)
 	}
 	_, err := media(xid("alice"), "avatar")
 	wantStatus(t, err, http.StatusBadGateway)
-	delete(e.x.status, "https://pbs.twimg.com/profile_images/a_400x400.jpg")
+	delete(e.x.status, "https://media.example/profile_images/a_400x400.jpg")
 	if _, err := media(xid("alice"), "avatar"); err != nil {
 		t.Fatal(err)
 	}
@@ -468,16 +468,16 @@ func TestProfileRoutes(t *testing.T) {
 // プロフィールの画面のアイコンは大きい版を取る (#94)。
 func TestLargeAvatar(t *testing.T) {
 	for in, want := range map[string]string{
-		"https://pbs.twimg.com/profile_images/1/abc_normal.jpg":      "https://pbs.twimg.com/profile_images/1/abc_400x400.jpg",
-		"https://pbs.twimg.com/profile_images/1/abc_bigger.png":      "https://pbs.twimg.com/profile_images/1/abc_400x400.png",
-		"https://pbs.twimg.com/profile_images/1/abc_200x200.jpeg":    "https://pbs.twimg.com/profile_images/1/abc_400x400.jpeg",
-		"https://pbs.twimg.com/profile_images/1/abc_400x400.jpg":     "https://pbs.twimg.com/profile_images/1/abc_400x400.jpg",
-		"https://pbs.twimg.com/profile_images/1/abc.jpg":             "https://pbs.twimg.com/profile_images/1/abc.jpg",
-		"https://pbs.twimg.com/profile_banners/1/abc_normal.jpg":     "https://pbs.twimg.com/profile_banners/1/abc_normal.jpg",
-		"https://pbs.twimg.com/profile_images/1/my_normal_pic_x.jpg": "https://pbs.twimg.com/profile_images/1/my_normal_pic_x.jpg",
+		"https://media.example/profile_images/1/abc_normal.jpg":      "https://media.example/profile_images/1/abc_400x400.jpg",
+		"https://media.example/profile_images/1/abc_bigger.png":      "https://media.example/profile_images/1/abc_400x400.png",
+		"https://media.example/profile_images/1/abc_200x200.jpeg":    "https://media.example/profile_images/1/abc_400x400.jpeg",
+		"https://media.example/profile_images/1/abc_400x400.jpg":     "https://media.example/profile_images/1/abc_400x400.jpg",
+		"https://media.example/profile_images/1/abc.jpg":             "https://media.example/profile_images/1/abc.jpg",
+		"https://media.example/profile_banners/1/abc_normal.jpg":     "https://media.example/profile_banners/1/abc_normal.jpg",
+		"https://media.example/profile_images/1/my_normal_pic_x.jpg": "https://media.example/profile_images/1/my_normal_pic_x.jpg",
 	} {
-		if got := largeAvatar(in); got != want {
-			t.Errorf("largeAvatar(%q) = %q, want %q", in, got, want)
+		if got := largeAvatar(in, testHosts); got != want {
+			t.Errorf("largeAvatar(%q, testHosts) = %q, want %q", in, got, want)
 		}
 	}
 }

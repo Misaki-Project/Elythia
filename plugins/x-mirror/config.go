@@ -3,10 +3,13 @@ package xmirror
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/elythia-network/elythia/plugin"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
 // config holds operator settings from the configuration file. 利用者の数や
@@ -25,6 +28,12 @@ type config struct {
 	PollAccountsPerRun   int
 	NewPostsPerPoll      int
 	Lender               string
+	// Media are the hosts of X's images and videos (設定ファイルの mediaImageHost /
+	// mediaVideoHost)。ここに無いホストの画像と動画は、保存も中継もしない。
+	Media xmedia.Hosts
+	// MediaProxy is the proxy that X's images and videos are fetched through.
+	// nil なら直接取りに行く。
+	MediaProxy *url.URL
 }
 
 type rawConfig struct {
@@ -37,6 +46,9 @@ type rawConfig struct {
 	MediaMaxBytes         int    `json:"mediaMaxBytes"`
 	PollAccountsPerRun    int    `json:"pollAccountsPerRun"`
 	NewPostsPerPoll       int    `json:"newPostsPerPoll"`
+	MediaProxy            string `json:"mediaProxy"`
+	MediaImageHost        string `json:"mediaImageHost"`
+	MediaVideoHost        string `json:"mediaVideoHost"`
 }
 
 const (
@@ -82,6 +94,14 @@ func loadConfig(ctx plugin.Context) (config, error) {
 			return config{}, fmt.Errorf("%s must be between %d and %d", c.name, c.min, c.max)
 		}
 	}
+	proxy, err := xmedia.ParseProxy(raw.MediaProxy)
+	if err != nil {
+		return config{}, err
+	}
+	hosts, err := xmedia.ParseHosts(raw.MediaImageHost, raw.MediaVideoHost, raw.ExternalFetchEnabled)
+	if err != nil {
+		return config{}, err
+	}
 	return config{
 		ExternalFetchEnabled: raw.ExternalFetchEnabled,
 		FeedURLTemplate:      raw.FeedURLTemplate,
@@ -96,5 +116,7 @@ func loadConfig(ctx plugin.Context) (config, error) {
 		PollAccountsPerRun:   raw.PollAccountsPerRun,
 		NewPostsPerPoll:      raw.NewPostsPerPoll,
 		Lender:               lenderPlugin,
+		Media:                hosts,
+		MediaProxy:           proxy,
 	}, nil
 }

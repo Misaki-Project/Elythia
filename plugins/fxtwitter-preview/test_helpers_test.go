@@ -7,10 +7,26 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
+
+// testHosts stand in for X's image and video hosts in tests.
+var testHosts = xmedia.Hosts{Image: "media.example", Video: "video.example"}
+
+// withTestHosts adds the media hosts that loadConfig requires while external
+// fetching is on.
+func withTestHosts(cfg map[string]any) map[string]any {
+	out := map[string]any{"mediaImageHost": testHosts.Image, "mediaVideoHost": testHosts.Video}
+	for k, v := range cfg {
+		out[k] = v
+	}
+	return out
+}
 
 func testConfig() config {
 	return config{
+		Media:                    testHosts,
 		ExternalFetchEnabled:     true,
 		RefetchInterval:          time.Hour,
 		RequestTimeout:           time.Second,

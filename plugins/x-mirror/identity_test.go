@@ -318,7 +318,7 @@ func TestSavedPostsTeachHandlesAndAttachHandleBlocks(t *testing.T) {
 // statusPost narrows a status fixture the way the client does.
 func statusPost(t *testing.T, m map[string]any) post {
 	t.Helper()
-	p, err := fxStatusFrom(t, m).toPost(m["id"].(string))
+	p, err := fxStatusFrom(t, m).toPost(m["id"].(string), testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +482,7 @@ func TestMigrationMovesAccountsToIDs(t *testing.T) {
 			('19', 'alice', $1, $3, $3, true, 'hidden', 'moderator'),
 			('20', 'alice', $2, $3, $3, true, 'visible', NULL)`,
 			[]any{`{"id":"19","author":{"id":"101","name":"","screenName":"alice"},"text":"","photos":[],"hasVideo":false,"sensitive":false,"counts":{"likes":0,"reposts":0,"replies":0,"quotes":0}}`,
-				`{"id":"20","author":{"id":"101","name":"","screenName":"alice"},"text":"","photos":[{"url":"https://pbs.twimg.com/media/x.jpg"}],"hasVideo":false,"sensitive":false,"counts":{"likes":0,"reposts":0,"replies":0,"quotes":0}}`, t0}},
+				`{"id":"20","author":{"id":"101","name":"","screenName":"alice"},"text":"","photos":[{"url":"https://media.example/media/x.jpg"}],"hasVideo":false,"sensitive":false,"counts":{"likes":0,"reposts":0,"replies":0,"quotes":0}}`, t0}},
 		{`INSERT INTO xm_block (handle, reason, blocked_by, blocked_at) VALUES ('bob', 'spam', 'mod', $1), ('nobody', '', 'mod', $1)`, []any{t0}},
 		{`INSERT INTO xm_profile_feed (handle, feed, fetched_at) VALUES ('alice', 'posts', $1)`, []any{t0}},
 	} {
@@ -610,7 +610,7 @@ func TestStatusesNeedTheAuthorID(t *testing.T) {
 	// 作者のIDが無いと、どのアカウントのポストか決められないので受けない。
 	for _, id := range []string{"", "abc"} {
 		st := fxStatusFrom(t, statusBy(id, "alice", "1001", "x"))
-		if _, err := st.toPost("1001"); err == nil {
+		if _, err := st.toPost("1001", testHosts); err == nil {
 			t.Fatalf("accepted author id %q", id)
 		}
 	}

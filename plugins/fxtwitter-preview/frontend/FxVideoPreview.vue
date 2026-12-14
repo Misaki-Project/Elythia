@@ -61,7 +61,7 @@ const state = ref<'idle' | 'loading' | 'error'>('idle');
 const terminalError = ref(false);
 const errorCode = ref<string | null>(null);
 
-// サーバーが video.twimg.com から動画を取れなかった原因 (#57)。terminal は、再試行しても直らないもの。
+// サーバーが動画のホストから動画を取れなかった原因 (#57)。terminal は、再試行しても直らないもの。
 const sourceErrors: Record<string, { message: string; terminal: boolean }> = {
 	VIDEO_REMOVED_DMCA: { message: '著作権の申し立てにより、Xで削除された動画です。', terminal: true },
 	VIDEO_SOURCE_FORBIDDEN: { message: 'Xが動画の配信を拒否しました。', terminal: true },

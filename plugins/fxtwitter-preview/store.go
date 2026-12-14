@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
 var errRateLimited = errors.New("cold fetch rate limit exceeded")
@@ -52,13 +54,13 @@ func (s *store) ReadPublic(ctx context.Context, postID string) (*CacheEntry, err
 		entry.UnavailableReason = unavailableReason(entry.ErrorClass)
 	}
 	if len(payload) > 0 {
-		post, err := decodeCachedPost(payload)
+		post, err := decodeCachedPost(payload, s.cfg.Media)
 		if err != nil {
 			return nil, fmt.Errorf("decode public cache: %w", err)
 		}
 		entry.Post = post
 	} else if entry.State == "unavailable" && isTransientFailureClass(entry.ErrorClass) && len(lastSuccessPayload) > 0 {
-		post, err := decodeCachedPost(lastSuccessPayload)
+		post, err := decodeCachedPost(lastSuccessPayload, s.cfg.Media)
 		if err != nil {
 			return nil, fmt.Errorf("decode last successful public cache: %w", err)
 		}
@@ -70,12 +72,12 @@ func (s *store) ReadPublic(ctx context.Context, postID string) (*CacheEntry, err
 	return &entry, nil
 }
 
-func decodeCachedPost(payload []byte) (*PublicPost, error) {
+func decodeCachedPost(payload []byte, hosts xmedia.Hosts) (*PublicPost, error) {
 	var cached cachedVideoPost
 	if err := json.Unmarshal(payload, &cached); err != nil {
 		return nil, err
 	}
-	post, err := decodePublicPostWithVideoIdentity(payload)
+	post, err := decodePublicPostWithVideoIdentity(payload, hosts)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +347,7 @@ func (s *store) CompleteReady(ctx context.Context, l lease, post PublicPost, now
 			}
 		}
 	}
-	applyVideoMediaIdentities(&post, post.privateVideoSources.Version, post.privateVideoSources)
+	applyVideoMediaIdentities(&post, post.privateVideoSources.Version, post.privateVideoSources, s.cfg.Media)
 	if post.Video != nil && post.Video.PosterURL != "" {
 		expires := nextFetchAt
 		post.Video.PosterExpiresAt = &expires

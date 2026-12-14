@@ -21,7 +21,7 @@ func TestPortPermanentFailureNeverResurrectsPublicOrCapabilities(t *testing.T) {
 			s, now := testStore(t)
 			ctx := context.Background()
 			id := "1234567890"
-			post := PublicPost{ID: id, Text: "retained audit", Author: PublicAuthor{ID: "11", Name: "A", ScreenName: "a", AvatarURL: "https://pbs.twimg.com/a.jpg"}, Video: &PublicVideo{Provider: "x", PosterURL: "https://pbs.twimg.com/p.jpg"}, HasVideo: true}
+			post := PublicPost{ID: id, Text: "retained audit", Author: PublicAuthor{ID: "11", Name: "A", ScreenName: "a", AvatarURL: "https://media.example/a.jpg"}, Video: &PublicVideo{Provider: "x", PosterURL: "https://media.example/p.jpg"}, HasVideo: true}
 			l, err := s.AcquireFetch(ctx, id, "u1", now)
 			if err != nil {
 				t.Fatal(err)
@@ -183,7 +183,7 @@ func TestPortTombstoneReasonSurvivesClientStoreAndRoute(t *testing.T) {
 				t.Fatal(err)
 			}
 			a := &stubAPI{body: `{"id":"note1","text":"https://x.com/a/status/1234567890"}`}
-			routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithConfig(map[string]any{"externalFetchEnabled": true}).Routes(Plugin)
+			routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": true})).Routes(Plugin)
 			got, err := routes.Call(t, "POST /preview", plugintest.Request{UserID: "u1", Body: `{"noteId":"note1","postId":"1234567890"}`, CheckedRolePolicies: allowPreviewPolicies()})
 			if err != nil {
 				t.Fatal(err)
@@ -207,7 +207,7 @@ func TestPortTombstoneReasonSurvivesClientStoreAndRoute(t *testing.T) {
 func TestPortQuoteTombstonePreservesOnlyKnownReason(t *testing.T) {
 	for _, reason := range []string{"deleted", "suspended", "private", "blocked", "unavailable", "terms_withheld", ""} {
 		body := fmt.Sprintf(`{"code":200,"status":{"id":"1234567890","text":"main","author":{"name":"A","screen_name":"a"},"quote":{"type":"tombstone","provider":"twitter","reason":%q,"message":"internal upstream wording"}}}`, reason)
-		post, err := parseFxResponse([]byte(body), "1234567890")
+		post, err := parseFxResponse([]byte(body), "1234567890", testHosts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -236,7 +236,7 @@ func TestPortMalformedQuoteTombstonesRemainExplicitUnknown(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(`{"code":200,"status":{"id":"1234567890","text":"main","author":{"name":"A","screen_name":"a"},"quote":` + tc.quote + `}}`)
-			post, err := parseFxResponse(body, "1234567890")
+			post, err := parseFxResponse(body, "1234567890", testHosts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -264,7 +264,7 @@ func TestPortMalformedQuoteTombstonesRemainExplicitUnknown(t *testing.T) {
 
 func TestPortAuditRouteLabelsHistoricalNormalizedText(t *testing.T) {
 	db := migratedDB(t)
-	post, err := parseFxResponse([]byte(`{"code":200,"status":{"id":"1234567890","author":{"name":"A","screen_name":"a"},"raw_text":{"text":"&amp; https://t.co/x media","facets":[{"type":"url","indices":[6,20],"original":"https://t.co/x","replacement":"https://example.com/page"},{"type":"media","indices":[21,26],"original":"media"}]}}}`), "1234567890")
+	post, err := parseFxResponse([]byte(`{"code":200,"status":{"id":"1234567890","author":{"name":"A","screen_name":"a"},"raw_text":{"text":"&amp; https://t.co/x media","facets":[{"type":"url","indices":[6,20],"original":"https://t.co/x","replacement":"https://example.com/page"},{"type":"media","indices":[21,26],"original":"media"}]}}}`), "1234567890", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestPortAuthenticatedImageCannotRemainInBrowserCache(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return response(200, "image/png", string(tinyImage(t, "png"))), nil
 	})}
-	blob, err := fetchTestMedia(context.Background(), client, "https://pbs.twimg.com/a.png", 1<<20)
+	blob, err := fetchTestMedia(context.Background(), client, "https://media.example/a.png", 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}

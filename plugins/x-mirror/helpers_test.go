@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/elythia-network/elythia/plugin"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
 // fakeAPI answers the lender routes of fxtwitter-preview and notes/create.
@@ -275,10 +277,10 @@ func (x *fakeX) client() *http.Client {
 			}
 			return response(404, "application/json", `{"code":404}`), nil
 		}
-		if strings.HasPrefix(url, "https://pbs.twimg.com/") {
+		if strings.HasPrefix(url, "https://media.example/") {
 			return response(200, "image/png", "png-bytes"), nil
 		}
-		if strings.HasPrefix(url, "https://video.twimg.com/") {
+		if strings.HasPrefix(url, "https://video.example/") {
 			if strings.Contains(url, "/html/") {
 				return response(200, "text/html", "<html>"), nil
 			}
@@ -327,14 +329,14 @@ func quoting(q map[string]any) statusOpt {
 }
 
 func withPhoto(m map[string]any) {
-	m["media"] = map[string]any{"photos": []map[string]any{{"url": "https://pbs.twimg.com/media/a.jpg", "width": 10, "height": 10}}}
+	m["media"] = map[string]any{"photos": []map[string]any{{"url": "https://media.example/media/a.jpg", "width": 10, "height": 10}}}
 }
 
 func statusMap(handle, id, text string, opts ...statusOpt) map[string]any {
 	m := map[string]any{
 		"id": id, "text": text, "created_timestamp": 1765000000 + int64(len(id)) + int64(id[len(id)-1]),
 		"likes": 1, "reposts": 2, "replies": 3, "quotes": 4,
-		"author": map[string]any{"id": xid(handle), "name": strings.ToUpper(handle), "screen_name": handle, "avatar_url": "https://pbs.twimg.com/profile/" + handle + ".jpg"},
+		"author": map[string]any{"id": xid(handle), "name": strings.ToUpper(handle), "screen_name": handle, "avatar_url": "https://media.example/profile/" + handle + ".jpg"},
 	}
 	for _, o := range opts {
 		o(m)
@@ -368,8 +370,22 @@ func conversationJSON(t *testing.T, items ...map[string]any) string {
 
 func likes(n int) statusOpt { return func(m map[string]any) { m["likes"] = n } }
 
+// testHosts stand in for X's image and video hosts in tests.
+var testHosts = xmedia.Hosts{Image: "media.example", Video: "video.example"}
+
+// withTestHosts adds the media hosts that loadConfig requires while external
+// fetching is on.
+func withTestHosts(cfg map[string]any) map[string]any {
+	out := map[string]any{"mediaImageHost": testHosts.Image, "mediaVideoHost": testHosts.Video}
+	for k, v := range cfg {
+		out[k] = v
+	}
+	return out
+}
+
 func testCfg() config {
 	return config{
+		Media:                testHosts,
 		ExternalFetchEnabled: true, FeedURLTemplate: defaultFeedURLTemplate, StatusEndpoint: statusEndpoint, ConversationEndpoint: conversationEndpoint, ProfileEndpoint: profileEndpoint,
 		FeedPerHour: 100, TreePerHour: 10, RequestTimeout: time.Second, MaxResponseBytes: 1 << 20,
 		MediaMaxBytes: 1 << 20, PollAccountsPerRun: 5, NewPostsPerPoll: 10, Lender: lenderPlugin,
@@ -379,7 +395,7 @@ func testCfg() config {
 func testPost(handle, id string, at time.Time) post {
 	return post{
 		ID: id, URL: statusURL(handle, id), Text: "post " + id, CreatedAt: at,
-		Author: author{ID: xid(handle), Name: handle, ScreenName: handle, AvatarURL: "https://pbs.twimg.com/profile/" + handle + ".jpg"},
+		Author: author{ID: xid(handle), Name: handle, ScreenName: handle, AvatarURL: "https://media.example/profile/" + handle + ".jpg"},
 		Photos: []photo{}, MediaVersion: mediaVersionCurrent,
 	}
 }
@@ -389,7 +405,7 @@ func profileJSON(t *testing.T, handle string, edit func(map[string]any)) string 
 	t.Helper()
 	user := map[string]any{
 		"type": "profile", "id": xid(handle), "name": "Alice " + handle, "screen_name": handle,
-		"avatar_url": "https://pbs.twimg.com/profile_images/a_normal.jpg", "banner_url": "https://pbs.twimg.com/profile_banners/b.jpg",
+		"avatar_url": "https://media.example/profile_images/a_normal.jpg", "banner_url": "https://media.example/profile_banners/b.jpg",
 		"description": "公式アカウントです https://example.test", "location": "東京", "url": "https://t.co/x", "protected": false,
 		"followers": 1200, "following": 30, "statuses": 4500, "media_count": 800, "likes": 10,
 		"joined":       "Tue Mar 21 20:50:14 +0000 2006",

@@ -1,6 +1,7 @@
 // Package fxvideo picks the MP4 that Elythia relays for an X video, shared by
 // fxtwitter-preview and x-mirror (#95)。どちらも同じ制限で中継する:
-// video.twimg.com の MP4 だけ、H.264 で、ビットレートと大きさに上限がある。
+// 動画のホスト (設定ファイルの mediaVideoHost) の MP4 だけ、H.264 で、
+// ビットレートと大きさに上限がある。
 package fxvideo
 
 import (
@@ -9,6 +10,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
 const (
@@ -49,7 +52,7 @@ type Format struct {
 
 // Source returns the URL of the rendition to relay, or "" when none fits.
 // 収まるもののうち、ビットレートが一番高いものを選ぶ。
-func Source(video Video) string {
+func Source(video Video, hosts xmedia.Hosts) string {
 	candidates := append([]Format(nil), video.Formats...)
 	if video.URL != "" {
 		candidates = append(candidates, Format{URL: video.URL, Container: "mp4"})
@@ -64,7 +67,7 @@ func Source(video Video) string {
 		if candidate.Bitrate < 0 || candidate.Bitrate > MaxBitrate || (candidate.Codec != "" && !strings.EqualFold(candidate.Codec, "h264") && !strings.EqualFold(candidate.Codec, "avc1")) {
 			continue
 		}
-		if _, ok := SafeURL(candidate.URL); !ok {
+		if _, ok := SafeURL(candidate.URL, hosts); !ok {
 			continue
 		}
 		if candidate.Bitrate > 0 && video.Duration > 0 && video.Duration*float64(candidate.Bitrate)/8 > MaxBytes {
@@ -81,17 +84,17 @@ func Source(video Video) string {
 	if bestScore < 0 {
 		return ""
 	}
-	u, _ := SafeURL(best.URL)
+	u, _ := SafeURL(best.URL, hosts)
 	return u.String()
 }
 
-// SafeURL accepts only an https MP4 on video.twimg.com.
-func SafeURL(raw string) (*url.URL, bool) {
+// SafeURL accepts only an https MP4 on the video host.
+func SafeURL(raw string, hosts xmedia.Hosts) (*url.URL, bool) {
 	if len(raw) == 0 || len(raw) > 4096 {
 		return nil, false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "video.twimg.com") || !strings.EqualFold(u.Host, "video.twimg.com") || u.User != nil || u.Port() != "" || u.Fragment != "" || !strings.EqualFold(path.Ext(u.Path), ".mp4") {
+	if err != nil || !hosts.IsVideo(u) || u.Fragment != "" || !strings.EqualFold(path.Ext(u.Path), ".mp4") {
 		return nil, false
 	}
 	return u, true

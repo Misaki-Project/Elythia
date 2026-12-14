@@ -110,7 +110,7 @@ func TestAdminRateLimitSettingsRequireAdministrator(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO role_rate_limit (role_id, per_hour, per_day) VALUES ('legacy-role', 7, 70)`); err != nil {
 		t.Fatal(err)
 	}
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(map[string]any{})
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(withTestHosts(map[string]any{}))
 	routes := h.Routes(Plugin)
 	if _, err := routes.Call(t, "POST /admin/rate-limit-settings", plugintest.Request{UserID: "mod", Moderator: true, Body: `{}`}); err == nil {
 		t.Fatal("moderator read administrator-only rate limit settings")

@@ -21,6 +21,8 @@ import (
 	"github.com/elythia-network/elythia/plugin"
 	"github.com/elythia-network/elythia/plugin/imagedecode"
 	"golang.org/x/sync/semaphore"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
 const (
@@ -206,8 +208,8 @@ func indexedVideo(videos []PublicVideoMetadata, legacy *PublicVideo, index int) 
 	return &PublicVideoMetadata{Provider: legacy.Provider, ProviderVideoID: legacy.ProviderVideoID, PosterURL: legacy.PosterURL, PosterExpiresAt: legacy.PosterExpiresAt, DurationMS: legacy.DurationMS}
 }
 
-func fetchMedia(ctx context.Context, base *http.Client, rawURL string, maxBytes int) (plugin.Blob, error) {
-	blob, release, err := fetchMediaWithAdmission(ctx, base, rawURL, maxBytes, processMediaAdmission)
+func fetchMedia(ctx context.Context, base *http.Client, hosts xmedia.Hosts, rawURL string, maxBytes int) (plugin.Blob, error) {
+	blob, release, err := fetchMediaWithAdmission(ctx, base, hosts, rawURL, maxBytes, processMediaAdmission)
 	if release != nil {
 		release()
 	}
@@ -217,7 +219,7 @@ func fetchMedia(ctx context.Context, base *http.Client, rawURL string, maxBytes 
 // fetchMediaWithDecoder keeps the request-lifetime guard for existing focused
 // decoder tests. Production routes use fetchMediaWithAdmission and retain the
 // returned reservation until the host finishes writing the response.
-func fetchMediaWithDecoder(ctx, responseCtx context.Context, base *http.Client, rawURL string, maxBytes int, decode func([]byte) (image.Image, error)) (plugin.Blob, error) {
+func fetchMediaWithDecoder(ctx, responseCtx context.Context, base *http.Client, hosts xmedia.Hosts, rawURL string, maxBytes int, decode func([]byte) (image.Image, error)) (plugin.Blob, error) {
 	if responseCtx == nil || responseCtx.Done() == nil {
 		return plugin.Blob{}, errors.New("media response lifetime is unavailable")
 	}
@@ -225,7 +227,7 @@ func fetchMediaWithDecoder(ctx, responseCtx context.Context, base *http.Client, 
 		return plugin.Blob{}, err
 	}
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "https" || !allowedMediaHost(u.Host) || u.User != nil {
+	if err != nil || !hosts.IsImage(u) {
 		return plugin.Blob{}, errors.New("media URL is not allowlisted")
 	}
 	release, err := processMediaAdmission.admit(ctx, maxBytes)
@@ -244,17 +246,17 @@ func fetchMediaWithDecoder(ctx, responseCtx context.Context, base *http.Client, 
 	return blob, nil
 }
 
-func fetchMediaWithAdmission(ctx context.Context, base *http.Client, rawURL string, maxBytes int, admission *mediaAdmission) (plugin.Blob, func(), error) {
+func fetchMediaWithAdmission(ctx context.Context, base *http.Client, hosts xmedia.Hosts, rawURL string, maxBytes int, admission *mediaAdmission) (plugin.Blob, func(), error) {
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "https" || !allowedMediaHost(u.Host) || u.User != nil {
+	if err != nil || !hosts.IsImage(u) {
 		return plugin.Blob{}, nil, errors.New("media URL is not allowlisted")
 	}
 	return fetchAllowedMedia(ctx, base, u, maxBytes, admission)
 }
 
-func fetchPosterWithAdmission(ctx context.Context, base *http.Client, rawURL string, maxBytes int, admission *mediaAdmission) (plugin.Blob, func(), error) {
+func fetchPosterWithAdmission(ctx context.Context, base *http.Client, hosts xmedia.Hosts, rawURL string, maxBytes int, admission *mediaAdmission) (plugin.Blob, func(), error) {
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "https" || u.User != nil || !(allowedMediaHost(u.Host) || allowedYouTubePosterURL(u)) {
+	if err != nil || !(hosts.IsImage(u) || allowedYouTubePosterURL(u)) {
 		return plugin.Blob{}, nil, errors.New("media URL is not allowlisted")
 	}
 	return fetchAllowedMedia(ctx, base, u, maxBytes, admission)
@@ -375,15 +377,6 @@ func readBoundedMediaBody(reader io.Reader, maxBytes int) ([]byte, error) {
 		return nil, err
 	}
 	return buffer[:n], nil
-}
-
-func allowedMediaHost(value string) bool {
-	switch value {
-	case "pbs.twimg.com":
-		return true
-	default:
-		return false
-	}
 }
 
 func allowedYouTubePosterURL(u *url.URL) bool {

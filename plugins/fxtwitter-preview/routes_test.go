@@ -26,7 +26,7 @@ func TestPreviewRequiresLoginBeforeNativeOrExternalCall(t *testing.T) {
 		externalCalls++
 		return response(200, "application/json", `{}`), nil
 	})}
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithAPI(a).WithHTTPClient(client).WithConfig(map[string]any{"externalFetchEnabled": true})
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithAPI(a).WithHTTPClient(client).WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": true}))
 	routes := h.Routes(Plugin)
 	_, err := routes.Call(t, "POST /preview", plugintest.Request{Body: `{"noteId":"note1","postId":"1234567890"}`})
 	if err == nil || a.endpoint != "" || externalCalls != 0 || len(h.Enqueues()) != 0 {
@@ -43,10 +43,10 @@ func TestPreviewRequiresLoginBeforeNativeOrExternalCall(t *testing.T) {
 
 func TestPublicEntryRewritesQuotedMediaToAuthorizedSameOriginRoutes(t *testing.T) {
 	entry := &CacheEntry{State: "ready", Post: &PublicPost{
-		ID: "1234567890", Author: PublicAuthor{AvatarURL: "https://pbs.twimg.com/a.png"},
+		ID: "1234567890", Author: PublicAuthor{AvatarURL: "https://media.example/a.png"},
 		Quote: &PublicQuotedPost{
-			ID: "2234567890", Author: PublicAuthor{AvatarURL: "https://pbs.twimg.com/q.png"},
-			Images: []PublicImage{{URL: "https://pbs.twimg.com/qi.png"}}, Video: &PublicVideo{PosterURL: "https://pbs.twimg.com/qv.png"},
+			ID: "2234567890", Author: PublicAuthor{AvatarURL: "https://media.example/q.png"},
+			Images: []PublicImage{{URL: "https://media.example/qi.png"}}, Video: &PublicVideo{PosterURL: "https://media.example/qv.png"},
 		},
 	}}
 	got := publicEntry(entry, "note1")
@@ -63,10 +63,10 @@ func TestPublicEntryRewritesQuotedMediaToAuthorizedSameOriginRoutes(t *testing.T
 
 func TestPublicEntryPreservesEmptyMediaCollectionsAndRewritesVideoPoster(t *testing.T) {
 	entry := &CacheEntry{State: "ready", Post: &PublicPost{
-		ID: "1234567890", Author: PublicAuthor{AvatarURL: "https://pbs.twimg.com/a.png"},
-		Images: []PublicImage{}, HasVideo: true, Video: &PublicVideo{PosterURL: "https://pbs.twimg.com/v.jpg"},
+		ID: "1234567890", Author: PublicAuthor{AvatarURL: "https://media.example/a.png"},
+		Images: []PublicImage{}, HasVideo: true, Video: &PublicVideo{PosterURL: "https://media.example/v.jpg"},
 		Quote: &PublicQuotedPost{
-			ID: "2234567890", Author: PublicAuthor{AvatarURL: "https://pbs.twimg.com/q.png"},
+			ID: "2234567890", Author: PublicAuthor{AvatarURL: "https://media.example/q.png"},
 			Images: []PublicImage{},
 		},
 	}}
@@ -145,10 +145,10 @@ func TestPublicEntryExposesYouTubeOnlyInOfficialEmbedMode(t *testing.T) {
 }
 
 func TestCapabilitiesPubliclyAdvertisesOnlySafeClientPolicy(t *testing.T) {
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithConfig(map[string]any{
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithConfig(withTestHosts(map[string]any{
 		"externalFetchEnabled": true,
 		"videoPlaybackMode":    "officialEmbed",
-	})
+	}))
 	routes := h.Routes(Plugin)
 	result, err := routes.Call(t, "POST /capabilities", plugintest.Request{})
 	if err != nil {
@@ -168,7 +168,7 @@ func TestCapabilitiesPubliclyAdvertisesOnlySafeClientPolicy(t *testing.T) {
 }
 
 func TestCapabilitiesReflectsAdminRolePolicyWithoutPluginRoleSettings(t *testing.T) {
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithConfig(map[string]any{"externalFetchEnabled": true})
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": true}))
 	routes := h.Routes(Plugin)
 	for _, tc := range []struct {
 		name string
@@ -202,7 +202,7 @@ func TestAdminAuditRoutesEnforceModeratorAndConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(map[string]any{})
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(withTestHosts(map[string]any{}))
 	routes := h.Routes(Plugin)
 	if _, err := routes.Call(t, "POST /admin/audit/list", plugintest.Request{UserID: "u1", Body: `{"postId":"1234567890"}`}); err == nil {
 		t.Fatal("non-moderator audit list accepted")
@@ -275,7 +275,7 @@ func TestPublicPostJSONCannotContainAuditFields(t *testing.T) {
 
 func TestPreviewDefaultOffDoesNotCallNativeOrExternalServices(t *testing.T) {
 	a := &stubAPI{body: `{"id":"note1","text":"https://x.com/a/status/1234567890"}`}
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithAPI(a).WithConfig(map[string]any{})
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithAPI(a).WithConfig(withTestHosts(map[string]any{}))
 	routes := h.Routes(Plugin)
 	result, err := routes.Call(t, "POST /preview", plugintest.Request{UserID: "u1", Body: `{"i":"native-token","noteId":"note1","postId":"1234567890"}`})
 	if err != nil {
@@ -300,7 +300,7 @@ func TestEmbedShellRechecksNoteACLAndCacheCapability(t *testing.T) {
 	}
 	post := PublicPost{
 		ID: "1234567890", Text: "video", Author: PublicAuthor{Name: "A", ScreenName: "a"}, HasVideo: true,
-		Video: &PublicVideo{Provider: "x", PosterURL: "https://pbs.twimg.com/poster.jpg"},
+		Video: &PublicVideo{Provider: "x", PosterURL: "https://media.example/poster.jpg"},
 	}
 	if _, err := s.CompleteReady(context.Background(), *lease, post, now); err != nil {
 		t.Fatal(err)
@@ -311,10 +311,10 @@ func TestEmbedShellRechecksNoteACLAndCacheCapability(t *testing.T) {
 	}
 
 	a := &stubAPI{body: `{"id":"note1","text":"https://x.com/a/status/1234567890"}`}
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithConfig(map[string]any{
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithConfig(withTestHosts(map[string]any{
 		"externalFetchEnabled": true,
 		"videoPlaybackMode":    "officialEmbed",
-	})
+	}))
 	routes := h.Routes(Plugin)
 	body := `{"i":"native-token","noteId":"note1","postId":"1234567890","token":"` + entry.Post.Video.EmbedToken + `","theme":"dark","lang":"ja","nonce":"0123456789abcdef0123456789abcdef"}`
 	result, err := routes.Call(t, "POST /embed/shell", plugintest.Request{UserID: "u1", Body: body, CheckedRolePolicies: allowPreviewPolicies()})
@@ -343,7 +343,7 @@ func TestEmbedShellBuildsCompletePostURLFromCachedQuotedVideo(t *testing.T) {
 		ID: "1234567890", Text: "quoted YouTube", Author: PublicAuthor{Name: "A", ScreenName: "a"},
 		Quote: &PublicQuotedPost{
 			ID: "2234567890", Text: "video", Author: PublicAuthor{Name: "Q", ScreenName: "q"}, HasVideo: true,
-			Video: &PublicVideo{Provider: "x", PosterURL: "https://pbs.twimg.com/quote.jpg"},
+			Video: &PublicVideo{Provider: "x", PosterURL: "https://media.example/quote.jpg"},
 		},
 	}
 	if _, err := s.CompleteReady(context.Background(), *lease, post, now); err != nil {
@@ -359,10 +359,10 @@ func TestEmbedShellBuildsCompletePostURLFromCachedQuotedVideo(t *testing.T) {
 	}
 
 	a := &stubAPI{body: `{"id":"note1","text":"https://x.com/a/status/1234567890"}`}
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithConfig(map[string]any{
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithConfig(withTestHosts(map[string]any{
 		"externalFetchEnabled": true,
 		"videoPlaybackMode":    "officialEmbed",
-	})
+	}))
 	routes := h.Routes(Plugin)
 	body := `{"noteId":"note1","postId":"1234567890","target":"quote","token":"` + token + `","theme":"dark","lang":"ja","nonce":"0123456789abcdef0123456789abcdef"}`
 	result, err := routes.Call(t, "POST /embed/shell", plugintest.Request{UserID: "u1", Body: body, CheckedRolePolicies: allowPreviewPolicies()})
@@ -377,9 +377,9 @@ func TestEmbedShellBuildsCompletePostURLFromCachedQuotedVideo(t *testing.T) {
 
 func TestEmbedShellLinkOnlyModeStopsBeforeNoteLookup(t *testing.T) {
 	a := &stubAPI{body: `{"id":"note1","text":"https://x.com/a/status/1234567890"}`}
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithAPI(a).WithConfig(map[string]any{
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithAPI(a).WithConfig(withTestHosts(map[string]any{
 		"videoPlaybackMode": "linkOnly",
-	})
+	}))
 	routes := h.Routes(Plugin)
 	body := `{"noteId":"note1","postId":"1234567890","token":"0123456789abcdef0123456789abcdef","theme":"dark","lang":"ja","nonce":"0123456789abcdef0123456789abcdef"}`
 	if _, err := routes.Call(t, "POST /embed/shell", plugintest.Request{UserID: "u1", Body: body, CheckedRolePolicies: allowPreviewPolicies()}); err == nil {
@@ -394,16 +394,16 @@ func TestMediaRouteRechecksNoteACLBeforeOutboundFetch(t *testing.T) {
 	db := migratedDB(t)
 	now := time.Now().UTC()
 	s := newStore(db, testConfig())
-	mediaCache(t, s, now, "https://pbs.twimg.com/media/test.png")
+	mediaCache(t, s, now, "https://media.example/media/test.png")
 	a := &stubAPI{body: `{"id":"note1","text":"https://x.com/a/status/9999999999"}`}
 	mediaCalled := false
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		mediaCalled = true
 		return response(200, "image/png", string(tinyImage(t, "png"))), nil
 	})}
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(map[string]any{
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(withTestHosts(map[string]any{
 		"externalFetchEnabled": true,
-	})
+	}))
 	routes := h.Routes(Plugin)
 	_, err := routes.Call(t, "GET /media/:postId/:kind/:index", plugintest.Request{
 		UserID:              "u1",
@@ -454,7 +454,7 @@ func TestMediaRouteAllowsAuthorizedYouTubePosterFallbackForMainAndQuote(t *testi
 		}
 		return response(http.StatusOK, "image/jpeg", string(tinyImage(t, "jpeg"))), nil
 	})}
-	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(map[string]any{"externalFetchEnabled": true}).Routes(Plugin)
+	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": true})).Routes(Plugin)
 	for _, kind := range []string{"poster", "quote-poster"} {
 		requestCtx, cancel := context.WithCancel(context.Background())
 		result, err := routes.Call(t, "GET /media/:postId/:kind/:index", plugintest.Request{
@@ -479,19 +479,19 @@ func TestPublishedMediaPrepareRequiresAuthorizationAndGETUsesRegistryOnly(t *tes
 	db := migratedDB(t)
 	cfg := testConfig()
 	s := newStore(db, cfg)
-	mediaCache(t, s, time.Now().UTC(), "https://pbs.twimg.com/media/public-prepare.png")
+	mediaCache(t, s, time.Now().UTC(), "https://media.example/media/public-prepare.png")
 	a := &stubAPI{body: `{"id":"note1","text":"https://x.com/a/status/1234567890"}`}
 	body := `{"noteId":"note1","postId":"1234567890","kind":"image","index":0}`
 	var outbound int
 	imageBytes := tinyImage(t, "png")
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		outbound++
-		if r.URL.String() != "https://pbs.twimg.com/media/public-prepare.png" {
+		if r.URL.String() != "https://media.example/media/public-prepare.png" {
 			return nil, errors.New("unexpected source URL")
 		}
 		return response(http.StatusOK, "image/png", string(imageBytes)), nil
 	})}
-	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(map[string]any{"externalFetchEnabled": true}).Routes(Plugin)
+	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": true})).Routes(Plugin)
 	prepareCtx, cancelPrepare := context.WithCancel(context.Background())
 	prepared, err := routes.Call(t, "POST /media/prepare", plugintest.Request{
 		Ctx: prepareCtx, UserID: "u1", Body: body, CheckedRolePolicies: allowPreviewPolicies(),
@@ -561,7 +561,7 @@ func TestPublishedMediaPrepareUsesPrivateRouteForValidatedYouTubePoster(t *testi
 		outbound++
 		return response(http.StatusOK, "image/jpeg", string(tinyImage(t, "jpeg"))), nil
 	})}
-	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(map[string]any{"externalFetchEnabled": true}).Routes(Plugin)
+	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": true})).Routes(Plugin)
 	requestCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	_, err = routes.Call(t, "POST /media/prepare", plugintest.Request{
@@ -605,7 +605,7 @@ func TestPublishedMediaPublicGetMissDoesNotFetchUpstream(t *testing.T) {
 		outbound++
 		return nil, errors.New("public cache miss must not fetch upstream")
 	})}
-	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(migratedDB(t)).WithHTTPClient(client).WithConfig(map[string]any{"externalFetchEnabled": true}).Routes(Plugin)
+	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(migratedDB(t)).WithHTTPClient(client).WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": true})).Routes(Plugin)
 	requestCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if _, err := routes.Call(t, "GET /public-media/:filename", plugintest.Request{
@@ -621,14 +621,14 @@ func TestPublishedMediaPublicGetMissDoesNotFetchUpstream(t *testing.T) {
 func TestPublishedMediaPrepareFailsClosedBeforeFetch(t *testing.T) {
 	db := migratedDB(t)
 	s := newStore(db, testConfig())
-	mediaCache(t, s, time.Now().UTC(), "https://pbs.twimg.com/media/private-prepare.png")
+	mediaCache(t, s, time.Now().UTC(), "https://media.example/media/private-prepare.png")
 	a := &stubAPI{body: `{"id":"note1","text":"https://x.com/another/status/2234567890"}`}
 	var outbound int
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		outbound++
 		return response(http.StatusOK, "image/png", string(tinyImage(t, "png"))), nil
 	})}
-	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(map[string]any{"externalFetchEnabled": true}).Routes(Plugin)
+	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(a).WithHTTPClient(client).WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": true})).Routes(Plugin)
 	body := `{"noteId":"note1","postId":"1234567890","kind":"image","index":0}`
 	tests := []struct {
 		name     string
@@ -662,7 +662,7 @@ func TestPublishedMediaGetEnforcesActiveQuotaAndExpiry(t *testing.T) {
 		t.Fatal("public GET must not fetch upstream")
 		return nil, errors.New("unreachable")
 	})}
-	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithHTTPClient(client).WithConfig(map[string]any{"externalFetchEnabled": true}).Routes(Plugin)
+	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithHTTPClient(client).WithConfig(withTestHosts(map[string]any{"externalFetchEnabled": true})).Routes(Plugin)
 	now := time.Now().UTC()
 	media, err := processPublishedMediaRegistry.Publish("image/png", tinyImage(t, "png"), now)
 	if err != nil {
@@ -717,7 +717,7 @@ func TestPublishedMediaGetEnforcesActiveQuotaAndExpiry(t *testing.T) {
 
 func TestExternalFetchKillSwitchStopsEmbedBeforeNativeLookup(t *testing.T) {
 	a := &stubAPI{body: `{"id":"note1","text":"https://x.com/a/status/1234567890"}`}
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(migratedDB(t)).WithAPI(a).WithConfig(map[string]any{})
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(migratedDB(t)).WithAPI(a).WithConfig(withTestHosts(map[string]any{}))
 	routes := h.Routes(Plugin)
 	body := `{"noteId":"note1","postId":"1234567890","token":"0123456789abcdef0123456789abcdef","theme":"dark","lang":"ja","nonce":"0123456789abcdef0123456789abcdef"}`
 	if _, err := routes.Call(t, "POST /embed/shell", plugintest.Request{UserID: "u1", Body: body, CheckedRolePolicies: allowPreviewPolicies()}); err == nil {
@@ -730,7 +730,7 @@ func TestExternalFetchKillSwitchStopsEmbedBeforeNativeLookup(t *testing.T) {
 
 func TestAdminStatusShowsUsageToModerators(t *testing.T) {
 	db := migratedDB(t)
-	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(map[string]any{})
+	h := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithConfig(withTestHosts(map[string]any{}))
 	routes := h.Routes(Plugin)
 	if _, err := routes.Call(t, "POST /admin/status", plugintest.Request{UserID: "u1"}); err == nil {
 		t.Fatal("a non-moderator read the status")

@@ -195,9 +195,9 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 		var blob plugin.Blob
 		var releaseMedia func()
 		if fetchPoster {
-			blob, releaseMedia, err = fetchPosterWithAdmission(fetchCtx, ctx.HTTP(), rawURL, cfg.StaticImageMaxBytes, processMediaAdmission)
+			blob, releaseMedia, err = fetchPosterWithAdmission(fetchCtx, cfg.mediaHTTP(ctx), cfg.Media, rawURL, cfg.StaticImageMaxBytes, processMediaAdmission)
 		} else {
-			blob, releaseMedia, err = fetchMediaWithAdmission(fetchCtx, ctx.HTTP(), rawURL, cfg.StaticImageMaxBytes, processMediaAdmission)
+			blob, releaseMedia, err = fetchMediaWithAdmission(fetchCtx, cfg.mediaHTTP(ctx), cfg.Media, rawURL, cfg.StaticImageMaxBytes, processMediaAdmission)
 		}
 		if err != nil {
 			releaseUser()
@@ -256,7 +256,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 		}
 		fetchCtx, cancelFetch := context.WithTimeout(req.Context(), cfg.RequestTimeout)
 		defer cancelFetch()
-		blob, releaseVideo, err := fetchVideoWithAdmission(fetchCtx, ctx.HTTP(), rawURL, nativeVideoMaxBytes, processNativeVideoAdmission)
+		blob, releaseVideo, err := fetchVideoWithAdmission(fetchCtx, cfg.mediaHTTP(ctx), cfg.Media, rawURL, nativeVideoMaxBytes, processNativeVideoAdmission)
 		if err != nil {
 			releaseUser()
 			return nil, nativeVideoUnavailable(ctx.Logger(), postID, err)

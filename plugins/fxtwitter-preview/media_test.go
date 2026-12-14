@@ -84,12 +84,12 @@ func TestMediaFetchAcceptsBoundedRasterFormats(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			body := tinyImage(t, kind)
 			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if r.URL.String() != "https://pbs.twimg.com/media/test."+kind {
+				if r.URL.String() != "https://media.example/media/test."+kind {
 					t.Fatalf("URL = %s", r.URL)
 				}
 				return response(200, "image/"+kind, string(body)), nil
 			})}
-			blob, err := fetchTestMedia(context.Background(), client, "https://pbs.twimg.com/media/test."+kind, 1<<20)
+			blob, err := fetchTestMedia(context.Background(), client, "https://media.example/media/test."+kind, 1<<20)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -114,7 +114,7 @@ func TestMediaFetchAllowsCanonicalYouTubePosterOnlyThroughPosterPath(t *testing.
 	if _, err := fetchTestMedia(context.Background(), client, rawURL, 1<<20); err == nil || called {
 		t.Fatal("YouTube poster host was allowed for a general media URL")
 	}
-	blob, release, err := fetchPosterWithAdmission(context.Background(), client, rawURL, 1<<20, processMediaAdmission)
+	blob, release, err := fetchPosterWithAdmission(context.Background(), client, testHosts, rawURL, 1<<20, processMediaAdmission)
 	if release != nil {
 		defer release()
 	}
@@ -129,7 +129,7 @@ func TestMediaFetchAllowsCanonicalYouTubePosterOnlyThroughPosterPath(t *testing.
 		"https://img.youtube.com/vi/dQw4w9WgXcQ/../../../secret.jpg",
 	} {
 		called = false
-		if _, _, err := fetchPosterWithAdmission(context.Background(), client, unsafeURL, 1<<20, processMediaAdmission); err == nil || called {
+		if _, _, err := fetchPosterWithAdmission(context.Background(), client, testHosts, unsafeURL, 1<<20, processMediaAdmission); err == nil || called {
 			t.Fatalf("unsafe YouTube poster URL accepted: %q, called=%v", unsafeURL, called)
 		}
 	}
@@ -142,10 +142,10 @@ func TestMediaFetchRejectsUnsafeOrInvalidResponses(t *testing.T) {
 		return response(200, "image/png", string(tinyImage(t, "png"))), nil
 	})}
 	for _, raw := range []string{
-		"http://pbs.twimg.com/a.png",
+		"http://media.example/a.png",
 		"https://evil.example/a.png",
-		"https://pbs.twimg.com.evil/a.png",
-		"https://pbs.twimg.com:443/a.png",
+		"https://media.example.evil/a.png",
+		"https://media.example:443/a.png",
 		"https://img.youtube.com.evil/a.png",
 		"https://img.youtube.com:443/a.png",
 	} {
@@ -155,14 +155,14 @@ func TestMediaFetchRejectsUnsafeOrInvalidResponses(t *testing.T) {
 		}
 	}
 	for name, res := range map[string]*http.Response{
-		"redirect":   {StatusCode: 302, Header: http.Header{"Location": []string{"https://pbs.twimg.com/b.png"}}, Body: http.NoBody},
+		"redirect":   {StatusCode: 302, Header: http.Header{"Location": []string{"https://media.example/b.png"}}, Body: http.NoBody},
 		"oversize":   response(200, "image/png", string(make([]byte, 1025))),
 		"mime":       response(200, "text/html", "<html>"),
 		"pixel-bomb": response(200, "image/png", string(oversizedPNGHeader(100000, 100000))),
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return res, nil })}
-			if _, err := fetchTestMedia(context.Background(), c, "https://pbs.twimg.com/a.png", 1024); err == nil {
+			if _, err := fetchTestMedia(context.Background(), c, "https://media.example/a.png", 1024); err == nil {
 				t.Fatal("invalid media accepted")
 			}
 		})
@@ -171,7 +171,7 @@ func TestMediaFetchRejectsUnsafeOrInvalidResponses(t *testing.T) {
 
 func TestResolveMediaRequiresReadyUnexpiredPublicDescriptor(t *testing.T) {
 	s, now := testStore(t)
-	mediaCache(t, s, now, "https://pbs.twimg.com/media/test.png")
+	mediaCache(t, s, now, "https://media.example/media/test.png")
 	for _, tc := range []struct {
 		kind, index string
 		ok          bool

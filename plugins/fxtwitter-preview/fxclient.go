@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxtext"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
 const fxEndpointPrefix = "https://api.fxtwitter.com/2/status/"
@@ -92,7 +94,7 @@ func (c *fxClient) Fetch(ctx context.Context, postID string) (PublicPost, error)
 		}
 		return PublicPost{}, &fetchError{"upstream_status", fmt.Errorf("status %d", res.StatusCode)}
 	}
-	return parseFxResponse(body, postID)
+	return parseFxResponse(body, postID, c.cfg.Media)
 }
 
 type fxTombstone struct {
@@ -198,7 +200,7 @@ const (
 	maxFxVideoDurationSeconds = float64(24 * 60 * 60)
 )
 
-func parseFxResponse(body []byte, wantedID string) (PublicPost, error) {
+func parseFxResponse(body []byte, wantedID string, hosts xmedia.Hosts) (PublicPost, error) {
 	if class, ok := rootTombstoneClass(body, wantedID); ok {
 		return PublicPost{}, &fetchError{class, errors.New("Fx status unavailable")}
 	}
@@ -226,7 +228,7 @@ func parseFxResponse(body []byte, wantedID string) (PublicPost, error) {
 		Images:      []PublicImage{},
 	}
 	post.privateVideoSources.Version = 1
-	fillPublicMedia(&post.CreatedAt, &post.Images, &post.HasVideo, &post.Video, &post.Videos, &post.privateVideoSources.Main, status)
+	fillPublicMedia(&post.CreatedAt, &post.Images, &post.HasVideo, &post.Video, &post.Videos, &post.privateVideoSources.Main, status, hosts)
 	if len(status.Quote) > 0 && string(status.Quote) != "null" {
 		var discriminator struct {
 			Type string `json:"type"`
@@ -254,7 +256,7 @@ func parseFxResponse(body []byte, wantedID string) (PublicPost, error) {
 				IsSensitive: quote.PossiblySensitive,
 				Images:      []PublicImage{},
 			}
-			fillPublicMedia(&publicQuote.CreatedAt, &publicQuote.Images, &publicQuote.HasVideo, &publicQuote.Video, &publicQuote.Videos, &post.privateVideoSources.Quote, quote)
+			fillPublicMedia(&publicQuote.CreatedAt, &publicQuote.Images, &publicQuote.HasVideo, &publicQuote.Video, &publicQuote.Videos, &post.privateVideoSources.Quote, quote, hosts)
 			post.Quote = publicQuote
 		}
 	}
@@ -293,7 +295,7 @@ func quoteIDOf(status fxStatus) string {
 	return q.ID
 }
 
-func fillPublicMedia(createdAt *string, images *[]PublicImage, hasVideo *bool, publicVideo **PublicVideo, publicVideos *[]PublicVideoMetadata, privateSources *[]privateVideoSource, status fxStatus) {
+func fillPublicMedia(createdAt *string, images *[]PublicImage, hasVideo *bool, publicVideo **PublicVideo, publicVideos *[]PublicVideoMetadata, privateSources *[]privateVideoSource, status fxStatus, hosts xmedia.Hosts) {
 	for _, photo := range status.Media.Photos {
 		if u := safeHTTPSURL(photo.URL); u != "" {
 			*images = append(*images, PublicImage{URL: u, Width: positive(photo.Width), Height: positive(photo.Height), Alt: photo.AltText})
@@ -301,7 +303,7 @@ func fillPublicMedia(createdAt *string, images *[]PublicImage, hasVideo *bool, p
 	}
 	if len(status.Media.Videos) > 0 {
 		*hasVideo = true
-		*privateSources = selectVideoSources(status.Media.Videos)
+		*privateSources = selectVideoSources(status.Media.Videos, hosts)
 		for _, video := range status.Media.Videos {
 			*publicVideos = append(*publicVideos, PublicVideoMetadata{Provider: "x", PosterURL: safeHTTPSURL(video.ThumbnailURL), DurationMS: int64(math.Round(video.Duration * 1000))})
 		}

@@ -32,7 +32,7 @@ func newRouteEnv(t *testing.T, config map[string]any) routeEnv {
 	// 始めと終わりに戻す (-shuffle で順序が変わっても、ほかのテストに効かない)。
 	resetSharedFeedFallback()
 	t.Cleanup(resetSharedFeedFallback)
-	h := plugintest.New(t).WithName("x-mirror").WithDB(db).WithAPI(api).WithHTTPClient(x.client()).WithConfig(config)
+	h := plugintest.New(t).WithName("x-mirror").WithDB(db).WithAPI(api).WithHTTPClient(x.client()).WithConfig(withTestHosts(config))
 	e := routeEnv{routes: h.Routes(Plugin), store: newStore(db), x: x, api: api, h: h}
 	// テストでよく使うアカウントは、ハンドルとIDの対応を知っている状態から始める
 	// (外への取得を止めた設定でも購読できるように)。対応を引くこと自体は、これら以外の
@@ -187,12 +187,12 @@ func seedTimeline(t *testing.T, e routeEnv) {
 	approvedAccount(t, e.store, "bob", nil, "u2")
 	root := testPost("bob", "900", now.Add(-time.Hour))
 	quoted := testPost("carol", "800", now.Add(-2*time.Hour))
-	quoted.Photos = []photo{{URL: "https://pbs.twimg.com/media/q.jpg"}}
+	quoted.Photos = []photo{{URL: "https://media.example/media/q.jpg"}}
 	reply := testPost("alice", "1001", now)
 	reply.ReplyToID, reply.ReplyToHandle, reply.QuoteID = "900", "bob", "800"
-	reply.Photos = []photo{{URL: "https://pbs.twimg.com/media/a.jpg"}}
+	reply.Photos = []photo{{URL: "https://media.example/media/a.jpg"}}
 	reply.HasVideo = true
-	reply.Videos = []video{{Thumb: "https://pbs.twimg.com/media/v.jpg", Source: "https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/v.mp4", DurationMS: 12300}}
+	reply.Videos = []video{{Thumb: "https://media.example/media/v.jpg", Source: "https://video.example/ext_tw_video/1/pu/vid/720x1280/v.mp4", DurationMS: 12300}}
 	for _, p := range []struct {
 		handle string
 		post   post
@@ -414,12 +414,12 @@ func TestMediaProxyServesOnlyStoredImages(t *testing.T) {
 	if _, err := get("1001", "thumb", "0"); err != nil {
 		t.Fatal(err)
 	}
-	if want := smallImage(stored.Post.Photos[0].URL); e.x.count(want) != 1 || !strings.Contains(want, "name=small") {
+	if want := smallImage(stored.Post.Photos[0].URL, testHosts); e.x.count(want) != 1 || !strings.Contains(want, "name=small") {
 		t.Fatalf("thumb requested %v, want %s", e.x.requests, want)
 	}
 	_, err = get("1001", "thumb", "1")
 	wantStatus(t, err, http.StatusNotFound)
-	e.x.status["https://pbs.twimg.com/media/v.jpg"] = http.StatusNotFound
+	e.x.status["https://media.example/media/v.jpg"] = http.StatusNotFound
 	_, err = get("1001", "video", "0")
 	wantStatus(t, err, http.StatusBadGateway)
 
@@ -433,7 +433,7 @@ func TestMediaProxyServesOnlyStoredImages(t *testing.T) {
 }
 
 // 動画は、fxtwitter-preview が nativeProxy のときだけ中継する (#95)。中継先は保存した
-// ときに選んだ video.twimg.com の MP4 で、画面には URL を出さず、中継できるかだけを返す。
+// ときに選んだ video.example の MP4 で、画面には URL を出さず、中継できるかだけを返す。
 func TestVideoRelayFollowsTheLendersPlaybackMode(t *testing.T) {
 	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
 	seedTimeline(t, e)
@@ -477,7 +477,7 @@ func TestVideoRelayFollowsTheLendersPlaybackMode(t *testing.T) {
 	if n := relaysRunning(); n != 0 {
 		t.Fatalf("relays running after the request = %d", n)
 	}
-	if e2.x.count("https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/v.mp4") != 1 {
+	if e2.x.count("https://video.example/ext_tw_video/1/pu/vid/720x1280/v.mp4") != 1 {
 		t.Fatalf("requests = %v", e2.x.requests)
 	}
 	// 再生方式はしばらく覚えておく (呼ぶたびに fxtwitter-preview へ聞かない)。
@@ -499,13 +499,13 @@ func TestVideoRelayFollowsTheLendersPlaybackMode(t *testing.T) {
 	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u1", Params: map[string]string{"postId": "x"}})
 	wantStatus(t, err, http.StatusBadRequest)
 	// 動画でない応答は返さない。
-	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET payload = jsonb_set(payload, '{videos,0,source}', '"https://video.twimg.com/html/v.mp4"') WHERE post_id = '1001'`); err != nil {
+	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET payload = jsonb_set(payload, '{videos,0,source}', '"https://video.example/html/v.mp4"') WHERE post_id = '1001'`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u2", Params: map[string]string{"postId": "1001"}})
 	wantStatus(t, err, http.StatusBadGateway)
 	// MP4 でない中身も返さない。断ったときは枠を放す。
-	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET payload = jsonb_set(payload, '{videos,0,source}', '"https://video.twimg.com/junk/v.mp4"') WHERE post_id = '1001'`); err != nil {
+	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET payload = jsonb_set(payload, '{videos,0,source}', '"https://video.example/junk/v.mp4"') WHERE post_id = '1001'`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u4", Params: map[string]string{"postId": "1001"}})
@@ -514,7 +514,7 @@ func TestVideoRelayFollowsTheLendersPlaybackMode(t *testing.T) {
 		t.Fatalf("relays running after a refused video = %d", n)
 	}
 	// 非表示のポストはモデレーターにだけ。
-	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET state = 'hidden', payload = jsonb_set(payload, '{videos,0,source}', '"https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/v.mp4"') WHERE post_id = '1001'`); err != nil {
+	if _, err := e2.store.db.ExecContext(context.Background(), `UPDATE xm_post SET state = 'hidden', payload = jsonb_set(payload, '{videos,0,source}', '"https://video.example/ext_tw_video/1/pu/vid/720x1280/v.mp4"') WHERE post_id = '1001'`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = e2.do(t, "GET /video/:postId", plugintest.Request{UserID: "u3", Params: map[string]string{"postId": "1001"}})
@@ -606,12 +606,12 @@ func TestLoadConfigValidation(t *testing.T) {
 		"too many per poll": {"newPostsPerPoll": 51},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := loadConfig(plugintest.New(t).WithConfig(raw).Context()); err == nil {
+			if _, err := loadConfig(plugintest.New(t).WithConfig(withTestHosts(raw)).Context()); err == nil {
 				t.Fatalf("%v was accepted", raw)
 			}
 		})
 	}
-	cfg, err := loadConfig(plugintest.New(t).WithConfig(map[string]any{}).Context())
+	cfg, err := loadConfig(plugintest.New(t).WithConfig(withTestHosts(map[string]any{})).Context())
 	if err != nil || cfg.ExternalFetchEnabled || cfg.FeedURLTemplate != defaultFeedURLTemplate || cfg.Lender != "fxtwitter-preview" {
 		t.Fatalf("defaults = %+v, %v", cfg, err)
 	}
@@ -619,7 +619,7 @@ func TestLoadConfigValidation(t *testing.T) {
 
 func TestPollJobIsScheduled(t *testing.T) {
 	db := migratedDB(t)
-	h := plugintest.New(t).WithName("x-mirror").WithDB(db).WithAPI(&fakeAPI{grants: -1}).WithConfig(map[string]any{})
+	h := plugintest.New(t).WithName("x-mirror").WithDB(db).WithAPI(&fakeAPI{grants: -1}).WithConfig(withTestHosts(map[string]any{}))
 	if err := h.Jobs(Plugin).Run(t, "poll", "null"); err != nil {
 		t.Fatal(err)
 	}
@@ -813,19 +813,19 @@ func TestShowTellsAPauseFromAMissingPost(t *testing.T) {
 
 func TestSmallImageKeepsTheImageAndAsksForTheSmallSize(t *testing.T) {
 	for raw, want := range map[string]string{
-		"https://pbs.twimg.com/media/a.jpg":                  "https://pbs.twimg.com/media/a.jpg?name=small",
-		"https://pbs.twimg.com/media/a.jpg?name=orig":        "https://pbs.twimg.com/media/a.jpg?name=small",
-		"https://pbs.twimg.com/media/a?format=png&name=orig": "https://pbs.twimg.com/media/a?format=png&name=small",
+		"https://media.example/media/a.jpg":                  "https://media.example/media/a.jpg?name=small",
+		"https://media.example/media/a.jpg?name=orig":        "https://media.example/media/a.jpg?name=small",
+		"https://media.example/media/a?format=png&name=orig": "https://media.example/media/a?format=png&name=small",
 		"https://evil.example/a.jpg?name=orig":               "",
-		"https://pbs.twimg.com/media/a b.jpg":                "",
+		"https://media.example/media/a b.jpg":                "",
 	} {
-		if got := smallImage(raw); got != want {
-			t.Errorf("smallImage(%q) = %q, want %q", raw, got, want)
+		if got := smallImage(raw, testHosts); got != want {
+			t.Errorf("smallImage(%q, testHosts) = %q, want %q", raw, got, want)
 		}
 	}
 	// 応答では一覧用の経路を足すが、保存する中身には持たない。
 	p := testPost("alice", "78", time.Now())
-	p.Photos = []photo{{URL: "https://pbs.twimg.com/media/a.jpg"}}
+	p.Photos = []photo{{URL: "https://media.example/media/a.jpg"}}
 	got := publicPost(p, "visible")
 	if got.Photos[0].Thumb != "/api/plugin/x-mirror/media/78/thumb/0" || got.Photos[0].URL != "/api/plugin/x-mirror/media/78/photo/0" || p.Photos[0].Thumb != "" {
 		t.Fatalf("photos = %+v (stored %+v)", got.Photos, p.Photos)
@@ -899,9 +899,9 @@ func videosOpt(n int) statusOpt {
 	return func(m map[string]any) {
 		var vs []any
 		for i := 1; i <= n; i++ {
-			src := fmt.Sprintf("https://video.twimg.com/ext_tw_video/%d/pu/vid/720x1280/v.mp4", i)
+			src := fmt.Sprintf("https://video.example/ext_tw_video/%d/pu/vid/720x1280/v.mp4", i)
 			vs = append(vs, map[string]any{
-				"url": src, "thumbnail_url": fmt.Sprintf("https://pbs.twimg.com/thumb%d.jpg", i), "duration": float64(i) + 0.5,
+				"url": src, "thumbnail_url": fmt.Sprintf("https://media.example/thumb%d.jpg", i), "duration": float64(i) + 0.5,
 				"formats": []any{map[string]any{"url": src, "container": "mp4", "codec": "h264", "bitrate": 832000}},
 			})
 		}
@@ -919,7 +919,7 @@ func TestVideosAreAllKeptAndStalePostsAreRefetched(t *testing.T) {
 	// 3001: 1本だけを古い形で持つ行。Xでは2本ある。3002: 古い行で、Xから消えた。
 	old := testPost("alice", "3001", now)
 	old.MediaVersion = 0
-	old.HasVideo, old.VideoThumb = true, "https://pbs.twimg.com/thumb1.jpg"
+	old.HasVideo, old.VideoThumb = true, "https://media.example/thumb1.jpg"
 	gone := testPost("alice", "3002", now)
 	gone.MediaVersion = 0
 	for _, p := range []post{old, gone} {
@@ -971,7 +971,7 @@ func TestVideosAreAllKeptAndStalePostsAreRefetched(t *testing.T) {
 	if blob, err := video("u1", "3001", "1"); err != nil || string(blob.(plugin.Blob).Body) != testMP4 {
 		t.Fatalf("second video = %v, %v", blob, err)
 	}
-	if e.x.count("https://video.twimg.com/ext_tw_video/2/") != 1 {
+	if e.x.count("https://video.example/ext_tw_video/2/") != 1 {
 		t.Fatalf("requests = %v", e.x.requests)
 	}
 	_, err := video("u2", "3001", "x")

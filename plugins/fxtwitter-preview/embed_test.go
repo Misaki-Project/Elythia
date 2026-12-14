@@ -42,7 +42,7 @@ func TestBuildEmbedURLContainsOnlyValidatedCapabilityData(t *testing.T) {
 func TestResolveEmbedRequiresMatchingUnexpiredCacheToken(t *testing.T) {
 	s, now := testStore(t)
 	l, _ := s.AcquireFetch(context.Background(), "1234567890", "u1", now)
-	post := PublicPost{ID: l.PostID, Text: "video", Author: PublicAuthor{Name: "A", ScreenName: "a"}, HasVideo: true, Video: &PublicVideo{Provider: "x", PosterURL: "https://pbs.twimg.com/p.jpg"}}
+	post := PublicPost{ID: l.PostID, Text: "video", Author: PublicAuthor{Name: "A", ScreenName: "a"}, HasVideo: true, Video: &PublicVideo{Provider: "x", PosterURL: "https://media.example/p.jpg"}}
 	if _, err := s.CompleteReady(context.Background(), *l, post, now); err != nil {
 		t.Fatal(err)
 	}
@@ -66,10 +66,10 @@ func TestResolveEmbedTargetUsesCachedMainAndQuoteProviderMetadata(t *testing.T) 
 	l, _ := s.AcquireFetch(context.Background(), "1234567890", "u1", now)
 	post := PublicPost{
 		ID: "1234567890", Text: "videos", Author: PublicAuthor{Name: "A", ScreenName: "a"}, HasVideo: true,
-		Video: &PublicVideo{Provider: "x", PosterURL: "https://pbs.twimg.com/main.jpg"},
+		Video: &PublicVideo{Provider: "x", PosterURL: "https://media.example/main.jpg"},
 		Quote: &PublicQuotedPost{
 			ID: "2234567890", Text: "quote", Author: PublicAuthor{Name: "Q", ScreenName: "q"}, HasVideo: true,
-			Video: &PublicVideo{Provider: "x", PosterURL: "https://pbs.twimg.com/quote.jpg"},
+			Video: &PublicVideo{Provider: "x", PosterURL: "https://media.example/quote.jpg"},
 		},
 	}
 	if _, err := s.CompleteReady(context.Background(), *l, post, now); err != nil {
@@ -101,7 +101,7 @@ func TestStoreDoesNotIssueEmbedCapabilityForUnknownExternalVideo(t *testing.T) {
 	l, _ := s.AcquireFetch(context.Background(), "1234567890", "u1", now)
 	post := PublicPost{
 		ID: "1234567890", Text: "external", Author: PublicAuthor{Name: "A", ScreenName: "a"}, HasVideo: true,
-		Video: &PublicVideo{Provider: "external", PosterURL: "https://pbs.twimg.com/card.jpg"},
+		Video: &PublicVideo{Provider: "external", PosterURL: "https://media.example/card.jpg"},
 	}
 	if _, err := s.CompleteReady(context.Background(), *l, post, now); err != nil {
 		t.Fatal(err)

@@ -17,7 +17,7 @@ Fx への送信は固定 `https://api.fxtwitter.com/2/status/{numeric-id}` の�
 
 `externalFetchEnabled: false` は preview の外部 job 起動、queued fetch job、既存 cache descriptor の画像 proxy、embed capability の利用を止めます。capabilities と権限のある管理 read は利用できます。
 
-画像・avatar・poster は認証済み same-origin route で毎回 note ACL を検証します。外部画像は正確な HTTPS `pbs.twimg.com` のみを許可します。response は `Cache-Control: private, no-store` とし、viewer の権限変更後に browser/shared cache から認証を迂回して再利用できない契約です。frontend は認証付き Blob 取得と活動状態の gate、abort・URL 解放を行います。
+画像・avatar・poster は認証済み same-origin route で毎回 note ACL を検証します。外部画像は、設定ファイルの `mediaImageHost` に書いたホストの HTTPS のみを許可します (下の「Xのメディアのホスト」)。response は `Cache-Control: private, no-store` とし、viewer の権限変更後に browser/shared cache から認証を迂回して再利用できない契約です。frontend は認証付き Blob 取得と活動状態の gate、abort・URL 解放を行います。
 
 ## 本文
 
@@ -49,6 +49,23 @@ x-mirror のように FxTwitter から取る別のプラグインへ、global �
 
 管理画面 (`/admin/plugin/fxtwitter-preview`) の「今の1時間の取得」に、サーバー全体の使用数と上限、借り手ごとに貸した数、停止中ならいつまでとどのプラグインの報告かを出します (`/admin/status` の `usage`)。
 
+## Xのメディアのホスト
+
+Xの画像と動画のホスト名は、ソースに持たず、設定ファイルの `mediaImageHost` と `mediaVideoHost` に書きます (ホスト名だけで、スキーム・ポート・パスは付けません)。`externalFetchEnabled` が true なのにどちらかが無いと、起動の時点で設定の誤りとして止まります。2026年12月時点のXでは、次のとおりです。
+
+```yaml
+plugins:
+  fxtwitter-preview:
+    mediaImageHost: pbs.twimg.com
+    mediaVideoHost: video.twimg.com
+```
+
+画像・avatar・poster の取得と、動画の中継は、このホストの HTTPS だけを許可します。x-mirror にも同じ名前の設定があり、それぞれに書きます。
+
+## Xのメディアの取得の経由先
+
+設定ファイルの `mediaProxy` に proxy のアドレス (`http://` `https://` `socks5://` `socks5h://`) を書くと、画像と動画のホスト (`mediaImageHost` と `mediaVideoHost`) からの取得だけを、そのproxyを経由させます (例: `http://100.64.0.10:3128`)。Tailscaleのアドレスや MagicDNS の名前も使えます。空 (既定) なら直接取りに行きます。proxyにつながらないときは直接には取りに行かず、取得の失敗として扱います。YouTube のサムネイルなど X 以外の取得と、FxTwitter への取得は、これまでどおり本体の client で行います。x-mirror にも同じ名前の設定があり、それぞれに書きます。
+
 ## 監査と migration
 
 管理者・moderator 用の `audit_body_snapshot` は公開 cache と別です。既存 `body` は URL 展開、HTML entity decode、media facet 除去後の **normalized text** であり、Fx JSON や exact raw_text ではありません。新旧の全 audit DTO に `bodyFormat: normalized_text_v1` を明示し、body の再書き込み・raw retention の追加はしません。公開 DTO はこのラベルと監査本文を含みません。
@@ -61,7 +78,7 @@ migration 7 は、429 を受けたときの全体の停止を覚える `fetch_pa
 
 ## クリック発行の完全投稿 embed
 
-`nativeProxy` では main/quote の各 X video に poster と個別の再生操作を表示し、選んだ1件だけを認証済み same-origin `GET /media/video/:postId/:target/:index` から Blob として読み込みます。各要求で login、checked role policy、note ACL と正確な status link、cache token/expiry、現在の target/index descriptor を取得前後に再検証します。upstream は固定 `video.twimg.com` HTTPS host、redirectなし、MP4 MIME/FTYP検証、32 MiB上限です。応答は `private, no-store` で、write deadline は2分です。raw video CDN URL は public DTO に含めません。
+`nativeProxy` では main/quote の各 X video に poster と個別の再生操作を表示し、選んだ1件だけを認証済み same-origin `GET /media/video/:postId/:target/:index` から Blob として読み込みます。各要求で login、checked role policy、note ACL と正確な status link、cache token/expiry、現在の target/index descriptor を取得前後に再検証します。upstream は `mediaVideoHost` に書いた HTTPS host、redirectなし、MP4 MIME/FTYP検証、32 MiB上限です。応答は `private, no-store` で、write deadline は2分です。raw video CDN URL は public DTO に含めません。
 
 `officialEmbed` はクリック後の認証済み `POST /embed/shell` で完全投稿の `https://platform.twitter.com/embed/index.html` URL を発行します。post ID、cache-bound token、有効期限、引用 target、theme/lang、per-click nonce を検証し、note ACL を再確認します。`linkOnly` は embed と native playback capability を公開しません。元の `Tweet.html` 動画専用 presentation は使いません。
 

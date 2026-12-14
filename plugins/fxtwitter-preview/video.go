@@ -22,6 +22,8 @@ import (
 
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxvideo"
 	"github.com/elythia-network/elythia/plugin"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
 const (
@@ -53,20 +55,20 @@ type cachedVideoPost struct {
 	VideoSources        privateVideoSources `json:"_fxVideoSources"`
 }
 
-func selectVideoSources(videos []fxVideo) []privateVideoSource {
+func selectVideoSources(videos []fxVideo, hosts xmedia.Hosts) []privateVideoSource {
 	sources := make([]privateVideoSource, len(videos))
 	for i, video := range videos {
-		sources[i] = selectVideoSource(video)
+		sources[i] = selectVideoSource(video, hosts)
 	}
 	return sources
 }
 
-func selectVideoSource(video fxVideo) privateVideoSource {
-	return privateVideoSource{URL: fxvideo.Source(video)}
+func selectVideoSource(video fxVideo, hosts xmedia.Hosts) privateVideoSource {
+	return privateVideoSource{URL: fxvideo.Source(video, hosts)}
 }
 
-func safeNativeVideoURL(raw string) (*url.URL, bool) {
-	return fxvideo.SafeURL(raw)
+func safeNativeVideoURL(raw string, hosts xmedia.Hosts) (*url.URL, bool) {
+	return fxvideo.SafeURL(raw, hosts)
 }
 
 func marshalCachedPostPayload(post PublicPost, nativeProxy bool) ([]byte, error) {
@@ -173,15 +175,15 @@ func (s *store) ResolveNativeVideoSource(ctx context.Context, postID, token, tar
 	if index >= len(source) || source[index].URL == "" || !publicAvailable {
 		return "", errors.New("video source unavailable")
 	}
-	u, ok := safeNativeVideoURL(source[index].URL)
+	u, ok := safeNativeVideoURL(source[index].URL, s.cfg.Media)
 	if !ok {
 		return "", errors.New("video source unavailable")
 	}
 	return u.String(), nil
 }
 
-func fetchVideoWithAdmission(ctx context.Context, base *http.Client, rawURL string, maxBytes int, admission *mediaAdmission) (plugin.Blob, func(), error) {
-	u, ok := safeNativeVideoURL(rawURL)
+func fetchVideoWithAdmission(ctx context.Context, base *http.Client, hosts xmedia.Hosts, rawURL string, maxBytes int, admission *mediaAdmission) (plugin.Blob, func(), error) {
+	u, ok := safeNativeVideoURL(rawURL, hosts)
 	if !ok || maxBytes < 12 || maxBytes > nativeVideoMaxBytes {
 		return plugin.Blob{}, nil, errors.New("video source is not allowlisted")
 	}
@@ -286,7 +288,7 @@ var processNativeVideoRequestGate = newMediaRequestGate(8, 0, 0, (64<<20)+2)
 var processNativeVideoLimiter = newVideoProxyLimiter(nativeVideoUserPerMinute, nativeVideoGlobalPerMinute)
 var errNativeVideoTooLarge = errors.New("video response exceeds the 32 MiB playback limit")
 
-// mediaSourceError は、video.twimg.com / pbs.twimg.com から動画や画像を取れなかった原因を表す
+// mediaSourceError は、動画と画像のホストから動画や画像を取れなかった原因を表す
 // (#57、#62)。利用者に見せる文言と、再試行しても直らないかどうかを、原因ごとに分けるために使う。
 type mediaSourceError struct {
 	Reason string // dmca / forbidden / gone / timeout / failed
