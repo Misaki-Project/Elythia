@@ -985,6 +985,14 @@ export function collectPages(plugins: PluginDefinition[], admin: boolean): PageR
 	return out;
 }
 
+/**
+ * Whether a page path takes a parameter (`/user/:handle` など)。引数のある
+ * ページはそのまま開けないので、メニューや一覧のリンクにしない。
+ */
+export function hasRouteParam(path: string): boolean {
+	return path.split('/').some(seg => seg.startsWith(':'));
+}
+
 /** 公開ページのうち、明示的に「見つける」へ追加したものだけを返す。 */
 export function collectExplorePages(plugins: PluginDefinition[]): PageRegistration[] {
 	return collectPages(plugins, false).filter(page => page.explore && page.navTitle);
