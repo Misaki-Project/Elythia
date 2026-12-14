@@ -125,6 +125,21 @@ func TestCheckedRolePolicyFakesProjectKeysAndPropagateErrors(t *testing.T) {
 	require.ErrorIs(t, err, lookupErr)
 }
 
+func TestTranslatorFake(t *testing.T) {
+	ctx := context.Background()
+	tc, ok := plugintest.New(t).Context().(plugin.TranslatorContext)
+	require.True(t, ok)
+	_, err := tc.Translate(ctx, "hello", "ja")
+	require.ErrorIs(t, err, plugin.ErrTranslatorUnavailable)
+
+	tc = plugintest.New(t).WithTranslator(func(_ context.Context, text, lang string) (plugin.Translation, error) {
+		return plugin.Translation{SourceLang: "EN", Text: lang + ":" + text}, nil
+	}).Context().(plugin.TranslatorContext)
+	got, err := tc.Translate(ctx, "hello", "ja")
+	require.NoError(t, err)
+	assert.Equal(t, plugin.Translation{SourceLang: "EN", Text: "ja:hello"}, got)
+}
+
 // Body 未指定でも Bind が壊れないこと (空 body を明示しないテストが書ける)。
 func TestCall_EmptyBodyIsUsable(t *testing.T) {
 	h := plugintest.New(t).Routes(samplePlugin)

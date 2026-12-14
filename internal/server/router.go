@@ -1854,7 +1854,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 管理画面でキーを入れても外しても、プロセスか世代を作り直すまで変わら
 	// なかった。metaRepo はキャッシュだが、`internal:metaUpdated` で全プロセスの
 	// 分が捨てられる。
-	notesHandler.SetTranslator(coretranslate.NewMetaDeepL(func() (string, bool, error) {
+	translator := coretranslate.NewMetaDeepL(func() (string, bool, error) {
 		m, err := metaRepo.Fetch()
 		if err != nil {
 			return "", false, err
@@ -1863,7 +1863,10 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 			return "", false, nil
 		}
 		return *m.DeeplAuthKey, m.DeeplIsPro, nil
-	}, s.outboundClient(safehttp.PurposeOther, 10*time.Second)))
+	}, s.outboundClient(safehttp.PurposeOther, 10*time.Second))
+	notesHandler.SetTranslator(translator)
+	// プラグインも同じ翻訳器を使う (plugin.TranslatorContext)。
+	s.pluginTranslator = translator
 	// Notes extra endpoints (Phase 6)
 	notesHandler.SetFavoriteRepo(noteFavoriteRepo)
 	notesHandler.SetAchievementGranter(achievementService)

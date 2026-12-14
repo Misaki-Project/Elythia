@@ -75,6 +75,7 @@ plugin/plugintest: func (*Harness) WithHTTPClient(*http.Client) *Harness
 plugin/plugintest: func (*Harness) WithName(string) *Harness
 plugin/plugintest: func (*Harness) WithPeers(...string) *Harness
 plugin/plugintest: func (*Harness) WithSecrets(map[string]string) *Harness
+plugin/plugintest: func (*Harness) WithTranslator(func(ctx context.Context, text, targetLang string) (plugin.Translation, error)) *Harness
 plugin/plugintest: func (*Harness) WithoutSecretKey() *Harness
 plugin/plugintest: func (*JobSet) Run(*testing.T, string, string) error
 plugin/plugintest: func (Handlers) Call(*testing.T, string, Request) (any, error)
@@ -184,6 +185,8 @@ plugin:   field SecretSpec.Description string
 plugin:   field SecretSpec.Name string
 plugin:   field StatusError.Message string
 plugin:   field StatusError.Status int
+plugin:   field Translation.SourceLang string
+plugin:   field Translation.Text string
 plugin:   method API.Anonymous() Caller
 plugin:   method API.AsUser(string) Caller
 plugin:   method AbuseReports.Handle(AbuseReportHandler)
@@ -234,6 +237,7 @@ plugin:   method Secrets.Get(context.Context, string) (string, error)
 plugin:   method Secrets.Set(context.Context, string, string) error
 plugin:   method Storage.DB() *sql.DB
 plugin:   method Storage.Migrate(context.Context, []Migration) error
+plugin:   method TranslatorContext.Translate(context.Context, string, string) (Translation, error)
 plugin: const APIVersion
 plugin: const AbuseReportCreated
 plugin: const AbuseReportResolved
@@ -332,6 +336,8 @@ plugin: type SecretSpec struct
 plugin: type Secrets interface
 plugin: type StatusError struct
 plugin: type Storage interface
+plugin: type Translation struct
+plugin: type TranslatorContext interface
 plugin: var ErrAccountNotFound
 plugin: var ErrAccountSuspended
 plugin: var ErrBadNoteOption
@@ -342,4 +348,5 @@ plugin: var ErrNoRetry
 plugin: var ErrSecretNotSet
 plugin: var ErrSecretUnreadable
 plugin: var ErrSecretsUnavailable
+plugin: var ErrTranslatorUnavailable
 plugin: var ErrUsernameUnavailable
