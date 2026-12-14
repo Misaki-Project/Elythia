@@ -80,6 +80,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 							<span><b>{{ formatCount(p.followers) }}</b> フォロワー</span>
 							<span><b>{{ formatCount(p.statuses) }}</b> ポスト</span>
 						</div>
+						<!-- このサーバーで購読している人の数(承認済みのアカウントだけ)。0人のときは出さない。 -->
+						<div v-if="(data.subscriberCount ?? 0) > 0" :class="$style.counts" data-testid="x-profile-subscribers">
+							<span><b>{{ formatCount(data.subscriberCount ?? 0) }}</b> 人がこのサーバーで購読中</span>
+						</div>
 						<div v-if="isModerator && data.blocked" :class="$style.notice" data-testid="x-profile-blocked-mod">
 							<i class="ti ti-shield"></i> 取得を止めています(<MkTime :time="data.blocked.blockedAt"/>)<template v-if="data.blocked.reason">。理由: {{ data.blocked.reason }}</template>
 						</div>
@@ -121,8 +125,9 @@ import { computed, ref, watch } from 'vue';
 import XMedia from './XMedia.vue';
 import XNote from './XNote.vue';
 import { XMirrorApiError, api, deniedByRole, linkParts, formatCount, viewer } from './api.js';
+import { adminAccountPath, blockAccount, unblockAccount } from './moderation.js';
 import type { Block, Subscription, XPost, XProfile } from './api.js';
-import { MkLoading, MkPullToRefresh, MkTime, PageWithHeader, alert, confirm, definePage, form, popupMenu, timelinePreferences } from '@/plugin-api.js';
+import { MkLoading, MkPullToRefresh, MkTime, PageWithHeader, alert, definePage, popupMenu, timelinePreferences } from '@/plugin-api.js';
 import type { MenuItem } from '@/plugin-api.js';
 
 const props = defineProps<{ handle: string }>();
@@ -138,6 +143,7 @@ type ProfileResponse = {
 	stale?: boolean;
 	poll?: { failing: boolean; lastPolledAt?: string };
 	subscription?: Subscription;
+	subscriberCount?: number;
 };
 type Feed = 'posts' | 'replies' | 'media';
 
@@ -228,6 +234,7 @@ function openMenu(ev: MouseEvent): void {
 	items.push({ type: 'a', text: 'Xで開く', icon: 'ti ti-external-link', href: d.url, target: '_blank' });
 	if (isModerator.value) {
 		items.push({ type: 'divider' });
+		if (d.xUserId != null) items.push({ type: 'link', text: 'モデレーション', icon: 'ti ti-shield', to: adminAccountPath(d.xUserId) });
 		items.push(d.blocked
 			? { text: '取得を再開する', icon: 'ti ti-player-play', action: () => { void unblock(); } }
 			: { text: '取得を止める', icon: 'ti ti-ban', danger: true, action: () => { void block(); } });
@@ -251,37 +258,25 @@ async function showAbout(): Promise<void> {
 	await alert({ type: 'info', title: 'このアカウントについて', text: lines.join('\n') });
 }
 
-async function moderate(endpoint: string, params: Record<string, unknown>): Promise<void> {
+async function reloadAfterModeration(): Promise<void> {
 	if (data.value == null) return;
 	busy.value = true;
 	try {
-		await api(endpoint, params);
 		await loadProfile(data.value.handle);
 		posts.value = null;
 		await loadPosts(data.value.handle, feed.value);
-	} catch {
-		void alert({ type: 'error', text: '変更できませんでした' });
 	} finally {
 		busy.value = false;
 	}
 }
 
-// モデレーターだけ。止めると、投稿もプロフィールも取りに行かず、表示もしない。
-// 理由と削除の有無は、本体のフォームのダイアログで聞く (#94)。
+// モデレーターだけ。聞き方はアカウントのモデレーションの画面と同じ。
 async function block(): Promise<void> {
-	const answers = await form(`@${props.handle} の取得を止める`, {
-		reason: { type: 'string', label: '理由(モデレーターにだけ表示)', description: '権利者からの申し立てなどで、このアカウントの投稿とプロフィールを取得・表示しないようにします。' },
-		purge: { type: 'boolean', label: '保存済みのポストとプロフィールも削除する', description: 'オンにすると戻せません。オフなら非表示にするだけで、再開すると元に戻ります。', default: false },
-	});
-	if (answers == null) return;
-	if (answers.purge && !await confirm({ type: 'warning', title: '保存済みのポストとプロフィールを削除します', text: '削除したものは、取得を再開しても戻りません。', okText: '止めて削除する' })) return;
-	await moderate('admin/blocks/add', { handle: props.handle, reason: answers.reason.trim().slice(0, 500), purge: answers.purge });
+	if (await blockAccount(props.handle)) await reloadAfterModeration();
 }
 
 async function unblock(): Promise<void> {
-	if (!await confirm({ title: `@${props.handle} の取得を再開する`, text: '止めたときに非表示にしたポストも、表示に戻ります(削除したものは戻りません)。', okText: '再開する' })) return;
-	const b = data.value?.blocked;
-	await moderate('admin/blocks/remove', b?.xUserId != null ? { xUserId: b.xUserId } : { handle: props.handle });
+	if (await unblockAccount(props.handle, data.value?.blocked)) await reloadAfterModeration();
 }
 
 // --- 3つの一覧 ---
