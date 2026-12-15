@@ -123,6 +123,15 @@ export const MkPullToRefresh = defineAsyncComponent(() => import('@/components/M
  * props: { translating: boolean; translation: { sourceLang: string; text: string } | null }
  */
 export const MkTranslation = defineAsyncComponent(() => import('@/components/MkTranslation.vue'));
+/**
+ * A time series chart drawn like the host's admin charts (#138)。本体の管理画面の
+ * グラフと同じ Chart.js の設定 (テーマ、ツールチップ、縦線、凡例) で描く。
+ * props: { times; series: PluginChartSeries[]; unit: 'minute' | 'hour' | 'day';
+ * type?: 'bar' | 'line'; stacked?; yMax?; ySuffix?; legend?; height? }
+ * 凡例やツールチップに出る系列の名前は、プラグインが訳した文字列を渡す。
+ */
+export const MkPluginChart = defineAsyncComponent(() => import('@/components/MkPluginChart.vue'));
+export type { PluginChartSeries, PluginChartType, PluginChartUnit } from '@/utility/plugin-chart.js';
 
 /**
  * Whether the viewer may use the server's translator: 本体のノートのメニューの
