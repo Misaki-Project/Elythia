@@ -132,19 +132,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 		<MkFolder>
 			<template #label>購読中のアカウント</template>
-			<template #suffix>{{ approved.length }}</template>
-			<!-- 行を開くと、そのアカウントの購読者とモデレーションの画面へ移る。 -->
-			<ul :class="$style.list">
-				<li v-for="a in approved" :key="a.xUserId" :class="$style.row" data-testid="x-admin-approved">
-					<div :class="$style.who">
-						<MkA :to="adminAccountPath(a.xUserId)">@{{ a.handle }}</MkA>
-						<span :class="$style.muted">{{ a.subscribers }} 人</span>
-						<span v-if="a.lastError" :class="$style.err">{{ a.lastError }}</span>
-						<span v-if="a.gapDetectedAt" :class="$style.warn">取りこぼしあり</span>
-					</div>
-					<span :class="$style.muted"><MkTime v-if="a.lastPolledAt" :time="a.lastPolledAt"/><template v-else>未取得</template></span>
-				</li>
-			</ul>
+			<template #suffix>{{ approvedTotal ?? '' }}</template>
+			<!-- 一覧は件数が多くなるので、並べ替えとスクロールのできる別のページに置く。 -->
+			<MkA :to="adminAccountsPath" :class="$style.link" data-testid="x-admin-accounts-link">購読中のアカウントの一覧を開く({{ approvedTotal ?? 0 }} 件)</MkA>
 		</MkFolder>
 	</div>
 </div>
@@ -153,7 +143,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { computed, onMounted, ref } from 'vue';
 import { api } from './api.js';
-import { adminAccountPath } from './moderation.js';
+import { adminAccountPath, adminAccountsPath } from './moderation.js';
 import type { Block, Settings } from './api.js';
 import { MkA, MkButton, MkFolder, MkInput, MkSelect, MkSwitch, MkTime } from '@/plugin-api.js';
 
@@ -182,7 +172,7 @@ const saving = ref(false);
 const message = ref<string | null>(null);
 
 const pending = computed(() => accounts.value.filter(a => a.status === 'pending'));
-const approved = computed(() => accounts.value.filter(a => a.status === 'approved'));
+const approvedTotal = ref<number | null>(null);
 
 const blocks = ref<Block[]>([]);
 const blockHandle = ref('');
@@ -191,12 +181,14 @@ const blockPurge = ref(false);
 const blockMessage = ref<string | null>(null);
 
 async function reload(): Promise<void> {
-	const [s, a, b, f] = await Promise.all([
+	const [s, a, b, f, approved] = await Promise.all([
 		api<Settings>('admin/settings'),
-		api<{ accounts: Account[] }>('admin/accounts', { status: '' }),
+		api<{ accounts: Account[] }>('admin/accounts', { status: 'pending' }),
 		api<{ blocks: Block[] }>('admin/blocks'),
 		api<FetchStatus>('admin/fetch-status'),
+		api<{ total: number }>('admin/accounts/approved', { limit: 1 }),
 	]);
+	approvedTotal.value = approved.total;
 	settings.value = s;
 	fetchStatus.value = f;
 	accounts.value = a.accounts;
@@ -352,6 +344,10 @@ onMounted(() => { void reload(); });
 .addTier {
 	margin-top: 4px;
 	font-size: 0.9em;
+	color: var(--MI_THEME-link);
+}
+
+.link {
 	color: var(--MI_THEME-link);
 }
 

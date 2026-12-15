@@ -10,6 +10,7 @@ import ProfilePage from './ProfilePage.vue';
 import SubscriptionsPage from './SubscriptionsPage.vue';
 import AdminPage from './AdminPage.vue';
 import AdminAccountPage from './AdminAccountPage.vue';
+import AdminAccountsPage from './AdminAccountsPage.vue';
 import type { Subscription } from './api.js';
 import { definePlugin } from '@/plugin-api.js';
 
@@ -38,6 +39,7 @@ export default definePlugin({
 		{ path: '/', component: AdminPage, admin: true, navTitle: 'Xの購読', navIcon: 'ti ti-brand-x' },
 		// Xアカウントごとのモデレーションの画面。一覧とプロフィールの「…」から開く。
 		{ path: '/account/:xUserId', component: AdminAccountPage, admin: true },
+		{ path: '/accounts', component: AdminAccountsPage, admin: true },
 	],
 	// ホーム・ローカルなどと並ぶタブと、デッキの専用カラムに出す (#75)。
 	timelines: [{

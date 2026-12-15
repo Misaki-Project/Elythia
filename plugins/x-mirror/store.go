@@ -181,6 +181,74 @@ type accountRow struct {
 	LastPolledAt *time.Time `json:"lastPolledAt,omitempty"`
 	GapDetected  *time.Time `json:"gapDetectedAt,omitempty"`
 	LastError    string     `json:"lastError,omitempty"`
+	// 購読中のアカウントの一覧 (ApprovedAccounts) だけが埋める。
+	ReviewedAt   *time.Time `json:"reviewedAt,omitempty"`
+	Posts        int        `json:"posts,omitempty"`
+	LatestPostAt *time.Time `json:"latestPostAt,omitempty"`
+}
+
+// accountSorts are the orders of the approved accounts. 値は ORDER BY の式で、
+// 利用者の入力をそのまま SQL に入れないよう、ここに無いものは受けない。
+var accountSorts = map[string]string{
+	"subscribers": "subscribers",
+	"lastPolled":  "a.last_polled_at",
+	"error":       "(a.last_error IS NOT NULL AND a.last_error <> '') OR a.gap_detected_at IS NOT NULL",
+	"handle":      "a.handle",
+	"reviewed":    "a.reviewed_at",
+	"posts":       "posts",
+	"latestPost":  "latest_post_at",
+}
+
+// accountsPageMax is the most rows one page of the approved accounts returns.
+const accountsPageMax = 100
+
+// ApprovedAccounts returns one page of the approved accounts and how many there
+// are. 並びが同じ行は x_user_id で決め、ページの境目で行が入れ替わらないようにする。
+// 値の無いもの (未取得、ポストが無い) は、昇順なら先に、降順なら後に出す。
+func (s *store) ApprovedAccounts(ctx context.Context, sort string, desc bool, offset, limit int) ([]accountRow, int, error) {
+	expr, ok := accountSorts[sort]
+	if !ok {
+		return nil, 0, fmt.Errorf("unknown sort %q", sort)
+	}
+	dir, tie := "ASC NULLS FIRST", "ASC"
+	if desc {
+		dir, tie = "DESC NULLS LAST", "DESC"
+	}
+	limit = min(max(limit, 1), accountsPageMax)
+	offset = max(offset, 0)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT a.x_user_id, a.handle, a.status, COALESCE(a.display_name, ''), a.requested_by, sub.subscribers,
+		       a.created_at, a.last_polled_at, a.gap_detected_at, COALESCE(a.last_error, ''), a.reviewed_at,
+		       p.posts, p.latest_post_at, count(*) OVER ()
+		FROM xm_account a
+		CROSS JOIN LATERAL (SELECT count(*) AS subscribers FROM xm_subscription s WHERE s.x_user_id = a.x_user_id) sub
+		CROSS JOIN LATERAL (SELECT count(*) AS posts, max(posted_at) AS latest_post_at FROM xm_post WHERE owner_id = a.x_user_id) p
+		WHERE a.status = 'approved'
+		ORDER BY `+expr+` `+dir+`, a.x_user_id `+tie+`
+		LIMIT $1 OFFSET $2
+	`, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close() //nolint:errcheck // 読み終えたら閉じるだけ
+	out := []accountRow{}
+	total := 0
+	for rows.Next() {
+		var a accountRow
+		if err := rows.Scan(&a.XUserID, &a.Handle, &a.Status, &a.DisplayName, &a.RequestedBy, &a.Subscribers,
+			&a.CreatedAt, &a.LastPolledAt, &a.GapDetected, &a.LastError, &a.ReviewedAt, &a.Posts, &a.LatestPostAt, &total); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(out) == 0 && offset > 0 {
+		// 最後のページより先を頼まれると、窓関数の行が無いので数え直す。
+		err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM xm_account WHERE status = 'approved'`).Scan(&total)
+	}
+	return out, total, err
 }
 
 func (s *store) Accounts(ctx context.Context, status string) ([]accountRow, error) {

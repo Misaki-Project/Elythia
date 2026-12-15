@@ -10,6 +10,8 @@ import { alert, confirm, form } from '@/plugin-api.js';
 // プロフィールの「…」とアカウントのモデレーションの画面で、同じ聞き方をする。
 // 変えたら true(呼び出し元が読み直す)。
 
+export const adminAccountsPath = '/admin/plugin/x-mirror/accounts';
+
 export function adminAccountPath(xUserId: string): string {
 	return `/admin/plugin/x-mirror/account/${encodeURIComponent(xUserId)}`;
 }

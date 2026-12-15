@@ -220,6 +220,7 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/admin/settings", srv.adminSettings)
 	r.POST("/admin/settings/update", srv.adminUpdateSettings)
 	r.POST("/admin/accounts", srv.adminAccounts)
+	r.POST("/admin/accounts/approved", srv.adminApprovedAccounts)
 	r.POST("/admin/account", srv.adminAccount)
 	r.POST("/admin/account/subscribers", srv.adminAccountSubscribers)
 	r.POST("/admin/account/subscribers/remove", srv.adminRemoveSubscriber)
@@ -1268,6 +1269,31 @@ func (srv *server) adminAccounts(req plugin.Request) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"accounts": accounts}, nil
+}
+
+// adminApprovedAccounts returns one page of the approved accounts in the order
+// asked (管理画面の「購読中のアカウント」のページ)。
+func (srv *server) adminApprovedAccounts(req plugin.Request) (any, error) {
+	if err := requireModerator(req); err != nil {
+		return nil, err
+	}
+	body := struct {
+		Sort   string `json:"sort"`
+		Desc   bool   `json:"desc"`
+		Offset int    `json:"offset"`
+		Limit  int    `json:"limit"`
+	}{Sort: "reviewed", Desc: true, Limit: 20}
+	if err := plugin.BindStrict(req, &body); err != nil {
+		return nil, badRequest("invalid request")
+	}
+	if _, ok := accountSorts[body.Sort]; !ok || body.Offset < 0 || body.Limit < 1 || body.Limit > accountsPageMax {
+		return nil, badRequest("invalid request")
+	}
+	accounts, total, err := srv.store.ApprovedAccounts(req.Context(), body.Sort, body.Desc, body.Offset, body.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"accounts": accounts, "total": total}, nil
 }
 
 func (srv *server) adminReview(req plugin.Request) (any, error) {
