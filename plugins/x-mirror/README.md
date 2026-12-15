@@ -31,6 +31,9 @@ plugins:
 | `mediaImageHost` | (なし) | ホスト名 (スキーム・ポート・パスは付けない) | Xの画像のホスト。`externalFetchEnabled` が true のときは必須 |
 | `mediaVideoHost` | (なし) | ホスト名 | Xの動画のホスト。`externalFetchEnabled` が true のときは必須 |
 | `mediaProxy` | (空) | `http://` `https://` `socks5://` `socks5h://` のproxyのアドレス | 画像と動画のホストから取るときに経由するproxy。空なら直接取りに行く |
+| `xApiBearerToken` | (空) | 空白を含まない1つのトークン | X API (v2) のBearer token。空ならX APIは使わない |
+| `xApiMode` | `fallback` | `fallback` / `primary` | X APIを使う順番。`fallback` はFxTwitterで取れないときに、`primary` は先にX APIを使う |
+| `xApiMonthlyReads` | 10000 | 1〜10000000 | X APIで1か月 (UTC) に読むポストとアカウントの数の上限 |
 
 Xの画像と動画のホスト名は、ソースに持たず、設定ファイルに書きます。2026年12月時点のXでは、次のとおりです。
 
@@ -47,7 +50,26 @@ plugins:
 
 `feedPerHour` と `treePerHour` は、管理画面 (`/admin/plugin/x-mirror` の「購読と更新の設定」) でも変えられます。管理画面で値を入れて保存すると、そちらが設定ファイルより優先され、再起動なしで効きます。空にして保存すると、設定ファイルの値に戻ります。
 
-status (ポスト1件) の取得は fxtwitter-preview の枠を借ります。FxTwitterから429を受けたら、どちらのプラグインの取得も止まります。
+status (ポスト1件) の取得は fxtwitter-preview の枠を借ります。FxTwitterから429を受けたら、どちらのプラグインのFxTwitterへの取得も止まります (X APIを設定していれば、その間はX APIで取ります)。
+
+### X API
+
+`xApiBearerToken` を書くと、Xの公式のAPI (X API v2) を取得先の1つとして使えます。書かなければ、これまでどおりFxTwitterだけで取ります。
+
+```yaml
+plugins:
+  x-mirror:
+    xApiBearerToken: "<Bearer token>"
+    xApiMode: fallback      # fallback か primary
+    xApiMonthlyReads: 10000 # 1か月に読むポストとアカウントの数の上限
+```
+
+- `fallback` では、FxTwitterで取れなかったとき (5xx・429・想定外の応答・止まっている・fxtwitter-previewの枠が無い) にX APIで取ります。`primary` では先にX APIを使い、X APIで取れないときにFxTwitterで取ります。どちらも、ポストやアカウントが無い (404) という答えは、もう一方に聞き直しません
+- X APIは読んだ件数で課金されるため、応答に入っていたポストとアカウントの数 (引用先や作者も含む) を月ごとに数え、`xApiMonthlyReads` に達したらその月はX APIを使いません。今月の数は管理画面の「今の1時間の取得」に出ます
+- X APIから429を受けたら `x-rate-limit-reset` の時刻まで、認証や契約の失敗 (401・402・403) なら1時間、5xxや接続の失敗なら5分、X APIを使いません (プロセスごと)
+- このプラグイン自身の1時間の枠 (`feedPerHour` / `treePerHour`) は、どちらで取るときも使います。fxtwitter-previewの枠は、FxTwitterで取るときだけ借ります
+- X APIのタイムラインで読んだポストは10分間覚えておき、同じポストを読み直しません
+- 返信の一覧は、X APIの直近7日の検索 (`conversation_id:`) で取るため、それより古いポストの返信は取れません
 
 FxTwitterの既定のタイムライン (`feed.xml` と `/2/profile/<ユーザー名>/statuses`) は、返信を含むもの (`with_replies=1`) が動いている間も落ちることがあります。既定が5xxや想定外の応答を返したら、返信を含むタイムラインをJSONで取り、他人への返信を除いて使います (誰宛てか分からない返信も除きます)。こちらはポストの中身まで返すので、statusを取りに行かず、fxtwitter-previewの枠も借りません。一度切り替えたら1時間は既定を試さず、過ぎたら既定に戻してみます。プロフィールの「ポスト」のタブも同じです。両方とも取れないときは、既定の方の失敗を記録してログに出し、購読の画面とプロフィールに「いまは取得できていません」と出します。
 

@@ -34,7 +34,21 @@ type config struct {
 	// MediaProxy is the proxy that X's images and videos are fetched through.
 	// nil なら直接取りに行く。
 	MediaProxy *url.URL
+	// XAPI is how the X API is used as a source (xapi.go)。Bearer token が無ければ
+	// 使わず、FxTwitter だけで取る。
+	XAPI xapiConfig
 }
+
+// xapiConfig is the X API part of the configuration.
+type xapiConfig struct {
+	BearerToken  string
+	Mode         string // fallback (FxTwitter が失敗したとき) か primary (先に使う)
+	MonthlyReads int    // 1か月に読むポストとアカウントの数の上限 (UTC の月)
+	Endpoint     string
+}
+
+// enabled reports whether the X API is configured.
+func (c xapiConfig) enabled() bool { return c.BearerToken != "" }
 
 type rawConfig struct {
 	ExternalFetchEnabled  bool   `json:"externalFetchEnabled"`
@@ -49,6 +63,9 @@ type rawConfig struct {
 	MediaProxy            string `json:"mediaProxy"`
 	MediaImageHost        string `json:"mediaImageHost"`
 	MediaVideoHost        string `json:"mediaVideoHost"`
+	XAPIBearerToken       string `json:"xApiBearerToken"`
+	XAPIMode              string `json:"xApiMode"`
+	XAPIMonthlyReads      int    `json:"xApiMonthlyReads"`
 }
 
 const (
@@ -57,6 +74,7 @@ const (
 	conversationEndpoint   = "https://api.fxtwitter.com/2/conversation/"
 	profileEndpoint        = "https://api.fxtwitter.com/2/profile/"
 	lenderPlugin           = "fxtwitter-preview"
+	xapiEndpoint           = "https://api.x.com"
 )
 
 func loadConfig(ctx plugin.Context) (config, error) {
@@ -69,6 +87,8 @@ func loadConfig(ctx plugin.Context) (config, error) {
 		MediaMaxBytes:         10 << 20,
 		PollAccountsPerRun:    5,
 		NewPostsPerPoll:       10,
+		XAPIMode:              "fallback",
+		XAPIMonthlyReads:      10000,
 	}
 	if err := ctx.Config().Unmarshal(&raw); err != nil {
 		return config{}, fmt.Errorf("decode configuration: %w", err)
@@ -88,6 +108,7 @@ func loadConfig(ctx plugin.Context) (config, error) {
 		{"mediaMaxBytes", raw.MediaMaxBytes, 1024, 50 << 20},
 		{"pollAccountsPerRun", raw.PollAccountsPerRun, 1, 100},
 		{"newPostsPerPoll", raw.NewPostsPerPoll, 1, 50},
+		{"xApiMonthlyReads", raw.XAPIMonthlyReads, 1, 10_000_000},
 	}
 	for _, c := range checks {
 		if c.value < c.min || c.value > c.max {
@@ -101,6 +122,13 @@ func loadConfig(ctx plugin.Context) (config, error) {
 	hosts, err := xmedia.ParseHosts(raw.MediaImageHost, raw.MediaVideoHost, raw.ExternalFetchEnabled)
 	if err != nil {
 		return config{}, err
+	}
+	if raw.XAPIMode != "fallback" && raw.XAPIMode != "primary" {
+		return config{}, errors.New("xApiMode must be fallback or primary")
+	}
+	token := strings.TrimSpace(raw.XAPIBearerToken)
+	if strings.ContainsAny(token, " \t\r\n") {
+		return config{}, errors.New("xApiBearerToken must be one token")
 	}
 	return config{
 		ExternalFetchEnabled: raw.ExternalFetchEnabled,
@@ -118,5 +146,6 @@ func loadConfig(ctx plugin.Context) (config, error) {
 		Lender:               lenderPlugin,
 		Media:                hosts,
 		MediaProxy:           proxy,
+		XAPI:                 xapiConfig{BearerToken: token, Mode: raw.XAPIMode, MonthlyReads: raw.XAPIMonthlyReads, Endpoint: xapiEndpoint},
 	}, nil
 }

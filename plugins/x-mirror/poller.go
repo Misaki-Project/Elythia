@@ -19,6 +19,8 @@ var (
 type poller struct {
 	store  *store
 	client *fxClient
+	// x is the X API (xapi.go)。設定が無ければ nil で、使わない。
+	x      *xapiClient
 	lender lender
 	cfg    config
 	log    *slog.Logger
@@ -95,11 +97,11 @@ type fetchedStatus struct {
 }
 
 func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.Time) error {
-	paused, err := p.lender.Paused(ctx)
+	open, err := p.fetchOpen(ctx)
 	if err != nil {
 		return err
 	}
-	if paused {
+	if !open {
 		return errPaused
 	}
 	ok, err := p.takeBudget(ctx, "feed", now)
@@ -208,20 +210,15 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 			items[i] = listItem{postID: id, created: got.CreatedAt, repost: repost, known: true}
 			continue
 		}
-		decision, err := p.lender.Borrow(ctx, "poll")
-		if err != nil {
-			return err
-		}
-		if !decision.Granted {
-			if decision.Reason == "paused" {
-				stopReason = errPaused
-			} else {
-				stopReason = errBudgetExceeded
-			}
+		got, quote, repostID, err := p.sourceFeedStatus(ctx, id)
+		if errors.Is(err, errPaused) || errors.Is(err, errBudgetExceeded) {
+			stopReason = err
 			break
 		}
+		if err != nil && errorClass(err) == "internal" {
+			return err
+		}
 		fetched++
-		got, quote, repostID, err := p.client.FeedStatus(ctx, id)
 		if err != nil {
 			if stop := p.handle429(ctx, err); stop != nil {
 				stopReason = stop
@@ -296,7 +293,7 @@ func (p *poller) timelineIDs(ctx context.Context, account dueAccount, now time.T
 	fallback := p.feedFallback()
 	var primaryErr error
 	if !fallback.active(now) {
-		ids, err := p.client.Feed(ctx, account.Handle)
+		ids, err := p.sourceFeed(ctx, account.Handle)
 		if err == nil || !fallbackWorthy(errorClass(err)) {
 			return ids, nil, nil, err
 		}
@@ -312,7 +309,7 @@ func (p *poller) timelineIDs(ctx context.Context, account dueAccount, now time.T
 			return nil, nil, nil, errBudgetExceeded
 		}
 	}
-	posts, quoted, err := p.client.ProfileFeed(ctx, account.XUserID, feedReplies)
+	posts, quoted, err := p.sourceProfileFeed(ctx, account.XUserID, feedReplies)
 	if err != nil {
 		// 両方とも落ちたら、記録には既定の方の失敗 (元の原因) を残す。返信を含む方の
 		// 404 などを残すと、アカウントが無いように見える。429 は止める合図なので返す。
@@ -338,14 +335,10 @@ func (p *poller) FetchForDetail(ctx context.Context, id string, now time.Time) (
 	if !p.cfg.ExternalFetchEnabled {
 		return nil, nil
 	}
-	decision, err := p.lender.Borrow(ctx, "interactive")
-	if err != nil {
-		return nil, err
-	}
-	if !decision.Granted {
+	got, quote, err := p.sourceStatus(ctx, id)
+	if errors.Is(err, errFetchUnavailable) || errors.Is(err, errPaused) {
 		return nil, errFetchUnavailable
 	}
-	got, quote, err := p.client.Status(ctx, id)
 	if err != nil {
 		if stop := p.handle429(ctx, err); stop != nil {
 			return nil, errFetchUnavailable
@@ -387,15 +380,13 @@ func (p *poller) FetchConversation(ctx context.Context, id string, now time.Time
 	if last != nil && now.Sub(last.FetchedAt) < conversationRefresh {
 		return nil
 	}
-	paused, err := p.lender.Paused(ctx)
-	if err != nil || paused {
+	if ok, err := p.spend(ctx, "tree", now); err != nil || !ok {
 		return err
 	}
-	ok, err := p.takeBudget(ctx, "tree", now)
-	if err != nil || !ok {
-		return err
+	replies, quoted, err := p.sourceConversation(ctx, id)
+	if errors.Is(err, errPaused) {
+		return nil
 	}
-	replies, quoted, err := p.client.Conversation(ctx, id)
 	if err != nil {
 		if stop := p.handle429(ctx, err); stop != nil {
 			return nil

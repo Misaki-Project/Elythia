@@ -919,3 +919,34 @@ func (s *store) TakeBudget(ctx context.Context, scope string, limit int, now tim
 	}
 	return err == nil, err
 }
+
+// xapiScope is the budget row that counts what the X API read in a month.
+// 行は xm_budget の月の初め (UTC) に1つ置く。
+const xapiScope = "xapi"
+
+func monthStart(now time.Time) time.Time {
+	t := now.UTC()
+	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
+// XAPIReads returns how many posts and accounts the X API read this month.
+func (s *store) XAPIReads(ctx context.Context, now time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count FROM xm_budget WHERE scope = $1 AND bucket_start = $2`, xapiScope, monthStart(now)).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
+}
+
+// AddXAPIReads counts what one X API response read.
+func (s *store) AddXAPIReads(ctx context.Context, n int, now time.Time) error {
+	if n <= 0 {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO xm_budget (scope, bucket_start, count) VALUES ($1, $2, $3)
+		ON CONFLICT (scope, bucket_start) DO UPDATE SET count = xm_budget.count + EXCLUDED.count
+	`, xapiScope, monthStart(now), n)
+	return err
+}

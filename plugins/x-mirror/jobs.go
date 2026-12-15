@@ -14,7 +14,7 @@ func jobs(ctx plugin.Context, j plugin.Jobs) error {
 		return err
 	}
 	s := newStore(ctx.Storage().DB())
-	p := &poller{store: s, client: newFxClient(ctx.HTTP(), cfg), lender: lender{api: ctx.API(), name: cfg.Lender}, cfg: cfg, log: ctx.Logger()}
+	p := &poller{store: s, client: newFxClient(ctx.HTTP(), cfg), x: newXAPIClient(ctx.HTTP(), cfg, s), lender: lender{api: ctx.API(), name: cfg.Lender}, cfg: cfg, log: ctx.Logger()}
 	j.Handle("poll", func(jobCtx context.Context, _ json.RawMessage) error {
 		return p.RunDue(jobCtx, time.Now())
 	})
