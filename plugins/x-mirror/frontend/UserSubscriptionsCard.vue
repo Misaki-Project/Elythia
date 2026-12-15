@@ -9,7 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 	購読できないので出さない。
 -->
 <template>
-<MkFolder v-if="userId != null" data-testid="x-admin-user-subscriptions">
+<MkFolder v-if="userId != null" :defaultOpen="true" data-testid="x-admin-user-subscriptions">
 	<template #icon><i class="ti ti-brand-x"></i></template>
 	<template #label>Xの購読</template>
 	<template v-if="subscriptions != null" #suffix>{{ subscriptions.length }}</template>
