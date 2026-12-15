@@ -10,7 +10,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<MkSelect v-model="sort" :items="sortItems" :class="$style.select" data-testid="x-admin-accounts-sort">
 				<template #label>並べ替え</template>
 			</MkSelect>
-			<MkSelect v-model="order" :items="orderItems" :class="$style.select" data-testid="x-admin-accounts-order">
+			<MkSelect :key="sort" v-model="order" :items="orderItems" :class="$style.select" data-testid="x-admin-accounts-order">
 				<template #label>順番</template>
 			</MkSelect>
 		</div>
@@ -43,7 +43,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 </template>
 
 <script lang="ts" setup>
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { api } from './api.js';
 import { adminAccountPath } from './moderation.js';
 import { MkA, MkButton, MkLoading, MkSelect, MkTime, timelinePreferences } from '@/plugin-api.js';
@@ -73,14 +73,24 @@ const sortItems: { label: string; value: Sort }[] = [
 	{ label: '保持しているポストの数', value: 'posts' },
 	{ label: '最新のポストの日時', value: 'latestPost' },
 ];
-const orderItems: { label: string; value: 'desc' | 'asc' }[] = [
-	{ label: '多い順・新しい順・Z→A(エラーは先)', value: 'desc' },
-	{ label: '少ない順・古い順・A→Z(エラーは後)', value: 'asc' },
-];
+// 順番の呼び方は、並べ替えの項目に合わせる。
+const orderLabels: Record<Sort, [desc: string, asc: string]> = {
+	reviewed: ['新しい順', '古い順'],
+	subscribers: ['多い順', '少ない順'],
+	lastPolled: ['新しい順', '古い順(未取得が先)'],
+	error: ['エラーを先に', 'エラーを後に'],
+	handle: ['Z→A', 'A→Z'],
+	posts: ['多い順', '少ない順'],
+	latestPost: ['新しい順', '古い順(ポスト無しが先)'],
+};
 
 const prefs = timelinePreferences();
 const sort = ref<Sort>('reviewed');
 const order = ref<'desc' | 'asc'>('desc');
+const orderItems = computed<{ label: string; value: 'desc' | 'asc' }[]>(() => [
+	{ label: orderLabels[sort.value][0], value: 'desc' },
+	{ label: orderLabels[sort.value][1], value: 'asc' },
+]);
 const accounts = ref<Account[] | null>(null);
 const total = ref<number | null>(null);
 const more = ref(false);

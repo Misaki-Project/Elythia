@@ -130,12 +130,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</div>
 		</MkFolder>
 
-		<MkFolder>
-			<template #label>購読中のアカウント</template>
-			<template #suffix>{{ approvedTotal ?? '' }}</template>
-			<!-- 一覧は件数が多くなるので、並べ替えとスクロールのできる別のページに置く。 -->
-			<MkA :to="adminAccountsPath" :class="$style.link" data-testid="x-admin-accounts-link">購読中のアカウントの一覧を開く({{ approvedTotal ?? 0 }} 件)</MkA>
-		</MkFolder>
+		<!-- 一覧は件数が多くなるので、並べ替えとスクロールのできる別のページに置く。 -->
+		<MkA :to="adminAccountsPath" class="_panel" :class="$style.pageLink" data-testid="x-admin-accounts-link">
+			<span>購読中のアカウント</span>
+			<span :class="$style.muted">{{ approvedTotal ?? '' }}</span>
+			<i class="ti ti-chevron-right"></i>
+		</MkA>
 	</div>
 </div>
 </template>
@@ -347,8 +347,15 @@ onMounted(() => { void reload(); });
 	color: var(--MI_THEME-link);
 }
 
-.link {
-	color: var(--MI_THEME-link);
+.pageLink {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 12px 16px;
+
+	> span:first-child {
+		flex: 1;
+	}
 }
 
 .err {
