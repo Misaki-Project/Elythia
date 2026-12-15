@@ -116,6 +116,32 @@ return nil, plugin.ErrNotFound("見つかりません")
 
 clientが分岐する安定codeも必要なら`plugin.NewCodedStatusError(status, message, code)`を返す。codeは英大文字で始まり、英大文字・数字・underscoreだけを使う。空codeまたは書式不正codeはcodeなしの`StatusError`へ降格し、statusとmessageは維持する。errorをwrapした場合はerror treeの外側から最初の`StatusError`またはcoded errorを返すため、外側で丸めたstatus/messageを内側のcodeが上書きしない。
 
+### ヘッダーと生の本文を読む (Webhook)
+
+外部のサービスの Webhook のように、本文の署名を確かめるルートは `plugin.RawRequest` に型アサーションし、
+`Header` と `RawBody` で送られたままのヘッダーと本文を読む。本文は1回しか読めないので、`RawBody` を
+呼んだら `Bind` / `BindStrict` は使わず、返った bytes を自分で decode する。`plugin.MaxRawBodyBytes`
+を超える本文は `plugin.ErrRawBodyTooLarge` になる。
+
+ルートは認証の有無を見ないので、未ログインの外部からのリクエストもそのまま届く。署名を確かめる前に、
+本文を信用して処理しないこと。テストでは `plugintest.Request` の `Headers` と `Body` で渡す。
+
+```go
+r.POST("/webhook", func(req plugin.Request) (any, error) {
+	raw, ok := req.(plugin.RawRequest)
+	if !ok {
+		return nil, plugin.Errorf(http.StatusBadRequest, "raw request unavailable")
+	}
+	sig := raw.Header("X-Signature")
+	body, err := raw.RawBody()
+	if err != nil {
+		return nil, plugin.Errorf(http.StatusRequestEntityTooLarge, "body too large")
+	}
+	_, _ = sig, body // 署名を確かめてから decode する
+	return map[string]bool{"ok": true}, nil
+})
+```
+
 ### バイナリ応答
 
 ```go
@@ -1990,6 +2016,15 @@ type InternalCallerRequest interface
   InternalCaller() (string, bool)
 
 func InternalCaller(Request) (string, bool)
+
+type RawRequest interface
+  Request
+  Header(string) string
+  RawBody() ([]byte, error)
+
+const MaxRawBodyBytes
+
+var ErrRawBodyTooLarge error
 
 type Storage interface
   DB() *sql.DB

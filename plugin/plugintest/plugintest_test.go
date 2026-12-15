@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +124,33 @@ func TestCheckedRolePolicyFakesProjectKeysAndPropagateErrors(t *testing.T) {
 	request.CheckedRolePolicyError = lookupErr
 	_, err = h.Call(t, "POST /check", request)
 	require.ErrorIs(t, err, lookupErr)
+}
+
+func TestRawRequestFake(t *testing.T) {
+	var got struct {
+		sig  string
+		body string
+		err  error
+	}
+	routes := plugintest.New(t).Routes(plugin.Definition{Name: "raw", APIVersion: plugin.APIVersion, Routes: func(_ plugin.Context, r plugin.Router) error {
+		r.POST("/hook", func(req plugin.Request) (any, error) {
+			raw, ok := req.(plugin.RawRequest)
+			if !ok {
+				return nil, errors.New("raw request extension is unavailable")
+			}
+			got.sig = raw.Header("x-signature")
+			b, err := raw.RawBody()
+			got.body, got.err = string(b), err
+			return map[string]bool{"ok": true}, nil
+		})
+		return nil
+	}})
+	_, _ = routes.Call(t, "POST /hook", plugintest.Request{Body: `{"a":1}`, Headers: map[string]string{"X-Signature": "s"}})
+	assert.Equal(t, "s", got.sig)
+	assert.Equal(t, `{"a":1}`, got.body)
+	require.NoError(t, got.err)
+	_, _ = routes.Call(t, "POST /hook", plugintest.Request{Body: strings.Repeat("a", plugin.MaxRawBodyBytes+1)})
+	require.ErrorIs(t, got.err, plugin.ErrRawBodyTooLarge)
 }
 
 func TestTranslatorFake(t *testing.T) {
