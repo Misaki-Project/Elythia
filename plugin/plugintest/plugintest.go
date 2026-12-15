@@ -546,6 +546,9 @@ type Request struct {
 	// InternalCaller is the plugin name plugin.InternalCaller reports. 空文字は
 	// 外部からのリクエスト。
 	InternalCaller string
+	// Headers are what plugin.RawRequest.Header returns. 名前の大文字と小文字は
+	// 区別しない。
+	Headers map[string]string
 }
 
 func (r Request) build() plugin.Request {
@@ -559,6 +562,7 @@ func (r Request) build() plugin.Request {
 		moderator: r.Moderator || r.Administrator, administrator: r.Administrator,
 		checkedRolePolicies: r.CheckedRolePolicies, checkedRolePolicyError: r.CheckedRolePolicyError,
 		internalCaller: r.InternalCaller,
+		headers:        r.Headers,
 	}
 }
 
@@ -764,7 +768,28 @@ type fakeRequest struct {
 	moderator              bool
 	administrator          bool
 	internalCaller         string
+	headers                map[string]string
 }
+
+// Header returns a header of the request (plugin.RawRequest)。
+func (r *fakeRequest) Header(name string) string {
+	for k, v := range r.headers {
+		if strings.EqualFold(k, name) {
+			return v
+		}
+	}
+	return ""
+}
+
+// RawBody returns the body as given (plugin.RawRequest)。上限は本体と同じ。
+func (r *fakeRequest) RawBody() ([]byte, error) {
+	if len(r.body) > plugin.MaxRawBodyBytes {
+		return nil, plugin.ErrRawBodyTooLarge
+	}
+	return []byte(r.body), nil
+}
+
+var _ plugin.RawRequest = (*fakeRequest)(nil)
 
 func (r *fakeRequest) Context() context.Context { return r.ctx }
 func (r *fakeRequest) UserID() string           { return r.userID }

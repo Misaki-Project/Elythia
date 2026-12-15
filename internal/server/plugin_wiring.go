@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -1020,6 +1021,24 @@ func (r *pluginRequest) BindStrict(v any) error {
 }
 func (r *pluginRequest) Param(name string) string { return r.c.Param(name) }
 func (r *pluginRequest) Query(name string) string { return r.c.QueryParam(name) }
+
+// Header returns a request header (plugin.RawRequest)。
+func (r *pluginRequest) Header(name string) string { return r.c.Request().Header.Get(name) }
+
+// RawBody reads the request body as sent (plugin.RawRequest)。上限を1バイト
+// 超えて読み、超えたかどうかで切り詰めと区別する。
+func (r *pluginRequest) RawBody() ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r.c.Request().Body, plugin.MaxRawBodyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > plugin.MaxRawBodyBytes {
+		return nil, plugin.ErrRawBodyTooLarge
+	}
+	return b, nil
+}
+
+var _ plugin.RawRequest = (*pluginRequest)(nil)
 
 // UserID returns the authenticated user's ID, or "" when unauthenticated.
 // auth.Authenticate() はグローバル middleware なので、プラグインのルートでも
