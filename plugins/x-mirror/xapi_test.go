@@ -122,6 +122,9 @@ func TestXAPIStatusBecomesTheSamePost(t *testing.T) {
 		len(got.Photos) != 1 || got.Photos[0].Alt != "alt" || !got.HasVideo || got.VideoDurationMS != 12300 {
 		t.Fatalf("post = %+v", got)
 	}
+	if len(got.Videos) != 1 || got.Videos[0].Source != "https://video.example/v.mp4" || got.Videos[0].Thumb != "https://media.example/thumb.jpg" {
+		t.Fatalf("videos = %+v", got.Videos)
+	}
 	if quote == nil || quote.ID != "900" || quote.Author.ScreenName != "carol" {
 		t.Fatalf("quote = %+v", quote)
 	}
@@ -281,6 +284,12 @@ func TestDetailFallsBackToXAPI(t *testing.T) {
 	if x.count(statusEndpoint) != before {
 		t.Fatal("FxTwitter was used while paused")
 	}
+	// 止まっている間に X API も失敗したら、取りに行けないのと同じに扱う。
+	xa.status["/2/tweets/1005"] = http.StatusServiceUnavailable
+	if got, err := p.FetchForDetail(ctx, "1005", time.Now()); err != errFetchUnavailable || got != nil {
+		t.Fatalf("paused and the X API failed = %+v, %v", got, err)
+	}
+	p.x.downUntil = time.Time{}
 	// 無いポストは X API に聞き直さない。
 	api.paused = false
 	delete(x.status, statusEndpoint+"1001")

@@ -87,7 +87,14 @@ func viaSources[T any](ctx context.Context, p *poller, gate func(context.Context
 		if xTried || !p.xReady(ctx) {
 			return zero, gateErr
 		}
-		return call(p.x)
+		// FxTwitter を使えない間に X API も一時的に失敗したら、取りに行けない
+		// (止まっている・枠が無い) のと同じに扱う。無い (404) はそのまま返す。
+		got, err := call(p.x)
+		if err != nil && failoverWorthy(err) {
+			p.log.Info("x-mirror could not read from the X API", "class", errorClass(err))
+			return zero, gateErr
+		}
+		return got, err
 	}
 	got, err := call(p.client)
 	if err == nil || !failoverWorthy(err) || xTried || !p.xReady(ctx) {
