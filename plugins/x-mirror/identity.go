@@ -172,14 +172,14 @@ func (p *poller) resolveHandle(ctx context.Context, handle, scope string, now ti
 	} else if !ok {
 		return stale()
 	}
-	got, err := p.client.Profile(ctx, handle)
+	got, err := p.sourceProfile(ctx, handle)
 	switch {
 	case err == nil:
 		if err := p.saveFetchedProfile(ctx, got, now); err != nil {
 			return "", err
 		}
 		return got.ID, nil
-	case p.handle429(ctx, err) != nil:
+	case p.handle429(ctx, err) != nil, errors.Is(err, errPaused):
 		return stale()
 	case errorClass(err) == "not_found":
 		// 前にこの名前のIDを知っていれば、名前での問い合わせが落ちているだけかも
@@ -211,7 +211,7 @@ func (p *poller) stillUses(ctx context.Context, xUserID, handle, scope string, n
 	if spent, err := p.spend(ctx, scope, now); err != nil || !spent {
 		return "", false, err == nil, err
 	}
-	got, err := p.client.ProfileByID(ctx, xUserID)
+	got, err := p.sourceProfileByID(ctx, xUserID)
 	if err != nil {
 		_ = p.handle429(ctx, err)
 		return "", false, true, nil
@@ -246,7 +246,7 @@ func (p *poller) refreshIdentity(ctx context.Context, account *dueAccount, now t
 	if !ok {
 		return errBudgetExceeded
 	}
-	got, err := p.client.ProfileByID(ctx, account.XUserID)
+	got, err := p.sourceProfileByID(ctx, account.XUserID)
 	if err != nil {
 		if stop := p.handle429(ctx, err); stop != nil {
 			return stop

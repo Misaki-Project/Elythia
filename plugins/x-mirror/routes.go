@@ -192,7 +192,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 		// 画像と動画の中継だけに使う client。mediaProxy を設定すると、画像と動画の
 		// ホストへの取得は、その proxy を経由する。
 		store: s, cfg: cfg, api: ctx.API(), http: xmedia.Client(ctx.HTTP(), cfg.MediaProxy, cfg.Media), log: ctx.Logger(), pctx: ctx,
-		poller: &poller{store: s, client: newFxClient(ctx.HTTP(), cfg), lender: lender{api: ctx.API(), name: cfg.Lender}, cfg: cfg, log: ctx.Logger()},
+		poller: &poller{store: s, client: newFxClient(ctx.HTTP(), cfg), x: newXAPIClient(ctx.HTTP(), cfg, s), lender: lender{api: ctx.API(), name: cfg.Lender}, cfg: cfg, log: ctx.Logger()},
 	}
 	srv.register(r)
 	return nil
@@ -1222,6 +1222,14 @@ func (srv *server) adminFetchStatus(req plugin.Request) (any, error) {
 		"hourStart":            now.UTC().Truncate(time.Hour),
 		"feed":                 map[string]int{"used": used["feed"], "perHour": cfg.budgetLimit(srv.cfg, "feed")},
 		"tree":                 map[string]int{"used": used["tree"], "perHour": cfg.budgetLimit(srv.cfg, "tree")},
+	}
+	if srv.poller.x != nil {
+		reads, err := srv.store.XAPIReads(ctx, now)
+		if err != nil {
+			return nil, err
+		}
+		status := map[string]any{"mode": srv.cfg.XAPI.Mode, "used": reads, "perMonth": srv.cfg.XAPI.MonthlyReads, "monthStart": monthStart(now)}
+		out["xApi"] = status
 	}
 	if fb := srv.poller.feedFallback(); fb.active(now) {
 		fb.mu.Lock()

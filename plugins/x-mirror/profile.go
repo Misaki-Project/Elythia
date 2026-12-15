@@ -454,8 +454,8 @@ const (
 // spend checks the pause and takes one from one of x-mirror's own budgets
 // ("feed" か "tree")。取れなければ false を返す(呼び出し側は手元の分だけを出す)。
 func (p *poller) spend(ctx context.Context, scope string, now time.Time) (bool, error) {
-	paused, err := p.lender.Paused(ctx)
-	if err != nil || paused {
+	open, err := p.fetchOpen(ctx)
+	if err != nil || !open {
 		return false, err
 	}
 	return p.takeBudget(ctx, scope, now)
@@ -503,11 +503,11 @@ func (p *poller) FetchProfile(ctx context.Context, xUserID, handle string, now t
 	if ok, err := p.spend(ctx, "tree", now); err != nil || !ok {
 		return err
 	}
-	got, err := p.client.ProfileByID(ctx, xUserID)
+	got, err := p.sourceProfileByID(ctx, xUserID)
 	switch {
 	case err == nil:
 		return p.saveFetchedProfile(ctx, got, now)
-	case p.handle429(ctx, err) != nil:
+	case p.handle429(ctx, err) != nil, errors.Is(err, errPaused):
 		return nil
 	case errorClass(err) == "not_found":
 		return p.store.SaveProfile(ctx, xUserID, handle, nil, "not_found", "not_found", now)
@@ -545,17 +545,17 @@ func (p *poller) FetchProfileFeed(ctx context.Context, xUserID, handle string, f
 	if feed == feedPosts && fallback.active(now) {
 		source = feedReplies
 	}
-	posts, quoted, err := p.client.ProfileFeed(ctx, xUserID, source)
+	posts, quoted, err := p.sourceProfileFeed(ctx, xUserID, source)
 	if err != nil && source == feedPosts && fallbackWorthy(errorClass(err)) {
 		p.log.Warn("x-mirror switched to the timeline with replies", "xUserId", xUserID, "class", errorClass(err), "for", feedFallbackWindow)
 		fallback.start(now)
 		if ok, spendErr := p.spend(ctx, "tree", now); spendErr != nil || !ok {
 			return spendErr
 		}
-		posts, quoted, err = p.client.ProfileFeed(ctx, xUserID, feedReplies)
+		posts, quoted, err = p.sourceProfileFeed(ctx, xUserID, feedReplies)
 	}
 	if err != nil {
-		if stop := p.handle429(ctx, err); stop != nil {
+		if stop := p.handle429(ctx, err); stop != nil || errors.Is(err, errPaused) {
 			return nil
 		}
 		p.log.Info("x-mirror could not fetch a profile list", "xUserId", xUserID, "feed", feed, "class", errorClass(err))

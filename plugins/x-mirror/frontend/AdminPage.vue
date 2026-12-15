@@ -16,9 +16,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<template v-else>
 					<div>fxtwitter-preview から借りたポストの取得: <b>{{ fetchStatus.borrowed ?? 0 }}</b> 回</div>
 					<div v-if="fetchStatus.pause" :class="$style.err">
-						FxTwitter から 429 を受けたため、<MkTime :time="fetchStatus.pause.until" mode="absolute"/> まで、すべての取得を止めています({{ fetchStatus.pause.reportedBy }} の報告)。
+						FxTwitter から 429 を受けたため、<MkTime :time="fetchStatus.pause.until" mode="absolute"/> まで、{{ fetchStatus.xApi ? 'FxTwitter からの' : 'すべての' }}取得を止めています({{ fetchStatus.pause.reportedBy }} の報告)。
 					</div>
 					<div v-else :class="$style.muted">取得は止まっていません。</div>
+				</template>
+				<template v-if="fetchStatus.xApi">
+					<div data-testid="x-api-status">
+						X API で読んだポストとアカウント(今月): <b>{{ fetchStatus.xApi.used }}</b> / {{ fetchStatus.xApi.perMonth }} 件
+						<span :class="$style.muted">({{ fetchStatus.xApi.mode === 'primary' ? '先に X API を使う' : 'FxTwitter で取れないときに使う' }})</span>
+					</div>
+					<div v-if="fetchStatus.xApi.used >= fetchStatus.xApi.perMonth" :class="$style.err">今月の上限に達したため、X API は使っていません。</div>
 				</template>
 				<div v-if="fetchStatus.timelineFallbackUntil" :class="$style.muted">
 					FxTwitter の既定のタイムラインが落ちているため、<MkTime :time="fetchStatus.timelineFallbackUntil" mode="absolute"/> まで、返信を含むタイムラインから取り込んでいます。
@@ -158,6 +165,7 @@ type FetchStatus = {
 	pause?: { until: string; reportedBy: string };
 	timelineFallbackUntil?: string;
 	lenderUnavailable?: boolean;
+	xApi?: { mode: 'fallback' | 'primary'; used: number; perMonth: number; monthStart: string };
 };
 
 type Account = { xUserId: string; handle: string; status: string; subscribers: number; lastPolledAt?: string; lastError?: string; gapDetectedAt?: string };
