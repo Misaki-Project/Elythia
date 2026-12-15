@@ -290,4 +290,25 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 `}, {Version: 10, SQL: `
 	-- 1時間あたりの取得の上限を管理画面で変えられるようにする。NULL は設定ファイルの値。
 	ALTER TABLE xm_settings ADD COLUMN feed_per_hour integer, ADD COLUMN tree_per_hour integer;
+`}, {Version: 11, SQL: `
+	-- 利用者ごとの購読の履歴 (モデレーションの画面で見る)。アカウントを消しても
+	-- 履歴は残すので、外部キーは張らず、そのときのハンドルを一緒に持つ。
+	CREATE TABLE xm_subscription_log (
+		id bigserial PRIMARY KEY,
+		user_id text NOT NULL,
+		x_user_id text NOT NULL,
+		handle text NOT NULL,
+		action text NOT NULL CHECK (action IN ('subscribe', 'unsubscribe', 'approved', 'rejected', 'removed')),
+		-- subscribe のときだけ、購読した時点のアカウントの状態 (pending / approved / rejected)。
+		status text,
+		-- 操作した人。subscribe / unsubscribe は本人、それ以外はモデレーター (自動の承認は auto)。
+		actor text NOT NULL,
+		at timestamptz NOT NULL
+	);
+	CREATE INDEX xm_subscription_log_user_idx ON xm_subscription_log (user_id, id DESC);
+	-- それより前の解除は残っていないので、今の購読だけを、始めた日時の「購読した」として入れる。
+	INSERT INTO xm_subscription_log (user_id, x_user_id, handle, action, status, actor, at)
+	SELECT s.user_id, s.x_user_id, a.handle, 'subscribe', NULL, s.user_id, s.created_at
+	FROM xm_subscription s JOIN xm_account a ON a.x_user_id = s.x_user_id
+	ORDER BY s.created_at, s.user_id;
 `}}

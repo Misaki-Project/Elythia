@@ -102,13 +102,9 @@ func (s *store) Subscribers(ctx context.Context, xUserID string, offset, limit i
 }
 
 // RemoveSubscriber deletes one subscription and reports whether it existed.
-func (s *store) RemoveSubscriber(ctx context.Context, xUserID, userID string) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM xm_subscription WHERE x_user_id = $1 AND user_id = $2`, xUserID, userID)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+// actor はモデレーターで、購読の履歴に「外された」として残す。
+func (s *store) RemoveSubscriber(ctx context.Context, xUserID, userID, actor string, now time.Time) (bool, error) {
+	return s.removeSubscription(ctx, userID, xUserID, "removed", actor, now)
 }
 
 // --- 管理用のルート ---
@@ -213,7 +209,7 @@ func (srv *server) adminRemoveSubscriber(req plugin.Request) (any, error) {
 		return nil, badRequest("invalid user")
 	}
 	ctx := req.Context()
-	removed, err := srv.store.RemoveSubscriber(ctx, body.XUserID, body.UserID)
+	removed, err := srv.store.RemoveSubscriber(ctx, body.XUserID, body.UserID, req.UserID(), time.Now())
 	if err != nil {
 		return nil, err
 	}

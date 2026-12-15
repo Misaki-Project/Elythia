@@ -225,6 +225,8 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/admin/account", srv.adminAccount)
 	r.POST("/admin/account/subscribers", srv.adminAccountSubscribers)
 	r.POST("/admin/account/subscribers/remove", srv.adminRemoveSubscriber)
+	r.POST("/admin/user/subscriptions", srv.adminUserSubscriptions)
+	r.POST("/admin/user/subscription-log", srv.adminUserSubscriptionLog)
 	r.POST("/admin/fetch-status", srv.adminFetchStatus)
 	r.POST("/admin/review", srv.adminReview)
 	r.POST("/admin/posts/visibility", srv.adminPostVisibility)
@@ -377,7 +379,7 @@ func (srv *server) unsubscribe(req plugin.Request) (any, error) {
 	if err != nil || xUserID == "" {
 		return nil, err
 	}
-	return nil, srv.store.Unsubscribe(req.Context(), req.UserID(), xUserID)
+	return nil, srv.store.Unsubscribe(req.Context(), req.UserID(), xUserID, time.Now())
 }
 
 func (srv *server) withLocal(ctx context.Context, userID string, posts []*postDTO) error {

@@ -12,6 +12,7 @@ import AdminPage from './AdminPage.vue';
 import AdminAccountPage from './AdminAccountPage.vue';
 import AdminAccountsPage from './AdminAccountsPage.vue';
 import AdminPendingPage from './AdminPendingPage.vue';
+import UserSubscriptionsCard from './UserSubscriptionsCard.vue';
 import type { Subscription } from './api.js';
 import { definePlugin } from '@/plugin-api.js';
 
@@ -78,6 +79,8 @@ export default definePlugin({
 	}],
 	setup(host) {
 		initApi(host);
+		// モデレーションの画面 (ユーザー) に、その人のXの購読と履歴を出す。
+		host.slot('admin:user', { component: UserSubscriptionsCard });
 		if (host.me == null) return;
 		const ping = (): void => {
 			if (window.document.visibilityState !== 'visible') return;

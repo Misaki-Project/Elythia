@@ -105,15 +105,40 @@ func (s *store) Subscribe(ctx context.Context, userID, xUserID, handle string, c
 	`, userID, xUserID, now.UTC()); err != nil {
 		return subscription{}, err
 	}
+	if !exists {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO xm_subscription_log (user_id, x_user_id, handle, action, status, actor, at)
+			VALUES ($1, $2, $3, 'subscribe', $4, $1, $5)
+		`, userID, xUserID, handle, status, now.UTC()); err != nil {
+			return subscription{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return subscription{}, err
 	}
 	return subscription{XUserID: xUserID, Handle: handle, Status: status}, nil
 }
 
-func (s *store) Unsubscribe(ctx context.Context, userID, xUserID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM xm_subscription WHERE user_id = $1 AND x_user_id = $2`, userID, xUserID)
+func (s *store) Unsubscribe(ctx context.Context, userID, xUserID string, now time.Time) error {
+	_, err := s.removeSubscription(ctx, userID, xUserID, "unsubscribe", userID, now)
 	return err
+}
+
+// removeSubscription deletes one subscription and records it in the history in
+// the same statement. 消した行が無ければ、履歴にも書かない。
+func (s *store) removeSubscription(ctx context.Context, userID, xUserID, action, actor string, now time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `
+		WITH d AS (
+			DELETE FROM xm_subscription WHERE user_id = $1 AND x_user_id = $2 RETURNING user_id, x_user_id
+		)
+		INSERT INTO xm_subscription_log (user_id, x_user_id, handle, action, actor, at)
+		SELECT d.user_id, d.x_user_id, a.handle, $3, $4, $5 FROM d JOIN xm_account a ON a.x_user_id = d.x_user_id
+	`, userID, xUserID, action, actor, now.UTC())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 func (s *store) Subscriptions(ctx context.Context, userID string) ([]subscription, error) {
@@ -299,11 +324,18 @@ func (s *store) Review(ctx context.Context, actor, xUserID string, approve bool,
 		status = "approved"
 	}
 	var handle string
+	// 審査は、そのときの購読者全員の履歴に残す。
 	err := s.db.QueryRowContext(ctx, `
-		UPDATE xm_account SET status = $2::text, reviewed_at = $3::timestamptz, reviewed_by = $4,
-			catchup_at = CASE WHEN $2::text = 'approved' THEN $3::timestamptz ELSE NULL END
-		WHERE x_user_id = $1
-		RETURNING handle
+		WITH u AS (
+			UPDATE xm_account SET status = $2::text, reviewed_at = $3::timestamptz, reviewed_by = $4,
+				catchup_at = CASE WHEN $2::text = 'approved' THEN $3::timestamptz ELSE NULL END
+			WHERE x_user_id = $1
+			RETURNING handle
+		), l AS (
+			INSERT INTO xm_subscription_log (user_id, x_user_id, handle, action, actor, at)
+			SELECT s.user_id, $1, u.handle, $2::text, $4, $3::timestamptz FROM xm_subscription s, u WHERE s.x_user_id = $1
+		)
+		SELECT handle FROM u
 	`, xUserID, status, now.UTC(), actor).Scan(&handle)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errNotFound
