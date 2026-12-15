@@ -123,6 +123,10 @@ clientが分岐する安定codeも必要なら`plugin.NewCodedStatusError(status
 呼んだら `Bind` / `BindStrict` は使わず、返った bytes を自分で decode する。`plugin.MaxRawBodyBytes`
 を超える本文は `plugin.ErrRawBodyTooLarge` になる。
 
+ただし `Content-Type` が JSON の本文は、プラグインに届く前に `/api` の JSON の検査を通る。壊れた JSON や
+空の本文は、プラグインに届かずに 400 で断られ、先頭の BOM (U+FEFF) は外してから渡される。署名の計算に
+BOM を含めるサービスの Webhook は、JSON 以外の `Content-Type` で受けること。
+
 ルートは認証の有無を見ないので、未ログインの外部からのリクエストもそのまま届く。署名を確かめる前に、
 本文を信用して処理しないこと。テストでは `plugintest.Request` の `Headers` と `Body` で渡す。
 

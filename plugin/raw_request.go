@@ -21,6 +21,7 @@ type RawRequest interface {
 	// 名前の大文字と小文字は区別しない。
 	Header(name string) string
 	// RawBody reads the whole request body as sent. [MaxRawBodyBytes] を
-	// 超えたら [ErrRawBodyTooLarge] を返す。
+	// 超えたら [ErrRawBodyTooLarge] を返す。Content-Type が JSON の本文は、
+	// 本体の JSON の検査で先頭の BOM を外したものになる。
 	RawBody() ([]byte, error)
 }
