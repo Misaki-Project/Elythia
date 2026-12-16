@@ -190,6 +190,7 @@ type accountRow struct {
 // accountSorts are the orders of the approved accounts. 値は ORDER BY の式で、
 // 利用者の入力をそのまま SQL に入れないよう、ここに無いものは受けない。
 var accountSorts = map[string]string{
+	"requested":   "a.created_at",
 	"subscribers": "subscribers",
 	"lastPolled":  "a.last_polled_at",
 	"error":       "(a.last_error IS NOT NULL AND a.last_error <> '') OR a.gap_detected_at IS NOT NULL",
@@ -199,13 +200,28 @@ var accountSorts = map[string]string{
 	"latestPost":  "latest_post_at",
 }
 
-// accountsPageMax is the most rows one page of the approved accounts returns.
+// pendingSorts are the orders of the accounts waiting for review.
+var pendingSorts = map[string]bool{"requested": true, "subscribers": true, "handle": true}
+
+// accountsPageMax is the most rows one page of the accounts returns.
 const accountsPageMax = 100
 
 // ApprovedAccounts returns one page of the approved accounts and how many there
 // are. 並びが同じ行は x_user_id で決め、ページの境目で行が入れ替わらないようにする。
 // 値の無いもの (未取得、ポストが無い) は、昇順なら先に、降順なら後に出す。
 func (s *store) ApprovedAccounts(ctx context.Context, sort string, desc bool, offset, limit int) ([]accountRow, int, error) {
+	return s.accountsPage(ctx, "approved", sort, desc, offset, limit)
+}
+
+// PendingAccounts returns one page of the accounts waiting for review.
+func (s *store) PendingAccounts(ctx context.Context, sort string, desc bool, offset, limit int) ([]accountRow, int, error) {
+	if !pendingSorts[sort] {
+		return nil, 0, fmt.Errorf("unknown sort %q", sort)
+	}
+	return s.accountsPage(ctx, "pending", sort, desc, offset, limit)
+}
+
+func (s *store) accountsPage(ctx context.Context, status, sort string, desc bool, offset, limit int) ([]accountRow, int, error) {
 	expr, ok := accountSorts[sort]
 	if !ok {
 		return nil, 0, fmt.Errorf("unknown sort %q", sort)
@@ -223,10 +239,10 @@ func (s *store) ApprovedAccounts(ctx context.Context, sort string, desc bool, of
 		FROM xm_account a
 		CROSS JOIN LATERAL (SELECT count(*) AS subscribers FROM xm_subscription s WHERE s.x_user_id = a.x_user_id) sub
 		CROSS JOIN LATERAL (SELECT count(*) AS posts, max(posted_at) AS latest_post_at FROM xm_post WHERE owner_id = a.x_user_id) p
-		WHERE a.status = 'approved'
+		WHERE a.status = $3
 		ORDER BY `+expr+` `+dir+`, a.x_user_id `+tie+`
 		LIMIT $1 OFFSET $2
-	`, limit, offset)
+	`, limit, offset, status)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -246,7 +262,7 @@ func (s *store) ApprovedAccounts(ctx context.Context, sort string, desc bool, of
 	}
 	if len(out) == 0 && offset > 0 {
 		// 最後のページより先を頼まれると、窓関数の行が無いので数え直す。
-		err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM xm_account WHERE status = 'approved'`).Scan(&total)
+		err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM xm_account WHERE status = $1`, status).Scan(&total)
 	}
 	return out, total, err
 }

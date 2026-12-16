@@ -33,21 +33,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</div>
 		</MkFolder>
 
-		<MkFolder :defaultOpen="true">
-			<template #label>承認待ちのアカウント</template>
-			<template #suffix>{{ pending.length }}</template>
-			<div v-if="pending.length === 0" :class="$style.muted">ありません。</div>
-			<ul :class="$style.list">
-				<li v-for="a in pending" :key="a.xUserId" :class="$style.row">
-					<div :class="$style.who">
-						<a :href="`https://x.com/${a.handle}`" target="_blank" rel="noopener noreferrer">@{{ a.handle }}</a>
-						<MkA :to="adminAccountPath(a.xUserId)" :class="$style.muted">購読希望 {{ a.subscribers }} 人</MkA>
-					</div>
-					<button class="_button" :class="$style.approve" @click="review(a.xUserId, true)">承認</button>
-					<button class="_button" :class="$style.reject" @click="review(a.xUserId, false)">却下</button>
-				</li>
-			</ul>
-		</MkFolder>
+		<!-- 承認待ちは大量に溜まることがあるので、並べ替えとスクロールのできる別のページに置く。 -->
+		<MkA :to="adminPendingPath" class="_panel" :class="$style.pageLink" data-testid="x-admin-pending-link">
+			<span>承認待ちのアカウント</span>
+			<span :class="pendingTotal ? $style.warn : $style.muted">{{ pendingTotal ?? '' }}</span>
+			<i class="ti ti-chevron-right"></i>
+		</MkA>
 
 		<MkFolder v-if="settings">
 			<template #label>購読と更新の設定</template>
@@ -141,9 +132,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { api } from './api.js';
-import { adminAccountPath, adminAccountsPath } from './moderation.js';
+import { adminAccountsPath, adminPendingPath } from './moderation.js';
 import type { Block, Settings } from './api.js';
 import { MkA, MkButton, MkFolder, MkInput, MkSelect, MkSwitch, MkTime } from '@/plugin-api.js';
 
@@ -158,8 +149,6 @@ type FetchStatus = {
 	xApi?: { mode: 'fallback' | 'primary'; used: number; perMonth: number; monthStart: string };
 };
 
-type Account = { xUserId: string; handle: string; status: string; subscribers: number; lastPolledAt?: string; lastError?: string; gapDetectedAt?: string };
-
 const modeItems: { label: string; value: Settings['mode'] }[] = [
 	{ label: '管理者が承認する', value: 'approval' },
 	{ label: '誰でも追加できる(上限あり)', value: 'open' },
@@ -167,12 +156,11 @@ const modeItems: { label: string; value: Settings['mode'] }[] = [
 
 const settings = ref<Settings | null>(null);
 const fetchStatus = ref<FetchStatus | null>(null);
-const accounts = ref<Account[]>([]);
 const saving = ref(false);
 const message = ref<string | null>(null);
 
-const pending = computed(() => accounts.value.filter(a => a.status === 'pending'));
 const approvedTotal = ref<number | null>(null);
+const pendingTotal = ref<number | null>(null);
 
 const blocks = ref<Block[]>([]);
 const blockHandle = ref('');
@@ -181,17 +169,17 @@ const blockPurge = ref(false);
 const blockMessage = ref<string | null>(null);
 
 async function reload(): Promise<void> {
-	const [s, a, b, f, approved] = await Promise.all([
+	const [s, pending, b, f, approved] = await Promise.all([
 		api<Settings>('admin/settings'),
-		api<{ accounts: Account[] }>('admin/accounts', { status: 'pending' }),
+		api<{ total: number }>('admin/accounts/pending', { limit: 1 }),
 		api<{ blocks: Block[] }>('admin/blocks'),
 		api<FetchStatus>('admin/fetch-status'),
 		api<{ total: number }>('admin/accounts/approved', { limit: 1 }),
 	]);
 	approvedTotal.value = approved.total;
+	pendingTotal.value = pending.total;
 	settings.value = s;
 	fetchStatus.value = f;
-	accounts.value = a.accounts;
 	blocks.value = b.blocks;
 }
 
@@ -212,11 +200,6 @@ async function block(): Promise<void> {
 // IDで止めたものはIDで、IDの分からないままハンドルで止めたものはハンドルで外す。
 async function unblock(b: Block): Promise<void> {
 	await api('admin/blocks/remove', b.xUserId != null ? { xUserId: b.xUserId } : { handle: b.handle });
-	await reload();
-}
-
-async function review(xUserId: string, approve: boolean): Promise<void> {
-	await api('admin/review', { xUserId, approve });
 	await reload();
 }
 

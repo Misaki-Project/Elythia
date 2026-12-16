@@ -105,3 +105,54 @@ func TestAdminApprovedAccountsSortAndPage(t *testing.T) {
 	_, err := e.do(t, "POST /admin/accounts/approved", plugintest.Request{UserID: "u1", Body: `{}`})
 	wantStatus(t, err, http.StatusForbidden)
 }
+
+func TestAdminPendingAccountsSortAndPage(t *testing.T) {
+	e := newRouteEnv(t, map[string]any{})
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	approvedAccount(t, e.store, "done", nil, "u1")
+	// 申請の順: zed → yui → amy。購読希望: zed 1人、yui 3人、amy 2人。
+	for i, sub := range []struct {
+		handle string
+		users  []string
+	}{{"zed", []string{"u1"}}, {"yui", []string{"u2", "u3", "u4"}}, {"amy", []string{"u5", "u6"}}} {
+		if _, err := e.store.db.Exec(`INSERT INTO xm_account (x_user_id, handle, status, requested_by, created_at) VALUES ($1, $2, 'pending', $3, $4)`,
+			xid(sub.handle), sub.handle, sub.users[0], now.Add(time.Duration(i)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range sub.users {
+			if _, err := e.store.db.Exec(`INSERT INTO xm_subscription (user_id, x_user_id, created_at) VALUES ($1, $2, $3)`, u, xid(sub.handle), now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	list := func(body string) ([]string, any) {
+		got := e.call(t, "POST /admin/accounts/pending", plugintest.Request{UserID: "mod", Moderator: true, Body: body})
+		var handles []string
+		for _, a := range got["accounts"].([]any) {
+			handles = append(handles, a.(map[string]any)["handle"].(string))
+		}
+		return handles, got["total"]
+	}
+	for body, want := range map[string][]string{
+		`{}`:                                 {"zed", "yui", "amy"},
+		`{"sort":"requested","desc":true}`:   {"amy", "yui", "zed"},
+		`{"sort":"subscribers","desc":true}`: {"yui", "amy", "zed"},
+		`{"sort":"handle"}`:                  {"amy", "yui", "zed"},
+	} {
+		if got, total := list(body); !slices.Equal(got, want) || total != float64(3) {
+			t.Fatalf("%s = %v (total %v), want %v", body, got, total, want)
+		}
+	}
+	if got, total := list(`{"offset":2,"limit":2}`); !slices.Equal(got, []string{"amy"}) || total != float64(3) {
+		t.Fatalf("second page = %v (total %v)", got, total)
+	}
+	// 購読中の一覧だけの並べ替えは、承認待ちでは受けない。逆も同じ。
+	for _, bad := range []string{`{"sort":"posts"}`, `{"sort":"lastPolled"}`, `{"limit":0}`} {
+		_, err := e.do(t, "POST /admin/accounts/pending", plugintest.Request{UserID: "mod", Moderator: true, Body: bad})
+		wantStatus(t, err, http.StatusBadRequest)
+	}
+	_, err := e.do(t, "POST /admin/accounts/approved", plugintest.Request{UserID: "mod", Moderator: true, Body: `{"sort":"requested"}`})
+	wantStatus(t, err, http.StatusBadRequest)
+	_, err = e.do(t, "POST /admin/accounts/pending", plugintest.Request{UserID: "u1", Body: `{}`})
+	wantStatus(t, err, http.StatusForbidden)
+}

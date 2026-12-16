@@ -11,6 +11,7 @@ import SubscriptionsPage from './SubscriptionsPage.vue';
 import AdminPage from './AdminPage.vue';
 import AdminAccountPage from './AdminAccountPage.vue';
 import AdminAccountsPage from './AdminAccountsPage.vue';
+import AdminPendingPage from './AdminPendingPage.vue';
 import type { Subscription } from './api.js';
 import { definePlugin } from '@/plugin-api.js';
 
@@ -40,6 +41,7 @@ export default definePlugin({
 		// Xアカウントごとのモデレーションの画面。一覧とプロフィールの「…」から開く。
 		{ path: '/account/:xUserId', component: AdminAccountPage, admin: true },
 		{ path: '/accounts', component: AdminAccountsPage, admin: true },
+		{ path: '/pending', component: AdminPendingPage, admin: true },
 	],
 	// ホーム・ローカルなどと並ぶタブと、デッキの専用カラムに出す (#75)。
 	timelines: [{

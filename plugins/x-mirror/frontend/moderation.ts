@@ -11,6 +11,7 @@ import { alert, confirm, form } from '@/plugin-api.js';
 // 変えたら true(呼び出し元が読み直す)。
 
 export const adminAccountsPath = '/admin/plugin/x-mirror/accounts';
+export const adminPendingPath = '/admin/plugin/x-mirror/pending';
 
 export function adminAccountPath(xUserId: string): string {
 	return `/admin/plugin/x-mirror/account/${encodeURIComponent(xUserId)}`;

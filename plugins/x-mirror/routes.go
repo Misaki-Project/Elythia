@@ -221,6 +221,7 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/admin/settings/update", srv.adminUpdateSettings)
 	r.POST("/admin/accounts", srv.adminAccounts)
 	r.POST("/admin/accounts/approved", srv.adminApprovedAccounts)
+	r.POST("/admin/accounts/pending", srv.adminPendingAccounts)
 	r.POST("/admin/account", srv.adminAccount)
 	r.POST("/admin/account/subscribers", srv.adminAccountSubscribers)
 	r.POST("/admin/account/subscribers/remove", srv.adminRemoveSubscriber)
@@ -1274,6 +1275,20 @@ func (srv *server) adminAccounts(req plugin.Request) (any, error) {
 // adminApprovedAccounts returns one page of the approved accounts in the order
 // asked (管理画面の「購読中のアカウント」のページ)。
 func (srv *server) adminApprovedAccounts(req plugin.Request) (any, error) {
+	return srv.adminAccountsPage(req, "reviewed", true, func(sort string) bool {
+		_, ok := accountSorts[sort]
+		return ok && sort != "requested"
+	}, srv.store.ApprovedAccounts)
+}
+
+// adminPendingAccounts returns one page of the accounts waiting for review
+// (管理画面の「承認待ちのアカウント」のページ)。既定は申請の古い順。
+func (srv *server) adminPendingAccounts(req plugin.Request) (any, error) {
+	return srv.adminAccountsPage(req, "requested", false, func(sort string) bool { return pendingSorts[sort] }, srv.store.PendingAccounts)
+}
+
+func (srv *server) adminAccountsPage(req plugin.Request, sort string, desc bool, allowed func(string) bool,
+	list func(context.Context, string, bool, int, int) ([]accountRow, int, error)) (any, error) {
 	if err := requireModerator(req); err != nil {
 		return nil, err
 	}
@@ -1282,14 +1297,14 @@ func (srv *server) adminApprovedAccounts(req plugin.Request) (any, error) {
 		Desc   bool   `json:"desc"`
 		Offset int    `json:"offset"`
 		Limit  int    `json:"limit"`
-	}{Sort: "reviewed", Desc: true, Limit: 20}
+	}{Sort: sort, Desc: desc, Limit: 20}
 	if err := plugin.BindStrict(req, &body); err != nil {
 		return nil, badRequest("invalid request")
 	}
-	if _, ok := accountSorts[body.Sort]; !ok || body.Offset < 0 || body.Limit < 1 || body.Limit > accountsPageMax {
+	if !allowed(body.Sort) || body.Offset < 0 || body.Limit < 1 || body.Limit > accountsPageMax {
 		return nil, badRequest("invalid request")
 	}
-	accounts, total, err := srv.store.ApprovedAccounts(req.Context(), body.Sort, body.Desc, body.Offset, body.Limit)
+	accounts, total, err := list(req.Context(), body.Sort, body.Desc, body.Offset, body.Limit)
 	if err != nil {
 		return nil, err
 	}
