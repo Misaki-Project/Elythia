@@ -219,6 +219,15 @@ function normalizedQuote(value: unknown): PublicQuotedPost | null | undefined {
 	};
 }
 
+// コミュニティノート (#145)。形が違うときは、ポストは出してノートだけを出さない。
+function normalizedCommunityNote(value: unknown): PublicPost['communityNote'] | undefined {
+	const note = record(value);
+	if (note == null || typeof note.text !== 'string' || note.text.trim() === '') return undefined;
+	const entities = normalizedTextEntities(note.entities, note.text);
+	if (entities == null) return undefined;
+	return { text: note.text, entities };
+}
+
 function normalizedPost(value: unknown, expectedID: string): PublicPost | null {
 	const post = record(value);
 	if (post == null || post.id !== expectedID || typeof post.url !== 'string' || typeof post.text !== 'string' || typeof post.hasVideo !== 'boolean') return null;
@@ -230,6 +239,8 @@ function normalizedPost(value: unknown, expectedID: string): PublicPost | null {
 	const createdAt = optionalString(post.createdAt);
 	const textEntities = normalizedTextEntities(post.textEntities, post.text);
 	const isSensitive = optionalBoolean(post.isSensitive);
+	const lang = typeof post.lang === 'string' ? post.lang : undefined;
+	const communityNote = normalizedCommunityNote(post.communityNote);
 	const counts = [post.likes, post.reposts, post.quotes, post.replies];
 	if (author == null || images == null || video === null || videos === null || quote === null || createdAt === null || textEntities == null || isSensitive === null || counts.some(count => typeof count !== 'number' || !Number.isFinite(count))) return null;
 	return {
@@ -237,6 +248,7 @@ function normalizedPost(value: unknown, expectedID: string): PublicPost | null {
 		...(post.quoteUnavailableReason == null ? {} : { quoteUnavailableReason: unavailableReason(post.quoteUnavailableReason) ?? 'unknown' }),
 		likes: post.likes as number, reposts: post.reposts as number, quotes: post.quotes as number, replies: post.replies as number,
 		...(createdAt == null ? {} : { createdAt }), ...(video == null ? {} : { video }), ...(videos == null ? {} : { videos }), ...(quote == null ? {} : { quote }), ...(isSensitive == null ? {} : { isSensitive }),
+		...(lang == null ? {} : { lang }), ...(communityNote == null ? {} : { communityNote }),
 	};
 }
 
