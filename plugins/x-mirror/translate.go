@@ -75,8 +75,12 @@ func (srv *server) translate(req plugin.Request) (any, error) {
 	var body struct {
 		PostID     string `json:"postId"`
 		TargetLang string `json:"targetLang"`
+		// Part is what to translate: 空か "post" ならポストの本文、"communityNote" なら
+		// コミュニティノート。
+		Part string `json:"part"`
 	}
-	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) || !langPattern.MatchString(body.TargetLang) {
+	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) || !langPattern.MatchString(body.TargetLang) ||
+		(body.Part != "" && body.Part != "post" && body.Part != "communityNote") {
 		return nil, badRequest("invalid translation request")
 	}
 	// 本体の notes/translate と同じく、ロールで翻訳を止めた利用者には使えないと返す。
@@ -100,6 +104,12 @@ func (srv *server) translate(req plugin.Request) (any, error) {
 		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "post not found", "NO_SUCH_POST")
 	}
 	text := stored.Post.Text
+	if body.Part == "communityNote" {
+		text = ""
+		if stored.Post.CommunityNote != nil {
+			text = stored.Post.CommunityNote.Text
+		}
+	}
 	if strings.TrimSpace(text) == "" {
 		return map[string]any{"sourceLang": "", "text": ""}, nil
 	}

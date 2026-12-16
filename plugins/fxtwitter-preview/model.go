@@ -41,6 +41,16 @@ type PublicPost struct {
 	Videos                 []PublicVideoMetadata `json:"videos,omitempty"`
 	privateVideoSources    privateVideoSources   `json:"-"`
 	Quote                  *PublicQuotedPost     `json:"quote,omitempty"`
+	// Lang is the language X gave the post (分かれば)。
+	Lang string `json:"lang,omitempty"`
+	// CommunityNote is the X Community Note on the post (#145)。無ければ無い。
+	CommunityNote *PublicCommunityNote `json:"communityNote,omitempty"`
+}
+
+// PublicCommunityNote is the text of an X Community Note and its links.
+type PublicCommunityNote struct {
+	Text     string             `json:"text"`
+	Entities []PublicTextEntity `json:"entities,omitempty"`
 }
 
 type PublicQuotedPost struct {

@@ -62,9 +62,21 @@ type post struct {
 	// Lang is the language X gave the post (ja、en など)。分からなければ空で、
 	// 画面は本文から日本語かどうかを決める (翻訳のボタンを出すか)。
 	Lang string `json:"lang,omitempty"`
+	// CommunityNote is the X Community Note on the post (FxTwitter から取ったときだけ
+	// 分かる)。無ければ nil。
+	CommunityNote *communityNote `json:"communityNote,omitempty"`
+	// NoteUnknown is true when the source cannot tell the Community Note (X API)。
+	// 保存するときに、前に取ったノートを残す。保存しない。
+	NoteUnknown bool `json:"-"`
 	// RepostedByID is who reposted this post, when it came in a timeline as a
 	// repost (FxTwitter の reposted_by)。保存しない (リポストは xm_repost に持つ)。
 	RepostedByID string `json:"-"`
+}
+
+// communityNote is the text of an X Community Note and its links (fxtext).
+type communityNote struct {
+	Text     string          `json:"text"`
+	Entities []fxtext.Entity `json:"entities,omitempty"`
 }
 
 type author struct {

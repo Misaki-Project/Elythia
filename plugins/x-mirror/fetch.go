@@ -199,6 +199,9 @@ type fxStatus struct {
 	ReplyingToStatus json.RawMessage `json:"replying_to_status"`
 	Quote            *fxStatus       `json:"quote"`
 	RawText          fxtext.RawText  `json:"raw_text"`
+	// CommunityNote is the X Community Note shown on the post (FxTwitter の
+	// community_note。本文の raw_text と同じ text と facets の形)。無ければ null。
+	CommunityNote *fxtext.RawText `json:"community_note"`
 	// RepostedBy is set when the status came in a timeline as a repost. ポストの
 	// 中身は元のポストのもので、リポスト自体のIDと時刻は無い。
 	RepostedBy *struct {
@@ -255,6 +258,9 @@ func (st fxStatus) toPost(wantID string, hosts xmedia.Hosts) (post, error) {
 	if len(st.Text) > maxTextBytes || !utf8.ValidString(st.Text) || len(st.RawText.Text) > maxTextBytes || !utf8.ValidString(st.RawText.Text) || len(st.RawText.Facets) > maxFacets {
 		return post{}, errors.New("invalid text")
 	}
+	if n := st.CommunityNote; n != nil && (len(n.Text) > maxTextBytes || !utf8.ValidString(n.Text) || len(n.Facets) > maxFacets) {
+		return post{}, errors.New("invalid community note")
+	}
 	// 作者のIDが無いと、どのアカウントのポストか(改名をまたいで)決められない。
 	if _, ok := normalizeHandle(st.Author.ScreenName); !ok || !userIDPattern.MatchString(st.Author.ID) {
 		return post{}, errors.New("invalid author")
@@ -308,6 +314,12 @@ func (st fxStatus) toPost(wantID string, hosts xmedia.Hosts) (post, error) {
 	// 本文とリンクは fxtwitter-preview のカードと同じ作り方にする (#91)。
 	p.Text, p.TextEntities = fxtext.Text(st.Text, st.RawText, p.QuoteID)
 	p.TextVersion = textVersionFxtext
+	// コミュニティノートのリンクも、本文と同じく元のURLに戻して拾う。
+	if n := st.CommunityNote; n != nil && strings.TrimSpace(n.Text) != "" {
+		note := &communityNote{}
+		note.Text, note.Entities = fxtext.Text(n.Text, *n, "")
+		p.CommunityNote = note
+	}
 	if st.RepostedBy != nil && userIDPattern.MatchString(st.RepostedBy.ID) {
 		p.RepostedByID = st.RepostedBy.ID
 	}

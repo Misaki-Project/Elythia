@@ -28,6 +28,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 	</header>
 	<!-- ノートの詳細では全文を出す。タイムラインでは省略し、「もっと見る」でノートの詳細へ移る。 -->
 	<FxRichText :text="data.post.text" :entities="data.post.textEntities" :truncate="!context.detail" :moreTo="noteHref" :mentionTo="mentionTo" :textClass="$style.text" :moreClass="$style.more"/>
+	<!-- 「…」の「翻訳」で訳したものを、本体のノートと同じ部品で本文の下に出す (#145)。 -->
+	<MkTranslation :translating="translating" :translation="translation"/>
 	<p v-if="data.stale" :class="$style.stale">一時的に取得できないため、前回取得した内容を表示しています。</p>
 	<p v-if="!showAttachmentMedia && mediaSummary" :class="$style.mediaSummary">{{ mediaSummary }}</p>
 	<FxMediaGrid v-if="showAttachmentMedia && (renderedImages.length || mainVideos.length)" :key="`images:${data.post.id}`" v-model:revealed="imagesRevealed" :images="renderedImages" :videoCount="mainVideos.length" :isSensitive="data.post.isSensitive" @open="openImage">
@@ -45,6 +47,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 			/>
 		</template>
 	</FxMediaGrid>
+	<!-- コミュニティノートは閉じて出し、押すと開く (#145)。 -->
+	<FxCommunityNote v-if="data.post.communityNote" :class="$style.communityNote" :note="data.post.communityNote" :translating="noteTranslating" :translation="noteTranslation"/>
 	<!-- 日時は、x-mirror で見られるときは x-mirror のポストの詳細へつなぐ (#96)。 -->
 	<MkA v-if="postCreatedAt && postTo" :to="postTo" :class="$style.postTimeLink" data-fx-x-mirror-post @click.stop><MkTime data-fx-post-time="main" :class="$style.postTime" :time="postCreatedAt" mode="detail"/></MkA>
 	<MkTime v-else-if="postCreatedAt" data-fx-post-time="main" :class="$style.postTime" :time="postCreatedAt" mode="detail"/>
@@ -92,6 +96,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<span aria-label="返信"><i class="ti ti-arrow-back-up"></i> {{ formatCount(data.post.replies) }}</span>
 		<span aria-label="リポストと引用"><i class="ti ti-repeat"></i> {{ formatCount(repostCount) }}</span>
 		<span aria-label="いいね"><i class="ti ti-heart"></i> {{ formatCount(data.post.likes) }}</span>
+		<!-- 翻訳やリンクのコピーは、本体のメニューにまとめる (#145)。 -->
+		<button ref="menuButton" type="button" class="_button" :class="$style.menuButton" aria-label="その他" data-fx-menu @click.stop="openMenu"><i class="ti ti-dots"></i></button>
 	</footer>
 	<footer :class="$style.legacyFooter" aria-hidden="true">
 		<span>返信 {{ data.post.replies }}</span><span>リポストと引用 {{ repostCount }}</span><span>いいね {{ data.post.likes }}</span>
@@ -103,18 +109,19 @@ SPDX-License-Identifier: AGPL-3.0-only
 </template>
 
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import FxCommunityNote from './FxCommunityNote.vue';
 import FxMediaGrid from './FxMediaGrid.vue';
 import FxRichText from './FxRichText.vue';
 import FxVideoPreview from './FxVideoPreview.vue';
-import { api, apiSession, fetchPluginResource, openPluginMedia, unavailableMessage } from './api.js';
+import { api, apiSession, fetchPluginResource, needsTranslation, openPluginMedia, unavailableMessage } from './api.js';
 import { retainResource } from './media-cache.js';
 import { loadPreview } from './preview-loader.js';
 import type { PreviewResponse, PublicPost, PublicVideo } from './api.js';
 import type { PhotoState } from './photo-gallery.js';
-import type { PluginMediaItem, PreviewContext, PreviewInput } from '@/plugin-api.js';
+import type { MenuItem, PluginMediaItem, PreviewContext, PreviewInput } from '@/plugin-api.js';
 import type { ResourceLease } from './media-cache.js';
-import { MkA, MkTime } from '@/plugin-api.js';
+import { MkA, MkTime, MkTranslation, alert, popupMenu, toast, translationTargetLang, translatorAvailable } from '@/plugin-api.js';
 import { xMirrorLinks, xMirrorPostPath, xMirrorProfilePath } from './x-mirror-links.js';
 import type { XMirrorLinks } from './x-mirror-links.js';
 import { isRetryablePhotoState, loadPhotoIndexesSequentially, orderPhotoPreviews, photoErrorMessage, photoStateForFailure } from './photo-gallery.js';
@@ -177,6 +184,54 @@ const previewMode = computed(() => {
 const isTextMode = computed(() => previewMode.value === 'text');
 const showAttachmentMedia = computed(() => previewMode.value === 'media');
 const noteHref = computed(() => props.context.source?.kind === 'note' ? `/notes/${encodeURIComponent(props.context.source.noteId)}` : null);
+
+// 「…」のメニュー (#145)。翻訳は、カードを出しているノートを見られる人がそのカードの内容を
+// 訳すものなので、ノートの中のカードでだけ出す。
+const menuButton = useTemplateRef('menuButton');
+const sourceNoteId = computed(() => props.context.source?.kind === 'note' ? props.context.source.noteId : null);
+const translating = ref(false);
+const translation = ref<{ sourceLang: string; text: string } | null>(null);
+const noteTranslating = ref(false);
+const noteTranslation = ref<{ sourceLang: string; text: string } | null>(null);
+
+async function translatePart(part: 'post' | 'communityNote'): Promise<void> {
+	const post = props.data.post;
+	const noteId = sourceNoteId.value;
+	const busy = part === 'post' ? translating : noteTranslating;
+	const result = part === 'post' ? translation : noteTranslation;
+	if (post == null || noteId == null || busy.value || result.value != null) return;
+	busy.value = true;
+	try {
+		result.value = await api<{ sourceLang: string; text: string }>('translate', { noteId, postId: post.id, targetLang: translationTargetLang(), part });
+	} catch {
+		void alert({ type: 'error', text: '翻訳できませんでした' });
+	} finally {
+		busy.value = false;
+	}
+}
+
+async function copyLink(): Promise<void> {
+	if (props.data.post == null) return;
+	try {
+		await navigator.clipboard.writeText(props.data.post.url);
+		void toast('リンクをコピーしました');
+	} catch {
+		void alert({ type: 'error', text: 'コピーできませんでした' });
+	}
+}
+
+function openMenu(ev: MouseEvent): void {
+	const post = props.data.post;
+	if (post == null) return;
+	const canTranslate = sourceNoteId.value != null && translatorAvailable();
+	const items: MenuItem[] = [];
+	if (canTranslate && needsTranslation(post, translationTargetLang())) items.push({ text: '翻訳', icon: 'ti ti-language-hiragana', action: () => { void translatePart('post'); } });
+	if (canTranslate && post.communityNote) items.push({ text: 'コミュニティノートを翻訳', icon: 'ti ti-language-hiragana', action: () => { void translatePart('communityNote'); } });
+	items.push({ text: 'リンクをコピー', icon: 'ti ti-link', action: () => { void copyLink(); } });
+	items.push({ type: 'a', text: 'Xで開く', icon: 'ti ti-external-link', href: post.url, target: '_blank' });
+	void popupMenu(items, menuButton.value ?? ev.currentTarget);
+}
+
 const postCreatedAt = computed(() => validDate(props.data.post?.createdAt));
 const quoteCreatedAt = computed(() => validDate(props.data.post?.quote?.createdAt));
 const mainVideos = computed(() => !showAttachmentMedia.value ? [] : props.data.post?.videos?.length ? props.data.post.videos : props.data.post?.video ? [props.data.post.video] : []);
@@ -608,6 +663,8 @@ onBeforeUnmount(() => { clearMedia(); });
 .mediaError { margin: 10px 14px; color: var(--MI_THEME-warn); font-size: 0.85em; }
 .footer { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--MI_THEME-divider); color: var(--MI_THEME-fgTransparentWeak); font-size: 0.85em; }
 .footer span { display: inline-flex; align-items: center; gap: 5px; }
+.menuButton { margin-left: auto; padding: 0 4px; color: inherit; }
+.communityNote { margin: 0 14px 12px; }
 .legacyFooter { display: none; }
 .more { display: block; width: max-content; margin: -8px 14px 12px; color: var(--MI_THEME-accent); text-decoration: none; }
 .stale { margin: -4px 14px 12px; color: var(--MI_THEME-warn); font-size: 0.85em; }

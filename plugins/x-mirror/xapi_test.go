@@ -125,6 +125,10 @@ func TestXAPIStatusBecomesTheSamePost(t *testing.T) {
 	if len(got.Videos) != 1 || got.Videos[0].Source != "https://video.example/v.mp4" || got.Videos[0].Thumb != "https://media.example/thumb.jpg" {
 		t.Fatalf("videos = %+v", got.Videos)
 	}
+	// X API ではコミュニティノートが分からないので、保存するときに前のノートを残させる。
+	if !got.NoteUnknown || quote == nil || !quote.NoteUnknown {
+		t.Fatal("a post from the X API did not mark the community note as unknown")
+	}
 	if quote == nil || quote.ID != "900" || quote.Author.ScreenName != "carol" {
 		t.Fatalf("quote = %+v", quote)
 	}

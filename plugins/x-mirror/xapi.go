@@ -422,8 +422,11 @@ func (r *xapiResponse) post(t xapiTweet, hosts func() config) (got post, quote *
 	if err != nil {
 		return post{}, nil, "", &fetchError{class: "schema", err: err}
 	}
+	// X API ではコミュニティノートが分からないので、保存するときに前のノートを残す。
+	got.NoteUnknown = true
 	if st.Quote != nil {
 		if q, err := st.Quote.toPost(st.Quote.ID, cfg.Media); err == nil {
+			q.NoteUnknown = true
 			quote = &q
 		}
 	}
