@@ -432,6 +432,8 @@ type storedPost struct {
 	// Purged is true while the content was emptied by a purging block (モデレーターが
 	// 隠した行だけを残したもの)。表示する前に取り直す。
 	Purged bool
+	// FetchedAt is when the post was last fetched from X (Post だけが埋める)。
+	FetchedAt time.Time
 	// Key and RepostedBy are set for list entries. Key はポストならポストのID、
 	// リポストなら repostKey。
 	Key        string
@@ -453,7 +455,7 @@ type reposter struct {
 func (s *store) Post(ctx context.Context, id string) (*storedPost, error) {
 	var raw []byte
 	var out storedPost
-	err := s.db.QueryRowContext(ctx, `SELECT payload, state, deleted_at, content_purged FROM xm_post WHERE post_id = $1`, id).Scan(&raw, &out.State, &out.DeletedAt, &out.Purged)
+	err := s.db.QueryRowContext(ctx, `SELECT payload, state, deleted_at, content_purged, fetched_at FROM xm_post WHERE post_id = $1`, id).Scan(&raw, &out.State, &out.DeletedAt, &out.Purged, &out.FetchedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
