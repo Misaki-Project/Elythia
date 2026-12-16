@@ -62,15 +62,18 @@ type subscriptionLogEntry struct {
 // subscriptionLogPageMax is the most lines one page of the history returns.
 const subscriptionLogPageMax = 100
 
+// subscriptionLogActions are the kinds of lines in the history.
+var subscriptionLogActions = map[string]bool{"subscribe": true, "unsubscribe": true, "approved": true, "rejected": true, "removed": true}
+
 // SubscriptionLog returns userID's history, newest first. untilID が 0 より大きければ、
-// それより古い行から読む。
-func (s *store) SubscriptionLog(ctx context.Context, userID string, untilID int64, limit int) ([]subscriptionLogEntry, error) {
+// それより古い行から読む。action が空でなければ、その種類の行だけを読む。
+func (s *store) SubscriptionLog(ctx context.Context, userID, action string, untilID int64, limit int) ([]subscriptionLogEntry, error) {
 	limit = min(max(limit, 1), subscriptionLogPageMax)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, x_user_id, handle, action, COALESCE(status, ''), actor, at FROM xm_subscription_log
-		WHERE user_id = $1 AND ($2 <= 0 OR id < $2)
+		WHERE user_id = $1 AND ($2 <= 0 OR id < $2) AND ($4 = '' OR action = $4)
 		ORDER BY id DESC LIMIT $3
-	`, userID, untilID, limit)
+	`, userID, untilID, limit, action)
 	if err != nil {
 		return nil, err
 	}
@@ -111,13 +114,15 @@ func (srv *server) adminUserSubscriptionLog(req plugin.Request) (any, error) {
 	}
 	body := struct {
 		UserID  string `json:"userId"`
+		Action  string `json:"action"`
 		UntilID int64  `json:"untilId,string"`
 		Limit   int    `json:"limit"`
 	}{Limit: 20}
-	if err := plugin.BindStrict(req, &body); err != nil || !localUserIDPattern.MatchString(body.UserID) || body.UntilID < 0 || body.Limit < 1 || body.Limit > subscriptionLogPageMax {
+	if err := plugin.BindStrict(req, &body); err != nil || !localUserIDPattern.MatchString(body.UserID) || body.UntilID < 0 || body.Limit < 1 || body.Limit > subscriptionLogPageMax ||
+		(body.Action != "" && !subscriptionLogActions[body.Action]) {
 		return nil, badRequest("invalid request")
 	}
-	entries, err := srv.store.SubscriptionLog(req.Context(), body.UserID, body.UntilID, body.Limit)
+	entries, err := srv.store.SubscriptionLog(req.Context(), body.UserID, body.Action, body.UntilID, body.Limit)
 	if err != nil {
 		return nil, err
 	}

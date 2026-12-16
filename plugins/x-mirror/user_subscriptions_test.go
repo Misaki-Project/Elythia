@@ -67,6 +67,13 @@ func TestAdminUserSubscriptionsAndHistory(t *testing.T) {
 	if !slices.Equal(append(first, rest...), want) || firstIDs[0] != ids[0] {
 		t.Fatalf("pages = %v + %v", first, rest)
 	}
+	// 種類で絞れる。
+	if only, _ := read(`{"userId":"u1","action":"subscribe"}`); len(only) != 3 || only[0].handle != "bob" || only[2].handle != "alice" {
+		t.Fatalf("subscribe only = %v", only)
+	}
+	if only, _ := read(`{"userId":"u1","action":"rejected"}`); len(only) != 1 || only[0].handle != "zed" {
+		t.Fatalf("rejected only = %v", only)
+	}
 	if u2, _ := read(`{"userId":"u2"}`); len(u2) != 2 || u2[0].action != "unsubscribe" {
 		t.Fatalf("u2 history = %v", u2)
 	}
@@ -78,7 +85,7 @@ func TestAdminUserSubscriptionsAndHistory(t *testing.T) {
 	}
 	for path, bads := range map[string][]string{
 		"POST /admin/user/subscriptions":    {`{}`, `{"userId":"a-b"}`, `{"userId":"u1","x":1}`},
-		"POST /admin/user/subscription-log": {`{}`, `{"userId":"u1","limit":0}`, `{"userId":"u1","limit":101}`, `{"userId":"u1","untilId":"-1"}`},
+		"POST /admin/user/subscription-log": {`{}`, `{"userId":"u1","limit":0}`, `{"userId":"u1","limit":101}`, `{"userId":"u1","untilId":"-1"}`, `{"userId":"u1","action":"other"}`},
 	} {
 		for _, bad := range bads {
 			_, err := e.do(t, path, mod(bad))
@@ -109,7 +116,7 @@ func TestMigrationSeedsSubscriptionLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newStore(db)
-	got, err := s.SubscriptionLog(ctx, "u2", 0, 10)
+	got, err := s.SubscriptionLog(ctx, "u2", "", 0, 10)
 	if err != nil || len(got) != 1 || got[0].Handle != "alice" || got[0].Action != "subscribe" || got[0].Actor != "u2" || got[0].At.Year() != 2026 || got[0].At.Day() != 3 {
 		t.Fatalf("seeded = %+v, %v", got, err)
 	}
