@@ -12,6 +12,8 @@ import AdminPage from './AdminPage.vue';
 import AdminAccountPage from './AdminAccountPage.vue';
 import AdminAccountsPage from './AdminAccountsPage.vue';
 import AdminPendingPage from './AdminPendingPage.vue';
+import AdminUserHistoryPage from './AdminUserHistoryPage.vue';
+import AdminUserSubscriptionsPage from './AdminUserSubscriptionsPage.vue';
 import UserSubscriptionsCard from './UserSubscriptionsCard.vue';
 import type { Subscription } from './api.js';
 import { definePlugin } from '@/plugin-api.js';
@@ -43,6 +45,8 @@ export default definePlugin({
 		{ path: '/account/:xUserId', component: AdminAccountPage, admin: true },
 		{ path: '/accounts', component: AdminAccountsPage, admin: true },
 		{ path: '/pending', component: AdminPendingPage, admin: true },
+		{ path: '/user/:userId/subscriptions', component: AdminUserSubscriptionsPage, admin: true },
+		{ path: '/user/:userId/history', component: AdminUserHistoryPage, admin: true },
 	],
 	// ホーム・ローカルなどと並ぶタブと、デッキの専用カラムに出す (#75)。
 	timelines: [{
