@@ -92,10 +92,27 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<button v-if="attachmentLoadFailed && photoRetryable" type="button" class="_button" @click="retryVisiblePhotos">写真を再試行</button>
 		<a v-for="link in mediaErrorLinks" :key="link.href" :href="link.href" target="_blank" rel="nofollow noopener noreferrer" @click.stop>{{ link.label }}</a>
 	</div>
+	<!--
+		x-mirror でそのポストに付いているリアクション (#145)。本体のノートと同じ部品で出し、送り先は
+		provideReactionTarget で x-mirror に差し替える。x-mirror が無い・見られないときは出さない。
+	-->
+	<MkReactionsViewer
+		v-if="localReactions != null"
+		:class="$style.reactions"
+		:noteId="data.post.id"
+		:reactions="localReactions.counts"
+		:reactionEmojis="{}"
+		:myReaction="localReactions.mine ?? null"
+	/>
 	<footer :class="$style.footer">
 		<span aria-label="返信"><i class="ti ti-arrow-back-up"></i> {{ formatCount(data.post.replies) }}</span>
 		<span aria-label="リポストと引用"><i class="ti ti-repeat"></i> {{ formatCount(repostCount) }}</span>
 		<span aria-label="いいね"><i class="ti ti-heart"></i> {{ formatCount(data.post.likes) }}</span>
+		<button v-if="localReactions != null" ref="reactButton" type="button" class="_button" :class="$style.reactButton" title="リアクション(Elythia内だけ)" data-fx-react @click.stop="toggleReact()">
+			<i v-if="localReactions.mine != null" class="ti ti-minus" style="color: var(--MI_THEME-accent);"></i>
+			<i v-else class="ti ti-plus"></i>
+			<span v-if="localReactionTotal > 0">{{ localReactionTotal }}</span>
+		</button>
 		<!-- 翻訳やリンクのコピーは、本体のメニューにまとめる (#145)。 -->
 		<button ref="menuButton" type="button" class="_button" :class="$style.menuButton" aria-label="その他" data-fx-menu @click.stop="openMenu"><i class="ti ti-dots"></i></button>
 	</footer>
@@ -121,9 +138,9 @@ import type { PreviewResponse, PublicPost, PublicVideo } from './api.js';
 import type { PhotoState } from './photo-gallery.js';
 import type { MenuItem, PluginMediaItem, PreviewContext, PreviewInput } from '@/plugin-api.js';
 import type { ResourceLease } from './media-cache.js';
-import { MkA, MkTime, MkTranslation, alert, popupMenu, toast, translationTargetLang, translatorAvailable } from '@/plugin-api.js';
-import { xMirrorLinks, xMirrorPostPath, xMirrorProfilePath } from './x-mirror-links.js';
-import type { XMirrorLinks } from './x-mirror-links.js';
+import { MkA, MkReactionsViewer, MkTime, MkTranslation, alert, confirmReaction, getUsers, popupMenu, provideReactionTarget, showReactionPicker, toast, translationTargetLang, translatorAvailable } from '@/plugin-api.js';
+import { setXMirrorReaction, xMirrorLinks, xMirrorPostPath, xMirrorProfilePath, xMirrorReactionUsers, xMirrorReactions } from './x-mirror-links.js';
+import type { XMirrorLinks, XMirrorReactions } from './x-mirror-links.js';
 import { isRetryablePhotoState, loadPhotoIndexesSequentially, orderPhotoPreviews, photoErrorMessage, photoStateForFailure } from './photo-gallery.js';
 import { fetchPreparedPublicBlob } from './public-media.js';
 import type { PreparedPublicMedia } from './public-media.js';
@@ -247,6 +264,75 @@ const postTo = computed(() => mirror.value.post && props.data.post != null ? xMi
 const quoteAuthorTo = computed(() => mirror.value.profile && props.data.post?.quote != null ? xMirrorProfilePath(props.data.post.quote.author.screenName) : null);
 const quoteTo = computed(() => mirror.value.post && props.data.post?.quote != null ? xMirrorPostPath(props.data.post.quote.id) : null);
 const mentionTo = computed(() => mirror.value.profile ? xMirrorProfilePath : undefined);
+
+// x-mirror のリアクション (#145)。x-mirror が無い・見られない・聞けないときは null のままで、何も出さない。
+const localReactions = ref<XMirrorReactions | null>(null);
+const reactButton = useTemplateRef('reactButton');
+const localReactionTotal = computed(() => Object.values(localReactions.value?.counts ?? {}).reduce((sum, n) => sum + Math.max(0, n), 0));
+watch(() => props.data.post?.id, async id => {
+	localReactions.value = null;
+	if (id == null) return;
+	const got = await xMirrorReactions(id);
+	// まだ x-mirror に無いポストも、リアクションできるように空で出す。
+	if (props.data.post?.id === id && (await xMirrorLinks()).post) localReactions.value = got ?? { counts: {} };
+}, { immediate: true });
+
+// 自分のリアクションを reaction にする (null なら取り消す)。表示を先に変え、失敗したら戻す。
+async function setReaction(reaction: string | null): Promise<void> {
+	const post = props.data.post;
+	const current = localReactions.value;
+	if (post == null || current == null) return;
+	const before = { ...current, counts: { ...current.counts } };
+	const next = { ...before, counts: { ...before.counts } };
+	if (before.mine != null) {
+		next.counts[before.mine] = (next.counts[before.mine] ?? 1) - 1;
+		if (next.counts[before.mine] <= 0) delete next.counts[before.mine];
+	}
+	if (reaction != null) next.counts[reaction] = (next.counts[reaction] ?? 0) + 1;
+	next.mine = reaction ?? undefined;
+	localReactions.value = next;
+	try {
+		await setXMirrorReaction(post.id, reaction);
+		if (reaction != null) {
+			// x-mirror は `:name:` を `:name@.:` で持つ。表示のキーも揃える。
+			const stored = /^:[^@:]+:$/.test(reaction) ? `${reaction.slice(0, -1)}@.:` : reaction;
+			if (stored !== reaction) {
+				const fixed = { ...next, counts: { ...next.counts } };
+				fixed.counts[stored] = (fixed.counts[stored] ?? 0) + (fixed.counts[reaction] ?? 0);
+				delete fixed.counts[reaction];
+				fixed.mine = stored;
+				localReactions.value = fixed;
+			}
+		}
+	} catch {
+		localReactions.value = before;
+		void alert({ type: 'error', text: 'リアクションできませんでした' });
+	}
+}
+
+// チップを押したときも、本体と同じ流れ(確認など)を通ってここへ来る。カードの中だけに効く。
+provideReactionTarget({
+	create: reaction => setReaction(reaction),
+	delete: () => setReaction(null),
+	async users(reaction) {
+		const post = props.data.post;
+		if (post == null) return [];
+		const list = await xMirrorReactionUsers(post.id, reaction);
+		return getUsers(list.map(r => r.userId));
+	},
+});
+
+// 本体のノートと同じく、リアクションしていれば取り消し、していなければピッカーを開く。
+function toggleReact(): void {
+	if (localReactions.value?.mine != null) {
+		void setReaction(null);
+		return;
+	}
+	void showReactionPicker(reactButton.value, async reaction => {
+		if (await confirmReaction(reaction)) void setReaction(reaction);
+	});
+}
+
 const quoteAuthorProfileUrl = computed(() => props.data.post?.quote?.author.profileUrl ?? null);
 
 function xStatusUrl(id?: string): string | null {
@@ -663,8 +749,11 @@ onBeforeUnmount(() => { clearMedia(); });
 .mediaError { margin: 10px 14px; color: var(--MI_THEME-warn); font-size: 0.85em; }
 .footer { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--MI_THEME-divider); color: var(--MI_THEME-fgTransparentWeak); font-size: 0.85em; }
 .footer span { display: inline-flex; align-items: center; gap: 5px; }
+.reactButton { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 0 4px; color: inherit; }
 .menuButton { margin-left: auto; padding: 0 4px; color: inherit; }
+.reactButton + .menuButton { margin-left: 0; }
 .communityNote { margin: 0 14px 12px; }
+.reactions { margin: 0 14px 8px; }
 .legacyFooter { display: none; }
 .more { display: block; width: max-content; margin: -8px 14px 12px; color: var(--MI_THEME-accent); text-decoration: none; }
 .stale { margin: -4px 14px 12px; color: var(--MI_THEME-warn); font-size: 0.85em; }

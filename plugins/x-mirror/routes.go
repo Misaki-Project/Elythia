@@ -207,6 +207,7 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/translate", srv.translate)
 	r.POST("/show", srv.show)
 	r.POST("/react", srv.react)
+	r.POST("/reactions/summary", srv.reactionSummary)
 	r.POST("/unreact", srv.unreact)
 	r.POST("/reactions", srv.reactions)
 	r.POST("/related", srv.related)
@@ -701,7 +702,8 @@ func (srv *server) show(req plugin.Request) (any, error) {
 }
 
 func (srv *server) react(req plugin.Request) (any, error) {
-	if _, err := allow(req, canAny, "x-mirror"); err != nil {
+	policy, err := allow(req, canAny, "x-mirror")
+	if err != nil {
 		return nil, err
 	}
 	var body struct {
@@ -711,7 +713,8 @@ func (srv *server) react(req plugin.Request) (any, error) {
 	if err := plugin.BindStrict(req, &body); err != nil || !statusIDPattern.MatchString(body.PostID) || !validReaction(body.Reaction) {
 		return nil, badRequest("invalid reaction")
 	}
-	err := srv.store.React(req.Context(), req.UserID(), body.PostID, normalizeReaction(body.Reaction), time.Now())
+	// まだ保存していないポストを取りに行くのは、ポストの詳細を見られる人だけ。
+	err = srv.reactFetching(req.Context(), req.UserID(), body.PostID, normalizeReaction(body.Reaction), policy.Post, time.Now())
 	if errors.Is(err, errNotFound) {
 		return nil, plugin.NewCodedStatusError(http.StatusNotFound, "post not found", "NO_SUCH_POST")
 	}
