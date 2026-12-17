@@ -1447,6 +1447,26 @@ frontend では、`translatorAvailable()` (ロールとサーバーの設定の�
 `translationTargetLang()` (本体のノートの翻訳と同じ訳す先の言語) で翻訳のボタンを出すかを決め、
 訳は本体のノートと同じ見た目の `MkTranslation` (props: `translating`、`translation`) で出す。
 
+### 時系列のグラフを描く
+
+取得の回数やエラーの数のような時系列は、`MkPluginChart` で描く。本体の管理画面のグラフと
+同じ Chart.js の設定 (テーマ、ツールチップ、時刻の縦線、押すと系列を隠せる凡例) になる。
+Chart.js を自分の依存に足して描かない (見た目と操作が本体とずれる)。
+
+```vue
+<MkPluginChart
+	:times="buckets.map(b => b.start)"
+	:series="[{ label: '成功', data: buckets.map(b => b.ok) }, { label: '429', data: buckets.map(b => b.limited), color: '#FF4560' }]"
+	unit="hour" type="bar" stacked
+/>
+```
+
+- `times` は各値の区間の始まり (ISO 8601 の文字列、ミリ秒、`Date`)。`series` の `data` は `times` と同じ順に並べ、
+  長さが違えば短い方に合わせる。値の無い時刻は `null` (折れ線はそこで切れる)
+- `unit` は目盛りの単位 (`minute` / `hour` / `day`)。`type` は `bar` (既定) か `line`、`stacked` で積み上げる
+- 割合は `yMax: 100` と `ySuffix: '%'` で描く。`color` は `#rrggbb` だけを読み、省くと本体のグラフと同じ順の色になる
+- 系列の名前 (`label`) は凡例とツールチップにそのまま出る。プラグインが訳した文字列を渡す
+
 ### モデレーションログに残す
 
 モデレーターの操作 (投稿の削除、アカウントの停止など) は、`plugin.LogModeration` で本体の
@@ -2167,6 +2187,7 @@ PluginPage: { path, component, navTitle?, navIcon?, explore?, loginRequired?, ad
     PasteTextTransform / PasteTextTransformOptions / PluginMediaItem
     NoteOptionDefinition / NoteHeaderBadgeDefinition / BadgeNote
     PluginTimeline / PluginTimelineSetting / PluginTimelineProps
+    PluginChartSeries / PluginChartType / PluginChartUnit
 関数: getUsers(ids) / translatorAvailable() / translationTargetLang()
 再公開: MkInput / MkButton / MkFolder / MkLoading
         MkSelect / MkSwitch / MkRadios / MkAvatar / MkUserName / MkTime / PageWithHeader
@@ -2176,6 +2197,7 @@ PluginPage: { path, component, navTitle?, navIcon?, explore?, loginRequired?, ad
         MkPluginSecrets (秘密の値の入力欄。props: plugin)
         MkSensitiveMedia (センシティブなメディアを隠す枠。props: isSensitive / type / size / controls)
         MkTranslation (ノートと同じ翻訳の枠。props: translating / translation)
+        MkPluginChart (時系列のグラフ。props: times / series / unit / type / stacked / yMax / ySuffix / legend / height)
 ```
 
 ## やってはいけないこと
