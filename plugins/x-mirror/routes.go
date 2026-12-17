@@ -567,7 +567,7 @@ func (srv *server) loadOrFetch(ctx context.Context, id string, now time.Time) (*
 	if err != nil || fetched == nil {
 		return nil, err
 	}
-	return &storedPost{Post: *fetched, State: "visible"}, nil
+	return &storedPost{Post: *fetched, State: "visible", FetchedAt: now}, nil
 }
 
 // refreshStale fetches again a post saved by an older version (MediaVersion)
@@ -593,6 +593,33 @@ func (srv *server) refreshStale(ctx context.Context, stored *storedPost) *stored
 		out.Post.MediaVersion = mediaVersionCurrent
 		return &out
 	}
+	out.Post = *got
+	out.FetchedAt = time.Now()
+	return &out
+}
+
+// engagementRefresh is how old a post may be before the detail view fetches it
+// again to update the counts (いいね・返信・リポスト・引用)。
+const engagementRefresh = time.Hour
+
+// refreshEngagement fetches again a post fetched more than engagementRefresh
+// ago and returns it (詳細を開いたときだけ)。取りに行けないとき (止まっている・枠が無い)
+// やXに無かったときは、手元のものをそのまま返す。隠した行は取り直さない。
+func (srv *server) refreshEngagement(ctx context.Context, stored *storedPost, now time.Time) *storedPost {
+	if stored.State != "visible" || !srv.cfg.ExternalFetchEnabled || now.Sub(stored.FetchedAt) < engagementRefresh {
+		return stored
+	}
+	got, err := srv.poller.FetchForDetail(ctx, stored.Post.ID, now)
+	if err != nil {
+		if !errors.Is(err, errFetchUnavailable) {
+			srv.log.Warn("x-mirror could not refresh a post", "postId", stored.Post.ID, "class", errorClass(err))
+		}
+		return stored
+	}
+	if got == nil {
+		return stored
+	}
+	out := *stored
 	out.Post = *got
 	return &out
 }
@@ -622,7 +649,9 @@ func (srv *server) show(req plugin.Request) (any, error) {
 		return map[string]any{"post": &postDTO{post: post{ID: id}, State: stored.State}}, nil
 	}
 	// 古い版で保存したポストは、開いたときに取り直す (複数の動画などを読み直す)。
+	// 新しい版でも、1時間より前に取ったものは数が古いので取り直す。
 	stored = srv.refreshStale(ctx, stored)
+	stored = srv.refreshEngagement(ctx, stored, now)
 	main := publicPost(stored.Post, stored.State)
 	main.ContentPurged = stored.Purged
 	if err := srv.attachQuote(ctx, main, moderator); err != nil {
