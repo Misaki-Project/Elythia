@@ -471,11 +471,20 @@ export type NoteHeaderBadgeDefinition = {
 /** A registered note header badge. */
 export type NoteHeaderBadgeRegistration = NoteHeaderBadgeDefinition & { plugin: string };
 
-/** A fetched media Blob owned by a plugin, rather than a drive file. */
-export type PluginMediaItem = {
+/**
+ * Media owned by a plugin, rather than a drive file: a fetched Blob, or for
+ * video and audio the URL of the plugin's own route (#153)。
+ *
+ * URL は、プラグインのバックエンドが `plugin.MediaURL` で出した再生用の URL
+ * (`/api/plugin/<自分の名前>/...?_mu=...`) だけを受ける。ブラウザが Range で
+ * 必要な部分を順に取りに行くので、長い動画を一括で読まずに再生でき、どこへでも
+ * シークできる。どこまで先読みするかはブラウザが決める。
+ */
+export type PluginMediaItem = PluginMediaItemBase & ({ blob: Blob; url?: never } | { url: string; blob?: never });
+
+type PluginMediaItemBase = {
 	id: string;
 	type: 'image' | 'video' | 'audio';
-	blob: Blob;
 	width?: number | null;
 	height?: number | null;
 	filename?: string | null;
@@ -756,7 +765,10 @@ export type PluginHost = {
 	/** Fetches a Response from this plugin's root-relative API path using the host session. */
 	fetch(path: string, options?: RequestInit): Promise<Response>;
 
-	/** Opens browser-safe fetched Blobs in the host media viewer. */
+	/**
+	 * Opens browser-safe fetched Blobs, or media URLs of this plugin's own
+	 * routes (video and audio only), in the host media viewer.
+	 */
 	openMedia(items: PluginMediaItem[], initialId?: string): Promise<void>;
 
 	/**
@@ -1255,6 +1267,25 @@ async function loadSensitiveMediaJudge(): Promise<SensitiveMediaJudge> {
 	}
 }
 
+/**
+ * Whether value is a media URL of the plugin's own route (#153): same origin,
+ * inside prefix, no escapes or dot segments, and one `_mu` signature.
+ * `fetch` と同じ形の制限に、署名があることを足す。署名の正しさはバックエンドが見る。
+ */
+function isOwnPluginMediaURL(value: unknown, prefix: string): value is string {
+	if (typeof value !== 'string' || !value.startsWith(prefix) || value.includes('#')) return false;
+	const rawPath = value.split('?')[0];
+	if (/[%\\\s]/.test(rawPath) || rawPath.split('/').some(segment => segment === '.' || segment === '..')) return false;
+	let url: URL;
+	try {
+		url = new URL(value, window.location.origin);
+	} catch {
+		return false;
+	}
+	return url.origin === window.location.origin && url.pathname.startsWith(prefix) &&
+		url.searchParams.getAll('_mu').length === 1 && url.searchParams.get('_mu') !== '' && !url.searchParams.has('i');
+}
+
 function buildHost(name: string, sensitive: SensitiveMediaJudge): PluginHost {
 	const pluginAPIPrefix = `/api/plugin/${name}/`;
 	return {
@@ -1314,6 +1345,15 @@ function buildHost(name: string, sensitive: SensitiveMediaJudge): PluginHost {
 			if (items.length === 0) return;
 			// URL生成より前に全件を検証し、型不一致やSVGを表示対象にしない。
 			for (const item of items) {
+				if (item.blob == null && item.url != null) {
+					// 再生用の URL (#153) は、自分のルートの、署名の付いたものだけ。
+					// 中身の型はバックエンドの応答 (BrowserSafeContentType) が決めるので、
+					// 画像は受けない (画像は blob で渡せば足りる)。
+					if (!['video', 'audio'].includes(item.type) || !isOwnPluginMediaURL(item.url, pluginAPIPrefix)) {
+						throw new Error(`Plugin media ${item.id} has an invalid media URL`);
+					}
+					continue;
+				}
 				const mime = item.blob instanceof Blob ? item.blob.type.split(';')[0].trim().toLowerCase() : '';
 				if (!['image', 'video', 'audio'].includes(item.type) || !mime.startsWith(`${item.type}/`) || !FILE_TYPE_BROWSERSAFE.includes(mime)) {
 					throw new Error(`Plugin media ${item.id} has an invalid MIME type`);
@@ -1328,6 +1368,12 @@ function buildHost(name: string, sensitive: SensitiveMediaJudge): PluginHost {
 			};
 			try {
 				const contents = items.map<Content>(item => {
+					if (item.blob == null) {
+						return {
+							id: item.id, type: item.type, url: item.url, width: item.width, height: item.height,
+							filename: item.filename, alt: item.alt, isSensitive: item.isSensitive === true,
+						};
+					}
 					const url = URL.createObjectURL(item.blob);
 					objectUrls.push(url);
 					return {

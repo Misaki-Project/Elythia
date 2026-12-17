@@ -33,6 +33,9 @@ var SensitiveQueryParams = map[string]struct{}{
 	"client_secret": {},
 	"secret":        {},
 	"password":      {},
+	// プラグインの再生用の URL の署名 (#153)。期限までは、その利用者として
+	// そのパスを開ける。
+	"_mu": {},
 }
 
 // Query returns rawQuery with the values of sensitive parameters replaced by

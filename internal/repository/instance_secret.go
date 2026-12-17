@@ -20,6 +20,10 @@ const MediaProxySecretKey = "mediaProxySecret"
 // config 項目を増やさずに、初回自動生成 / 再起動とワーカー跨ぎで一貫させる。
 const SignupFormTokenKey = "signupFormTokenSecret"
 
+// PluginMediaURLSecretKey is the instance_secret key holding the HMAC signing
+// key of plugin media URLs (#153)。
+const PluginMediaURLSecretKey = "pluginMediaURLSecret"
+
 // generatedSecretBytes is the entropy of a generated secret. 32 bytes matches
 // the HMAC-SHA256 block usage and is stored hex-encoded.
 const generatedSecretBytes = 32

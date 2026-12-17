@@ -43,9 +43,11 @@ plugin/plugintest:   field Request.Moderator bool
 plugin/plugintest:   field Request.Params map[string]string
 plugin/plugintest:   field Request.Query map[string]string
 plugin/plugintest:   field Request.UserID string
+plugin/plugintest:   field Request.ViaMediaURL bool
 plugin/plugintest:   field Schedule.Cron string
 plugin/plugintest:   field Schedule.Name string
 plugin/plugintest:   field Schedule.Payload any
+plugin/plugintest: const MediaURLPrefix
 plugin/plugintest: func (*Harness) AbuseReports(plugin.Definition)
 plugin/plugintest: func (*Harness) Context() plugin.Context
 plugin/plugintest: func (*Harness) DeliverPeer(string, any) (any, error)
@@ -107,8 +109,13 @@ plugin:   field ActiveRoleAssignment.AssignmentID string
 plugin:   field ActiveRoleAssignment.RoleID string
 plugin:   field Blob.Body []byte
 plugin:   field Blob.CacheControl string
+plugin:   field Blob.ContentRange *ContentRange
 plugin:   field Blob.ContentType string
 plugin:   field Blob.WriteTimeout time.Duration
+plugin:   field ByteRange.End int64
+plugin:   field ByteRange.Start int64
+plugin:   field ContentRange.Start int64
+plugin:   field ContentRange.Total int64
 plugin:   field Definition.APIVersion int
 plugin:   field Definition.AbuseReports func(Context, AbuseReports) error
 plugin:   field Definition.EffectivePolicies func(Context, EffectivePolicyInvalidator) (EffectivePolicyRegistration, error)
@@ -216,6 +223,7 @@ plugin:   method EffectivePolicyInvalidator.InvalidateUser(context.Context, stri
 plugin:   method InternalCallerRequest.InternalCaller() (string, bool)
 plugin:   method Jobs.Handle(string, JobHandler)
 plugin:   method Jobs.Schedule(string, string, any)
+plugin:   method MediaURLRequest.MediaURL(string, time.Duration) (string, error)
 plugin:   method ModerationLogContext.LogModeration(context.Context, ModerationLogEntry) error
 plugin:   method Notifications.Handle(NotificationHandler)
 plugin:   method Peer.Handle(PeerHandler)
@@ -246,10 +254,12 @@ plugin: const AbuseReportCreated
 plugin: const AbuseReportResolved
 plugin: const DeliveryTargetsExclude
 plugin: const DeliveryTargetsInclude
+plugin: const MaxMediaURLTTL
 plugin: const MaxModerationLogInfoBytes
 plugin: const MaxModerationLogReason
 plugin: const MaxModerationLogTarget
 plugin: const MaxRawBodyBytes
+plugin: const MediaURLQueryKey
 plugin: const ModerationLogMediaUnknown
 plugin: const ModerationLogPreviewRunes
 plugin: const NotificationChatMessage
@@ -269,6 +279,8 @@ plugin: const ReversiGameSettings
 plugin: const ReversiGameStarted
 plugin: func (*APIError) Error() string
 plugin: func (*StatusError) Error() string
+plugin: func (ByteRange) Header() string
+plugin: func (ByteRange) Limit(int64) ByteRange
 plugin: func (Definition) Validate() error
 plugin: func (DeliveryTargets) Allows(string) bool
 plugin: func (EffectivePolicyRegistration) Validate() error
@@ -280,8 +292,10 @@ plugin: func Errorf(int, string, ...any) *StatusError
 plugin: func ExtractStatusError(error) (*StatusError, string)
 plugin: func InternalCaller(Request) (string, bool)
 plugin: func LogModeration(Context, context.Context, ModerationLogEntry) error
+plugin: func MediaURL(Request, string, time.Duration) (string, error)
 plugin: func NewCodedStatusError(int, string, string) error
 plugin: func NoRetry(error) error
+plugin: func ParseByteRange(string) (ByteRange, bool)
 plugin: func Register(Definition)
 plugin: func Registered() []Definition
 plugin: func WithDedup(time.Duration) EnqueueOption
@@ -297,10 +311,12 @@ plugin: type Account struct
 plugin: type Accounts interface
 plugin: type ActiveRoleAssignment struct
 plugin: type Blob struct
+plugin: type ByteRange struct
 plugin: type Caller interface
 plugin: type CheckedRolePolicyRequest interface
 plugin: type CheckedUserRolePolicyContext interface
 plugin: type Config interface
+plugin: type ContentRange struct
 plugin: type Context interface
 plugin: type Definition struct
 plugin: type DeliveryTargets struct
@@ -317,6 +333,7 @@ plugin: type Image struct
 plugin: type InternalCallerRequest interface
 plugin: type JobHandler func
 plugin: type Jobs interface
+plugin: type MediaURLRequest interface
 plugin: type Migration struct
 plugin: type ModerationLogContext interface
 plugin: type ModerationLogEntry struct
@@ -348,6 +365,7 @@ plugin: var ErrAccountSuspended
 plugin: var ErrBadNoteOption
 plugin: var ErrBadPeerPayload
 plugin: var ErrInvalidUsername
+plugin: var ErrMediaURLUnavailable
 plugin: var ErrModerationLogUnavailable
 plugin: var ErrNoRetry
 plugin: var ErrRawBodyTooLarge

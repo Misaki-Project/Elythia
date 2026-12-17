@@ -76,6 +76,11 @@ type Blob struct {
 	// Zero keeps the existing unbounded behavior. Negative values are rejected.
 	// The host enforces a positive value before writing the response body.
 	WriteTimeout time.Duration
+
+	// ContentRange, when set, makes this a 206 Partial Content response that
+	// carries one part of a larger resource (#153)。要求の Range は
+	// [ParseByteRange] で読む。
+	ContentRange *ContentRange
 }
 
 // Request is the plugin-facing view of an HTTP request.

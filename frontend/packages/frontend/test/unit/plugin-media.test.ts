@@ -121,6 +121,49 @@ describe('plugin media viewer', () => {
 		expect(mocks.popup).not.toHaveBeenCalled();
 	});
 
+	test('plays a signed media URL of its own route without fetching it (#153)', async () => {
+		const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:poster');
+		const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+		const fetch = vi.spyOn(window, 'fetch');
+		const api = await host();
+		const url = '/api/plugin/example/media/video/1?noteId=n1&_mu=viewer.1800000000.sig';
+		await api.openMedia([
+			{ id: 'stream', type: 'video', url, filename: 'x.mp4', isSensitive: true, initiallyRevealed: true },
+			{ id: 'still', type: 'image', blob: new Blob(['i'], { type: 'image/png' }) },
+		], 'stream');
+		expect(fetch).not.toHaveBeenCalled();
+		expect(create).toHaveBeenCalledTimes(1);
+		const [component, props, events] = mocks.popup.mock.calls[0];
+		await component;
+		expect(props).toMatchObject({ defaultIndex: 0, contents: [{ id: 'stream', type: 'video', url, filename: 'x.mp4', isSensitive: true }, { id: 'still', url: 'blob:poster' }], initiallyRevealedContentIds: ['stream'] });
+		expect((props as { contents: { thumbnailUrl?: string }[] }).contents[0].thumbnailUrl).toBeUndefined();
+		(events as { closed(): void }).closed();
+		expect(revoke.mock.calls).toEqual([['blob:poster']]);
+	});
+
+	test.each([
+		['an image', 'image', '/api/plugin/example/media/1?_mu=s'],
+		['no signature', 'video', '/api/plugin/example/media/1'],
+		['an empty signature', 'video', '/api/plugin/example/media/1?_mu='],
+		['two signatures', 'video', '/api/plugin/example/media/1?_mu=a&_mu=b'],
+		['another plugin', 'video', '/api/plugin/another/media/1?_mu=s'],
+		['a prefix-sharing plugin', 'video', '/api/plugin/example-other/media/1?_mu=s'],
+		['another origin', 'video', 'https://other.example/api/plugin/example/media/1?_mu=s'],
+		['a protocol-relative URL', 'video', '//other.example/api/plugin/example/media/1?_mu=s'],
+		['a dot segment', 'video', '/api/plugin/example/../another/media?_mu=s'],
+		['an escaped dot segment', 'video', '/api/plugin/example/%2e%2e/another?_mu=s'],
+		['a backslash', 'audio', '/api/plugin/example/media\\..\\x?_mu=s'],
+		['a fragment', 'audio', '/api/plugin/example/media/1?_mu=s#t=10'],
+		['an access token', 'video', '/api/plugin/example/media/1?_mu=s&i=forged'],
+		['a blob URL', 'video', 'blob:https://example.test/1'],
+	] as const)('rejects a media URL with %s', async (_why, type, url) => {
+		const create = vi.spyOn(URL, 'createObjectURL');
+		const api = await host();
+		await expect(api.openMedia([{ id: 'bad', type, url }])).rejects.toThrow();
+		expect(create).not.toHaveBeenCalled();
+		expect(mocks.popup).not.toHaveBeenCalled();
+	});
+
 	test('cleans up allocated URLs when opening the viewer fails', async () => {
 		vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:temporary');
 		const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
