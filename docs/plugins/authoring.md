@@ -2198,6 +2198,7 @@ PluginPage: { path, component, navTitle?, navIcon?, explore?, loginRequired?, ad
         MkSensitiveMedia (センシティブなメディアを隠す枠。props: isSensitive / type / size / controls)
         MkTranslation (ノートと同じ翻訳の枠。props: translating / translation)
         MkPluginChart (時系列のグラフ。props: times / series / unit / type / stacked / yMax / ySuffix / legend / height)
+        MkTl (モデレーションログと同じ、日ごとに見出しの入るタイムライン。props: events / groupBy、スロット left / right)
 ```
 
 ## やってはいけないこと

@@ -132,6 +132,13 @@ export const MkTranslation = defineAsyncComponent(() => import('@/components/MkT
  */
 export const MkPluginChart = defineAsyncComponent(() => import('@/components/MkPluginChart.vue'));
 export type { PluginChartSeries, PluginChartType, PluginChartUnit } from '@/utility/plugin-chart.js';
+/**
+ * The day-grouped timeline of the host's moderation log (#141)。
+ * props: { events: { id: string; timestamp: number; data: T }[]; groupBy?: 'd' | 'h' }
+ * スロット left / right に { event, timestamp, delta } を渡す。新しい順に並べ、日 (か時) の
+ * 境目に見出しを入れる。プラグインのモデレーションの履歴を、本体のログと同じ形で出すのに使う。
+ */
+export const MkTl = defineAsyncComponent(() => import('@/components/MkTl.vue'));
 
 /**
  * Whether the viewer may use the server's translator: 本体のノートのメニューの

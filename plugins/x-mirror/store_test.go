@@ -132,7 +132,7 @@ func TestSubscribeFollowsModeAndLimits(t *testing.T) {
 	if err != nil || len(subs) != 2 || subs[0].Handle != "alice" || subs[1].Status != "approved" {
 		t.Fatalf("subscriptions = %+v, %v", subs, err)
 	}
-	if err := s.Unsubscribe(ctx, "u1", xid("alice")); err != nil {
+	if err := s.Unsubscribe(ctx, "u1", xid("alice"), now); err != nil {
 		t.Fatal(err)
 	}
 	if subs, _ := s.Subscriptions(ctx, "u1"); len(subs) != 1 {
