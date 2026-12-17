@@ -64,10 +64,17 @@ func TestNewServer_DeliveryRulesHideNotesFromVisitors(t *testing.T) {
 	}
 	t.Cleanup(func() { db.Exec(`DELETE FROM "note" WHERE "id" IN (?, ?)`, shownID, hiddenID) })
 
+	// inherited は、作成のサービスが返信で呼んだ Inherit の要求 (#160)。
+	var inherited []plugin.NoteDeliveryInheritRequest
 	def := noteDeliveryDef("ndvis", func(plugin.Context) (plugin.NoteDeliveryRegistration, error) {
-		return validNoteDelivery(map[string]plugin.DeliveryTargets{
+		reg := validNoteDelivery(map[string]plugin.DeliveryTargets{
 			hiddenID: {Mode: plugin.DeliveryTargetsExclude, Hosts: []string{"example.test"}},
-		}), nil
+		})
+		reg.Inherit = func(_ context.Context, req plugin.NoteDeliveryInheritRequest) error {
+			inherited = append(inherited, req)
+			return nil
+		}
+		return reg, nil
 	})
 	srv, err := newServer(cfg, db, clients, []plugin.Definition{def}, noopStorage)
 	require.NoError(t, err)
@@ -116,5 +123,20 @@ func TestNewServer_DeliveryRulesHideNotesFromVisitors(t *testing.T) {
 				assert.Equal(t, notes[id], *got.Text)
 			}
 		}
+	})
+
+	// 作成のサービスに配線していないと、返信が返信先の絞りを引き継がない (#160)。
+	t.Run("reply inherits", func(t *testing.T) {
+		rec := serve(http.MethodPost, "/api/notes/create", `{"i":"ndvistoken4203xx","text":"ndvis-reply","replyId":"`+hiddenID+`"}`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var got struct {
+			CreatedNote struct {
+				ID string `json:"id"`
+			} `json:"createdNote"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		t.Cleanup(func() { db.Exec(`DELETE FROM "note" WHERE "id" = ?`, got.CreatedNote.ID) })
+		require.Len(t, inherited, 1)
+		assert.Equal(t, plugin.NoteDeliveryInheritRequest{NoteID: got.CreatedNote.ID, UserID: userID, ReplyID: hiddenID}, inherited[0])
 	})
 }

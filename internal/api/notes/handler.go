@@ -602,11 +602,14 @@ func (h *Handler) Create(c *echo.Context) error {
 		NoExtractEmojis:    req.NoExtractEmojis,
 	}
 	// preparedID はプラグインに条件を書かせたノートの ID。書かせた後にノートを
-	// 保存しなかったら、プラグインに片付けさせる (#4202)。
+	// 保存しなかったら、プラグインに片付けさせる (#4202)。返信と引用は、指定が
+	// 無くても返信先・引用元の条件を書かせうる (#160。書かせるのは作成の
+	// サービス) ので、同じく片付けさせる。
 	var preparedID string
-	if len(req.PluginOptions) > 0 {
+	reqCtx := c.Request().Context()
+	in.Context = reqCtx
+	if len(req.PluginOptions) > 0 || ((req.ReplyID != nil || req.RenoteID != nil) && !h.noteDelivery.Empty()) {
 		options := req.PluginOptions
-		reqCtx := c.Request().Context()
 		in.BeforeInsert = func(noteID string) error {
 			preparedID = noteID
 			return h.noteDelivery.Prepare(reqCtx, noteID, user.ID, options)

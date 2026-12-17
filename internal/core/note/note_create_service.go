@@ -119,6 +119,23 @@ type CreateInput struct {
 	// プラグインが配送先の条件を保存するのに使う (#4199)。保存の
 	// 後に書くと、条件が書かれる前に配送が走りうる。
 	BeforeInsert func(noteID string) error
+	// Context is handed to the NoteDelivery plugins (BeforeInsert の後に呼ぶ
+	// [NoteDeliveryInheritor])。nil なら context.Background()。
+	Context context.Context
+}
+
+// NoteDeliveryInheritor lets the plugins that narrow where local notes
+// federate carry the narrowing of a note over to the local replies and quotes
+// that refer to it (#160). 実装は notedelivery.Registry。
+type NoteDeliveryInheritor interface {
+	Inherit(ctx context.Context, noteID, userID, replyID, quoteID string) error
+}
+
+// SetNoteDeliveryInheritor wires the plugins that carry the delivery targets
+// of the replied or quoted note over to a local reply or quote (#160). nil で
+// 何もしない (初期状態)。
+func (s *CreateService) SetNoteDeliveryInheritor(i NoteDeliveryInheritor) {
+	s.noteDeliveryInheritor = i
 }
 
 // PollInput represents the poll part of a create note input.
@@ -284,6 +301,11 @@ type CreateService struct {
 	silencingProvider   SilencingProvider
 	threadMuteRepo      repository.NoteThreadMutingRepository
 	featuredRanking     FeaturedRanking
+
+	// noteDeliveryInheritor は、返信先・引用元の配送先の絞りを返信・引用に
+	// 引き継がせるプラグイン (#160)。nil で何もしない。
+	noteDeliveryInheritor NoteDeliveryInheritor
+
 	// randFn は featured ランキング更新の 30% sampling 用。テストで固定する。
 	randFn func() float64
 	// localHost は自インスタンスのホスト (idnhost.Puny 済み)。`@user@<自ホスト>`
@@ -1048,6 +1070,9 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 			return nil, err
 		}
 	}
+	if err := s.inheritNoteDelivery(in, note); err != nil {
+		return nil, err
+	}
 
 	federationHookAllowed := true
 	if s.localFederationLocker != nil && in.User.IsLocal() {
@@ -1403,6 +1428,34 @@ func ExtractMentionStructs(text string) []Mention {
 		walk(n)
 	}
 	return out
+}
+
+// inheritNoteDelivery lets the NoteDelivery plugins copy the delivery targets
+// of the note a local reply or quote refers to (#160), right before the note
+// is stored.
+//
+// **本文の無いリノートでは呼ばない。** Announceが運ぶのは元のノートのURIだけで、
+// 取りに来る相手は元のノートの条件で断られる。投票はまだ note.HasPoll に
+// 入っていないので、in.Poll で見る。
+func (s *CreateService) inheritNoteDelivery(in CreateInput, note *model.Note) error {
+	if s.noteDeliveryInheritor == nil || !in.User.IsLocal() {
+		return nil
+	}
+	var replyID, quoteID string
+	if note.ReplyID != nil {
+		replyID = *note.ReplyID
+	}
+	if note.RenoteID != nil && (in.Poll != nil || !IsPureRenote(note)) {
+		quoteID = *note.RenoteID
+	}
+	if replyID == "" && quoteID == "" {
+		return nil
+	}
+	ctx := in.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return s.noteDeliveryInheritor.Inherit(ctx, note.ID, note.UserID, replyID, quoteID)
 }
 
 // IsPureRenote reports whether the persisted note is a pure renote (no text,
