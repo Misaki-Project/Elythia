@@ -220,6 +220,16 @@ func (srv *server) profilePosts(req plugin.Request) (any, error) {
 		if blocked != nil {
 			return map[string]any{"posts": []*postDTO{}, "complete": true, "blocked": true}, nil
 		}
+		// 鍵アカウントは、一覧ごと出さない (#158)。ポストは隠してあるが、ほかの人の
+		// ポストのリポストも、この人の活動なので出さない。Xから取りにも行かない
+		// (鍵アカウントの一覧は取れない)。
+		profile, err := srv.store.Profile(ctx, xUserID)
+		if err != nil {
+			return nil, err
+		}
+		if profile != nil && profile.Profile != nil && profile.Profile.Protected {
+			return map[string]any{"posts": []*postDTO{}, "complete": true, "protected": true}, nil
+		}
 	}
 	if body.UntilID == "" {
 		if err := srv.poller.FetchProfileFeed(ctx, xUserID, body.Handle, body.Feed, now); err != nil {

@@ -373,7 +373,12 @@ func (s *store) SaveProfile(ctx context.Context, xUserID, handle string, p *prof
 			return err
 		}
 	}
-	_, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // Commit で確定しなかった分だけを戻す
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO xm_profile (x_user_id, handle, payload, state, fetched_at, last_error)
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))
 		ON CONFLICT (x_user_id) DO UPDATE SET
@@ -383,6 +388,43 @@ func (s *store) SaveProfile(ctx context.Context, xUserID, handle string, p *prof
 			fetched_at = EXCLUDED.fetched_at,
 			last_error = EXCLUDED.last_error
 	`, xUserID, handle, payload, state, now.UTC(), errClass)
+	if err != nil {
+		return err
+	}
+	// 中身が取れたときだけ、鍵アカウントかどうかに合わせてポストを隠す・戻す (#158)。
+	// 取れなかったとき・アカウントが無くなったときは、前の状態のままにする。
+	if p != nil {
+		if err := applyProtection(ctx, tx, xUserID, p.Protected, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// applyProtection hides the visible posts of an account that turned
+// protected, and restores the ones hidden for it once it is public again (#158)。
+//
+// 隠すのは表示中のポストだけで、理由を protected にする。戻すのは protected の
+// 理由で隠した分だけで、モデレーターの非表示 (moderator) と取得の停止 (block) は
+// 触らない。取得を止めているあいだに公開に戻ったときは、取得の停止の理由に
+// 付け替える (取得を再開したときに戻る)。
+func applyProtection(ctx context.Context, tx *sql.Tx, xUserID string, protected bool, now time.Time) error {
+	if protected {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE xm_post SET state = 'hidden', hidden_at = $2, hidden_by = NULL, hidden_reason = 'protected'
+			WHERE owner_id = $1 AND state = 'visible'
+		`, xUserID, now.UTC())
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		UPDATE xm_post SET
+			state = CASE WHEN b.blocked THEN 'hidden' ELSE 'visible' END,
+			hidden_at = CASE WHEN b.blocked THEN xm_post.hidden_at END,
+			hidden_by = NULL,
+			hidden_reason = CASE WHEN b.blocked THEN 'block' END
+		FROM (SELECT EXISTS (SELECT 1 FROM xm_block WHERE x_user_id = $1) AS blocked) b
+		WHERE owner_id = $1 AND state = 'hidden' AND hidden_reason = 'protected'
+	`, xUserID)
 	return err
 }
 

@@ -71,8 +71,11 @@ type videoDTO struct {
 
 type postDTO struct {
 	post
-	State string   `json:"state"`
-	Quote *postDTO `json:"quote,omitempty"`
+	State string `json:"state"`
+	// HiddenReason is why a hidden post is hidden (moderator / block /
+	// protected、#158)。画面の注記を出し分ける。
+	HiddenReason string   `json:"hiddenReason,omitempty"`
+	Quote        *postDTO `json:"quote,omitempty"`
 	// ReplyTo is the stored post this one replies to, for the timelines (本体の
 	// ノートと同じく、返信元を上に小さく出す。#94)。保存していなければ無い。
 	ReplyTo   *postDTO        `json:"replyTo,omitempty"`
@@ -93,7 +96,7 @@ type postDTO struct {
 
 // listPost is publicPost for a list entry.
 func listPost(sp storedPost) *postDTO {
-	dto := publicPost(sp.Post, sp.State)
+	dto := storedDTO(sp)
 	dto.EntryID = sp.Key
 	dto.RepostedBy = sp.RepostedBy
 	return dto
@@ -107,6 +110,19 @@ func validListCursor(untilID string) bool {
 
 func mediaPath(postID, kind string, index int) string {
 	return fmt.Sprintf("/api/plugin/x-mirror/media/%s/%s/%d", postID, kind, index)
+}
+
+// storedDTO is publicPost for a stored post, with why it is hidden.
+func storedDTO(sp storedPost) *postDTO {
+	dto := publicPost(sp.Post, sp.State)
+	dto.HiddenReason = sp.HiddenReason
+	return dto
+}
+
+// hiddenDTO is the stub shown in place of a post the viewer may not see:
+// IDと状態と隠した理由だけで、中身は出さない。
+func hiddenDTO(id string, sp storedPost) *postDTO {
+	return &postDTO{post: post{ID: id}, State: sp.State, HiddenReason: sp.HiddenReason}
 }
 
 // publicPost rewrites media to the same-origin proxy. 利用者のブラウザから
@@ -443,10 +459,10 @@ func (srv *server) attachQuote(ctx context.Context, dto *postDTO, viewerIsModera
 		return err
 	}
 	if quoted.State != "visible" && !viewerIsModerator {
-		dto.Quote = &postDTO{post: post{ID: quoted.Post.ID}, State: quoted.State}
+		dto.Quote = hiddenDTO(quoted.Post.ID, *quoted)
 		return nil
 	}
-	dto.Quote = publicPost(quoted.Post, quoted.State)
+	dto.Quote = storedDTO(*quoted)
 	return nil
 }
 
@@ -463,7 +479,7 @@ func (srv *server) attachReply(ctx context.Context, dto *postDTO, viewerIsModera
 	if parent.State != "visible" && !viewerIsModerator {
 		return nil
 	}
-	dto.ReplyTo = publicPost(parent.Post, parent.State)
+	dto.ReplyTo = storedDTO(*parent)
 	return nil
 }
 
@@ -572,6 +588,14 @@ func (srv *server) loadOrFetch(ctx context.Context, id string, now time.Time) (*
 	if err != nil || fetched == nil {
 		return nil, err
 	}
+	// 保存した行を読み直す。鍵アカウントの人のポストは隠して保存するので (#158)、
+	// 取ってきたものをそのまま表示中として返さない。取得を止めた人のものなど、
+	// 保存しなかったときだけ、取ってきたものを返す。
+	if saved, err := srv.store.Post(ctx, id); err != nil {
+		return nil, err
+	} else if saved != nil {
+		return saved, nil
+	}
 	return &storedPost{Post: *fetched, State: "visible", FetchedAt: now}, nil
 }
 
@@ -651,13 +675,13 @@ func (srv *server) show(req plugin.Request) (any, error) {
 	}
 	moderator := req.IsModerator()
 	if stored.State != "visible" && !moderator {
-		return map[string]any{"post": &postDTO{post: post{ID: id}, State: stored.State}}, nil
+		return map[string]any{"post": hiddenDTO(id, *stored)}, nil
 	}
 	// 古い版で保存したポストは、開いたときに取り直す (複数の動画などを読み直す)。
 	// 新しい版でも、1時間より前に取ったものは数が古いので取り直す。
 	stored = srv.refreshStale(ctx, stored)
 	stored = srv.refreshEngagement(ctx, stored, now)
-	main := publicPost(stored.Post, stored.State)
+	main := storedDTO(*stored)
 	main.ContentPurged = stored.Purged
 	if err := srv.attachQuote(ctx, main, moderator); err != nil {
 		return nil, err
@@ -680,10 +704,10 @@ func (srv *server) show(req plugin.Request) (any, error) {
 			break
 		}
 		if p.State != "visible" && !moderator {
-			chain = append([]*postDTO{{post: post{ID: parent}, State: p.State}}, chain...)
+			chain = append([]*postDTO{hiddenDTO(parent, *p)}, chain...)
 			break
 		}
-		dto := publicPost(p.Post, p.State)
+		dto := storedDTO(*p)
 		chain = append([]*postDTO{dto}, chain...)
 		parent = p.Post.ReplyToID
 	}
@@ -910,7 +934,7 @@ func (srv *server) related(req plugin.Request) (any, error) {
 	}
 	posts := make([]*postDTO, 0, len(found))
 	for _, sp := range found {
-		dto := publicPost(sp.Post, sp.State)
+		dto := storedDTO(sp)
 		if err := srv.attachQuote(ctx, dto, moderator); err != nil {
 			return nil, err
 		}

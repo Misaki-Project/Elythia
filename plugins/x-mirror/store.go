@@ -507,8 +507,15 @@ func (s *store) SavePost(ctx context.Context, ownerID string, p post, inTimeline
 	}
 	authorHandle := normalizedScreenName(p.Author.ScreenName)
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO xm_post (post_id, owner_id, payload, posted_at, fetched_at, reply_to_post_id, quote_post_id, in_timeline)
-		SELECT $1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8
+		INSERT INTO xm_post (post_id, owner_id, payload, posted_at, fetched_at, reply_to_post_id, quote_post_id, in_timeline, state, hidden_at, hidden_reason)
+		SELECT $1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8,
+			-- 鍵アカウントと分かっている人の新しいポストは、隠して入れる (#158)。
+			CASE WHEN pr.protected THEN 'hidden' ELSE 'visible' END,
+			CASE WHEN pr.protected THEN $5::timestamptz END,
+			CASE WHEN pr.protected THEN 'protected' END
+		FROM (SELECT EXISTS (
+			SELECT 1 FROM xm_profile WHERE x_user_id = $2 AND payload->'protected' = 'true'::jsonb
+		) AS protected) pr
 		-- 取得を止めたアカウントのポストは、一覧の持ち主でも作者でも保存しない
 		-- (取りに行った後で作者が分かる経路のため)。
 		WHERE NOT EXISTS (
@@ -546,9 +553,12 @@ func normalizedScreenName(name string) string {
 }
 
 type storedPost struct {
-	Post      post
-	State     string
-	DeletedAt *time.Time
+	Post  post
+	State string
+	// HiddenReason is why a hidden post is hidden: moderator / block /
+	// protected (#158)。表示中・削除済みなら空。
+	HiddenReason string
+	DeletedAt    *time.Time
 	// Purged is true while the content was emptied by a purging block (モデレーターが
 	// 隠した行だけを残したもの)。表示する前に取り直す。
 	Purged bool
@@ -575,7 +585,7 @@ type reposter struct {
 func (s *store) Post(ctx context.Context, id string) (*storedPost, error) {
 	var raw []byte
 	var out storedPost
-	err := s.db.QueryRowContext(ctx, `SELECT payload, state, deleted_at, content_purged, fetched_at FROM xm_post WHERE post_id = $1`, id).Scan(&raw, &out.State, &out.DeletedAt, &out.Purged, &out.FetchedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT payload, state, COALESCE(hidden_reason, ''), deleted_at, content_purged, fetched_at FROM xm_post WHERE post_id = $1`, id).Scan(&raw, &out.State, &out.HiddenReason, &out.DeletedAt, &out.Purged, &out.FetchedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -651,7 +661,7 @@ func (s *store) listEntries(ctx context.Context, entries, untilKey string, limit
 			UNION ALL
 			SELECT reposted_at FROM xm_repost r WHERE `+repostKeySQL+` = `+until+`
 		)
-		SELECT e.key, p.payload, p.state, p.deleted_at, e.reposter_id, e.sort_at,
+		SELECT e.key, p.payload, p.state, COALESCE(p.hidden_reason, ''), p.deleted_at, e.reposter_id, e.sort_at,
 		       COALESCE(a.handle, pr.handle, ''), COALESCE(a.display_name, pr.payload->>'name', '')
 		FROM entries e
 		JOIN xm_post p ON p.post_id = e.post_id
@@ -672,7 +682,7 @@ func (s *store) listEntries(ctx context.Context, entries, untilKey string, limit
 		var reposterID sql.NullString
 		var sortAt time.Time
 		var handle, name string
-		if err := rows.Scan(&sp.Key, &raw, &sp.State, &sp.DeletedAt, &reposterID, &sortAt, &handle, &name); err != nil {
+		if err := rows.Scan(&sp.Key, &raw, &sp.State, &sp.HiddenReason, &sp.DeletedAt, &reposterID, &sortAt, &handle, &name); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(raw, &sp.Post); err != nil {
@@ -981,7 +991,7 @@ func (s *store) Related(ctx context.Context, postID string, kind relatedKind, wi
 		column = "quote_post_id"
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT payload, state, deleted_at FROM xm_post
+		SELECT payload, state, COALESCE(hidden_reason, ''), deleted_at FROM xm_post
 		WHERE `+column+` = $1 AND ($2 OR state = 'visible')
 		ORDER BY COALESCE((payload->'counts'->>'likes')::bigint, 0) DESC, posted_at DESC, post_id
 		LIMIT $3
@@ -994,7 +1004,7 @@ func (s *store) Related(ctx context.Context, postID string, kind relatedKind, wi
 	for rows.Next() {
 		var raw []byte
 		var sp storedPost
-		if err := rows.Scan(&raw, &sp.State, &sp.DeletedAt); err != nil {
+		if err := rows.Scan(&raw, &sp.State, &sp.HiddenReason, &sp.DeletedAt); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(raw, &sp.Post); err != nil {

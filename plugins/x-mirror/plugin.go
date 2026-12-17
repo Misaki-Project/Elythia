@@ -311,4 +311,13 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	SELECT s.user_id, s.x_user_id, a.handle, 'subscribe', NULL, s.user_id, s.created_at
 	FROM xm_subscription s JOIN xm_account a ON a.x_user_id = s.x_user_id
 	ORDER BY s.created_at, s.user_id;
+`}, {Version: 12, SQL: `
+	-- Xで鍵アカウントになった人のポストを、モデレーター以外に隠す (#158)。理由を
+	-- protected にして、モデレーターの非表示 (moderator) と取得の停止 (block) と分ける。
+	ALTER TABLE xm_post DROP CONSTRAINT xm_post_hidden_reason_check;
+	ALTER TABLE xm_post ADD CONSTRAINT xm_post_hidden_reason_check CHECK (hidden_reason IN ('moderator', 'block', 'protected'));
+	-- いま鍵アカウントだと分かっている人の、表示中のポストを隠す。
+	UPDATE xm_post p SET state = 'hidden', hidden_at = now(), hidden_by = NULL, hidden_reason = 'protected'
+	FROM xm_profile pr
+	WHERE pr.x_user_id = p.owner_id AND pr.payload->'protected' = 'true'::jsonb AND p.state = 'visible';
 `}}
