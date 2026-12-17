@@ -33,6 +33,8 @@ FxTwitter の `community_note` を、本文と同じく `fxtext` でリンクを
 
 x-mirror が有効で、見ている人がロールのポリシーで X のポストやプロフィールを見られるときは、カードの日時と引用先を x-mirror のポストの詳細へ、作者とメンションを x-mirror のプロフィールへつなぎます (#96)。見られないときや x-mirror が無いときは、今までどおり X へのリンクです。見られるかどうかは `plugin/x-mirror/me` に聞きます。
 
+ポストを x-mirror で見られるときは、カードの下に、x-mirror でそのポストに付いているこのサーバーのリアクションを本体のノートと同じ部品で出し、「+」のボタンや既存のリアクションからリアクションできます (x-mirror 側にも同じものが付きます。#145)。画面に並んだカードの分は、1回にまとめて `plugin/x-mirror/reactions/summary` に聞きます。x-mirror が無い・無効・ポストを見られない・聞けないときは、リアクションを聞かず、何も出さず、エラーも出しません (カードは単体で今までどおり動きます)。
+
 ## cache と理由 DTO
 
 post ごとの再取得間隔は既定 60 分です。これは lease/refetch の間隔で、保存行が 60 分で消えるという意味ではありません。利用者別 hourly/daily 上限は `admin/roles` の checked policy、全利用者・プロセス共通の hourly abuse cap は Fx 管理画面の global 設定、lease は PostgreSQL で管理します。旧 `role_rate_limit` 行と per-user 設定列は互換性のため保持しますが、現行 route の権限や取得上限には使いません。旧role-limit fieldsを含む更新payloadは拒否します。
