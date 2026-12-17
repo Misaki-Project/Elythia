@@ -1131,3 +1131,16 @@ test.each([
 	await waitFor(() => expect(view.getByRole('status').textContent).toContain('動画を読み込めませんでした'));
 	expect(api.mock.calls.filter(call => call[0].endsWith('/media/prepare'))).toHaveLength(0);
 });
+
+// カードの応答のコミュニティノートと言語を、そのまま画面へ渡す (#145)。壊れたノートだけを落とす。
+test('the community note and the language reach the card', async () => {
+	const note = { text: 'Context: https://example.test/a', entities: [{ kind: 'url', start: 9, end: 31, href: 'https://example.test/a', display: 'https://example.test/a' }] };
+	api.mockResolvedValueOnce({ ...data(), post: { ...data().post, lang: 'en', communityNote: note } });
+	await expect(loadPreview(input, context, new AbortController().signal)).resolves.toMatchObject({ post: { lang: 'en', communityNote: note } });
+	api.mockResolvedValueOnce({ ...data(), post: { ...data().post, communityNote: { text: 'x', entities: [{ kind: 'url', start: 0, end: 99, href: 'https://example.test/a', display: 'x' }] } } });
+	const broken = await loadPreview(input, context, new AbortController().signal);
+	expect(broken.post?.text).toBe('public body');
+	expect(broken.post?.communityNote).toBeUndefined();
+	api.mockResolvedValueOnce({ ...data(), post: { ...data().post, communityNote: { text: '  ' } } });
+	expect((await loadPreview(input, context, new AbortController().signal)).post?.communityNote).toBeUndefined();
+});

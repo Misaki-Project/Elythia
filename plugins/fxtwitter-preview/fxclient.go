@@ -12,6 +12,7 @@ import (
 	"math"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxtext"
@@ -186,6 +187,10 @@ type fxStatus struct {
 	} `json:"media"`
 	RawText fxtext.RawText  `json:"raw_text"`
 	Quote   json.RawMessage `json:"quote"`
+	// Lang is the language X gave the post (ja、en など)。カードの「翻訳」を出すかに使う。
+	Lang string `json:"lang"`
+	// CommunityNote is the X Community Note on the post (raw_text と同じ形。#145)。
+	CommunityNote *fxtext.RawText `json:"community_note"`
 }
 
 const (
@@ -226,6 +231,13 @@ func parseFxResponse(body []byte, wantedID string, hosts xmedia.Hosts) (PublicPo
 		Likes:        max64(status.Likes, 0), Reposts: max64(status.Reposts, 0), Quotes: max64(status.Quotes, 0), Replies: max64(status.Replies, 0),
 		IsSensitive: status.PossiblySensitive,
 		Images:      []PublicImage{},
+		Lang:        normalizedFxLang(status.Lang),
+	}
+	// コミュニティノートのリンクも、本文と同じく元のURLに戻して拾う。
+	if n := status.CommunityNote; n != nil && strings.TrimSpace(n.Text) != "" {
+		note := &PublicCommunityNote{}
+		note.Text, note.Entities = fxtext.Text(n.Text, *n, "")
+		post.CommunityNote = note
 	}
 	post.privateVideoSources.Version = 1
 	fillPublicMedia(&post.CreatedAt, &post.Images, &post.HasVideo, &post.Video, &post.Videos, &post.privateVideoSources.Main, status, hosts)
@@ -278,6 +290,14 @@ func normalizedFxCreatedAt(status fxStatus) string {
 		return parsed.UTC().Format(time.RFC3339)
 	}
 	return status.CreatedAt
+}
+
+// normalizedFxLang keeps a language tag of a post, or "" when it is not one.
+func normalizedFxLang(raw string) string {
+	if !langPattern.MatchString(raw) {
+		return ""
+	}
+	return raw
 }
 
 func normalizedFxText(status fxStatus) (string, []PublicTextEntity) {
@@ -334,7 +354,14 @@ func validateFxStatus(status fxStatus) error {
 		len(status.Author.ScreenName) > maxFxScreenNameBytes || len(status.CreatedAt) > 128 {
 		return errors.New("Fx text field exceeds limit")
 	}
-	for _, facet := range status.RawText.Facets {
+	facets := status.RawText.Facets
+	if n := status.CommunityNote; n != nil {
+		if len(n.Text) > maxFxTextBytes || len(n.Facets) > maxFxTextFacets {
+			return errors.New("Fx community note exceeds limit")
+		}
+		facets = append(append([]fxtext.Facet(nil), facets...), n.Facets...)
+	}
+	for _, facet := range facets {
 		if len(facet.Type) > 32 || len(facet.Indices) > 2 || len(facet.Original) > 4096 || len(facet.Replacement) > 4096 || len(facet.Display) > 2048 {
 			return errors.New("Fx text facet exceeds limit")
 		}

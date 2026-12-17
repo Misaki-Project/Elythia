@@ -77,6 +77,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 						</template>
 					</FxMediaGrid>
 				</div>
+				<!-- コミュニティノートは、詳細では開いて、一覧では閉じて出す (#145)。 -->
+				<FxCommunityNote v-if="post.communityNote" :class="$style.communityNote" :note="post.communityNote" :defaultOpen="detailed === true" :translating="noteTranslating" :translation="noteTranslation"/>
 				<div v-if="post.quote && !compact && post.quote.id !== hideQuoteOf" :class="$style.quote">
 					<XNote :post="post.quote" inner/>
 				</div>
@@ -132,6 +134,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 // 画像の並べ方は fxtwitter-preview と揃える(x-mirror は preview を必須にしている)。
+import FxCommunityNote from '../../fxtwitter-preview/frontend/FxCommunityNote.vue';
 import FxMediaGrid from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import FxRichText from '../../fxtwitter-preview/frontend/FxRichText.vue';
 import FxVideoPreview from '../../fxtwitter-preview/frontend/FxVideoPreview.vue';
@@ -160,6 +163,22 @@ const repostCount = computed(() => Math.max(0, props.post.counts.reposts) + Math
 const canTranslate = computed(() => translatorAvailable() && needsTranslation(props.post, translationTargetLang()));
 const translating = ref(false);
 const translation = ref<{ sourceLang: string; text: string } | null>(null);
+// コミュニティノートは、言語が分からないので、ノートがあれば訳せるようにする。
+const canTranslateNote = computed(() => translatorAvailable() && props.post.communityNote != null);
+const noteTranslating = ref(false);
+const noteTranslation = ref<{ sourceLang: string; text: string } | null>(null);
+
+async function translateNote(): Promise<void> {
+	if (noteTranslating.value || noteTranslation.value != null) return;
+	noteTranslating.value = true;
+	try {
+		noteTranslation.value = await api<{ sourceLang: string; text: string }>('translate', { postId: props.post.id, targetLang: translationTargetLang(), part: 'communityNote' });
+	} catch {
+		void alert({ type: 'error', text: '翻訳できませんでした' });
+	} finally {
+		noteTranslating.value = false;
+	}
+}
 
 async function translate(): Promise<void> {
 	if (translating.value || translation.value != null) return;
@@ -331,6 +350,7 @@ function openMenu(ev: MouseEvent): void {
 	);
 	// 本体のノートのメニューと同じく、リンクの後に「翻訳」を置く。
 	if (canTranslate.value) items.push({ text: '翻訳', icon: 'ti ti-language-hiragana', action: () => { void translate(); } });
+	if (canTranslateNote.value) items.push({ text: 'コミュニティノートを翻訳', icon: 'ti ti-language-hiragana', action: () => { void translateNote(); } });
 	if (isModerator.value && state.value !== 'deleted') {
 		items.push({ type: 'divider' });
 		items.push(state.value === 'visible'
@@ -716,6 +736,10 @@ async function copyLink(): Promise<void> {
 	background: rgba(0, 0, 0, 0.6);
 	color: #fff;
 	font-size: 0.85em;
+}
+
+.communityNote {
+	margin-top: 8px;
 }
 
 .quote {

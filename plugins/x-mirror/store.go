@@ -484,11 +484,15 @@ func (s *store) SavePost(ctx context.Context, ownerID string, p post, inTimeline
 			WHERE b.x_user_id IN ($2, $9) OR (b.x_user_id IS NULL AND b.handle = $10)
 		)
 		ON CONFLICT (post_id) DO UPDATE SET
-			payload = EXCLUDED.payload,
+			-- コミュニティノートの分からない取得先 (X API) で取り直したときは、前に
+			-- 取ったノートを残す。
+			payload = CASE WHEN $11 AND xm_post.payload ? 'communityNote'
+				THEN EXCLUDED.payload || jsonb_build_object('communityNote', xm_post.payload->'communityNote')
+				ELSE EXCLUDED.payload END,
 			fetched_at = EXCLUDED.fetched_at,
 			in_timeline = xm_post.in_timeline OR EXCLUDED.in_timeline,
 			content_purged = false
-	`, p.ID, ownerID, payload, p.CreatedAt.UTC(), now.UTC(), p.ReplyToID, p.QuoteID, inTimeline, p.Author.ID, authorHandle)
+	`, p.ID, ownerID, payload, p.CreatedAt.UTC(), now.UTC(), p.ReplyToID, p.QuoteID, inTimeline, p.Author.ID, authorHandle, p.NoteUnknown)
 	if err != nil {
 		return err
 	}

@@ -93,6 +93,10 @@ export type PublicPost = {
 	id: string;
 	url: string;
 	text: string;
+	// X が付けた本文の言語 (分かれば)。カードの「翻訳」を出すかに使う。
+	lang?: string;
+	// Xのコミュニティノート (#145)。
+	communityNote?: { text: string; entities?: PublicTextEntity[] };
 	createdAt?: string;
 	author: { name: string; screenName: string; avatarUrl?: string; profileUrl?: string };
 	textEntities?: PublicTextEntity[];
@@ -181,3 +185,22 @@ export type RateLimitSettings = {
 	updatedAt: string;
 	updatedBy?: string;
 };
+
+// 本文が言語を持たないと X が決めたもの (メディアだけ、ハッシュタグだけなど)。訳さない。
+const noLanguage = new Set(['zxx', 'qme', 'qht', 'qam', 'qct']);
+
+/**
+ * Whether a post is in another language than targetLang, so the translate
+ * translate item is shown in the menu. X の言語 (lang) で決め、分からないとき (前の版で保存した、
+ * und、qst) は本文から決める: 訳す先が日本語なら、仮名を含む本文は日本語とみなす。
+ */
+export function needsTranslation(post: { text: string; lang?: string }, targetLang: string): boolean {
+	const text = post.text.replace(/https?:\/\/\S+/g, '');
+	if (!/\p{L}/u.test(text)) return false;
+	const target = targetLang.split('-')[0].toLowerCase();
+	const lang = (post.lang ?? '').split('-')[0].toLowerCase();
+	if (noLanguage.has(lang)) return false;
+	if (lang !== '' && lang !== 'und' && lang !== 'qst') return lang !== target;
+	if (target === 'ja') return !/[\u3040-\u30ff]/.test(text);
+	return true;
+}
