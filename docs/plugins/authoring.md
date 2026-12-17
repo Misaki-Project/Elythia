@@ -1366,10 +1366,19 @@ host.postForm.registerNoteOption({
 `footer`を渡すと、指定のダイアログのクリアのボタンの横に、編集中の値の説明を2行まで出す (`\n`で改行し、超えた分は切る。値が変わるたびに呼び直す)。未設定の値 (`null`) でも呼ぶので、「何も絞らない」ことの説明にも使える。省略すると、値があるときだけ`summary`を出す。省略したときと、`null`か空文字を返したとき、
 例外を投げたときは行を出さない(投稿は止めない)。
 
+`summary`・`footer`は、2つ目の引数で返信先と引用元のID (`NoteOptionContext`の`replyId`・`quoteId`。
+無ければ`null`) を受け取る (#160)。ノートを作るとき、本体は同じIDをバックエンドの`Inherit`へ渡す。
+`contextSummary`を渡すと、返信か引用のフォームで値が未設定のあいだ、`summary`の代わりに1行を出す
+(例: 「返信先の配送制限を引き継ぎます」)。この行には外すボタンを付けない (外す値が無いため)。押すと
+指定のダイアログを開く。`footer`を省略したときは、未設定の値でもこの行をクリアの横に出す。
+引用は、URLを貼って付けたものも含む。本文を書かずに投稿するとリノートになり、バックエンドの`Inherit`は
+呼ばれないが、フォームでは区別しない。
+
 ```ts
 host.postForm.registerNoteOption({
 	// ...
 	summary: value => `Delivery limited to ${(value as { hosts: string[] }).hosts.length} servers`,
+	contextSummary: ctx => ctx.replyId != null ? 'Inherits the limit of the replied note' : null,
 });
 ```
 

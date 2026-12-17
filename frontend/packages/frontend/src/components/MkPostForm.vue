@@ -54,9 +54,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<MkInfo v-if="isFederationOff && hasRemoteMention" warn>{{ i18n.ts._localOnlyAccount.remoteMentionWarning }}</MkInfo>
 	<!-- 編集の送信は指定を送らないので、ボタンと同じく編集中は出さない。 -->
 	<template v-for="option in (editTarget == null ? noteOptionEntries : [])" :key="`summary-${option.plugin}`">
-		<div v-if="noteOptionSummary(option, pluginOptions[option.plugin]) != null" :class="$style.noteOptionSummary" :data-testid="`post-form-plugin-option-summary-${option.plugin}`">
-			<button class="_button" :class="$style.noteOptionSummaryText" @click="editNoteOption(option)"><i :class="option.icon"></i> {{ noteOptionSummary(option, pluginOptions[option.plugin]) }}</button>
-			<button class="_button" :class="$style.noteOptionSummaryClear" :aria-label="i18n.ts.clear" :data-testid="`post-form-plugin-option-summary-clear-${option.plugin}`" @click="clearNoteOption(option)"><i class="ti ti-x"></i></button>
+		<div v-if="noteOptionSummary(option, pluginOptions[option.plugin], noteOptionContext) != null" :class="$style.noteOptionSummary" :data-testid="`post-form-plugin-option-summary-${option.plugin}`">
+			<button class="_button" :class="$style.noteOptionSummaryText" @click="editNoteOption(option)"><i :class="option.icon"></i> {{ noteOptionSummary(option, pluginOptions[option.plugin], noteOptionContext) }}</button>
+			<button v-if="pluginOptions[option.plugin] !== undefined" class="_button" :class="$style.noteOptionSummaryClear" :aria-label="i18n.ts.clear" :data-testid="`post-form-plugin-option-summary-clear-${option.plugin}`" @click="clearNoteOption(option)"><i class="ti ti-x"></i></button>
 		</div>
 	</template>
 	<div v-if="quoteId" :class="$style.withQuote"><i class="ti ti-quote"></i> {{ i18n.ts.quoteAttached }}<button @click="quoteId = null; renoteTargetNote = null;"><i class="ti ti-x"></i></button></div>
@@ -164,7 +164,7 @@ import { mfmFunctionPicker } from '@/utility/mfm-function-picker.js';
 import { prefer } from '@/preferences.js';
 import { getPluginHandlers } from '@/plugin.js';
 import { transformPastedText, noteOptions, noteOptionLabel, isNoteOptionSet, noteOptionFooter, noteOptionSummary } from '@/plugin-api.js';
-import type { NoteOptionRegistration } from '@/plugin-api.js';
+import type { NoteOptionContext, NoteOptionRegistration } from '@/plugin-api.js';
 import { DI } from '@/di.js';
 import { globalEvents } from '@/events.js';
 import { checkDragDataType, getDragData } from '@/drag-and-drop.js';
@@ -256,6 +256,11 @@ const textAreaReadOnly = ref(false);
 const justEndedComposition = ref(false);
 const renoteTargetNote: ShallowRef<PostFormProps['renote'] | null> = shallowRef(props.renote);
 const replyTargetNote: ShallowRef<PostFormProps['reply'] | null> = shallowRef(props.reply);
+// 返信先と引用元 (#160)。本体はノートを作るときに同じものをプラグインへ渡す。
+const noteOptionContext = computed<NoteOptionContext>(() => ({
+	replyId: replyTargetNote.value?.id ?? null,
+	quoteId: renoteTargetNote.value?.id ?? quoteId.value ?? null,
+}));
 const targetChannel = shallowRef(props.channel);
 
 const serverDraftId = ref<string | null>(null);
@@ -1388,7 +1393,7 @@ async function editNoteOption(option: NoteOptionRegistration) {
 		component: markRaw(option.component),
 		initialValue: pluginOptions.value[option.plugin] ?? null,
 		// 編集中の値の説明を、ダイアログのクリアの横に出す。
-		footer: (value: unknown) => noteOptionFooter(option, value),
+		footer: (value: unknown) => noteOptionFooter(option, value, noteOptionContext.value),
 	}, {
 		done: (result) => {
 			if (result.canceled) return;

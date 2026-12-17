@@ -432,14 +432,36 @@ export type NoteOptionDefinition = {
 	 * 「指定したサーバーにだけ配送: 2サーバー・16人のフォロワー」。押すとダイアログを開き、
 	 * 横の外すボタンで値を消す。ダイアログの中でも、クリアの横に出す。省略するか null を返すと、行を出さない。
 	 */
-	summary?: (value: unknown) => string | null;
+	summary?: (value: unknown, context: NoteOptionContext) => string | null;
 	/**
 	 * Text shown next to the dialog's clear button while editing (#4405). 2行まで
 	 * (`\n` で改行する。超えた分は切る)。未設定の値 (null) でも呼ぶので、
 	 * 「何も絞らない」ことの説明にも使える。省略すると summary を使う。
 	 */
-	footer?: (value: unknown) => string | null;
+	footer?: (value: unknown, context: NoteOptionContext) => string | null;
+	/**
+	 * One line the post form shows while no value is set, for a reply or a quote
+	 * (#160). 例: 「返信先の配送制限を引き継ぎます」。返信先・引用元が無い
+	 * フォームでは呼ばない。値を設定すると、代わりに summary を出す。この行には
+	 * 外すボタンを付けない (外す値が無いため)。押すとダイアログを開く。
+	 */
+	contextSummary?: (context: NoteOptionContext) => string | null;
 };
+
+/**
+ * The notes the post form refers to (#160). ノートを作るとき、本体は返信先と
+ * 引用元を `plugin.NoteDeliveryRegistration.Inherit` に渡すので、プラグインは
+ * それを前提に説明を出せる。IDだけを渡す (URLを貼った引用では、ノートの中身を
+ * 読んでいない)。
+ */
+export type NoteOptionContext = {
+	/** The note the form replies to, or null. */
+	replyId: string | null;
+	/** The note the form quotes, or null. 本文を書かずに投稿するとリノートになるが、区別しない。 */
+	quoteId: string | null;
+};
+
+const noContext: NoteOptionContext = { replyId: null, quoteId: null };
 
 /** A registered post form option. `plugin` is also its key in `pluginOptions`. */
 export type NoteOptionRegistration = NoteOptionDefinition & { plugin: string };
@@ -850,21 +872,25 @@ export function toBadgeNote(note: { id: string; userId: string; user: { host: st
 }
 
 /** Returns the text next to the dialog's clear button, or null. footer が無ければ、値があるときだけ summary を使う。例外は null にする。 */
-export function noteOptionFooter(option: NoteOptionRegistration, value: unknown): string | null {
-	if (option.footer == null) return noteOptionSummary(option, value ?? undefined);
-	try {
-		const text = option.footer(value);
-		return typeof text === 'string' && text !== '' ? text : null;
-	} catch {
-		return null;
-	}
+export function noteOptionFooter(option: NoteOptionRegistration, value: unknown, context: NoteOptionContext = noContext): string | null {
+	if (option.footer == null) return noteOptionSummary(option, value ?? undefined, context);
+	return textOf(() => option.footer?.(value, context));
 }
 
-/** Returns the post form line of a set option, or null. 要約が例外を投げたら、行を出さない (投稿は止めない)。 */
-export function noteOptionSummary(option: NoteOptionRegistration, value: unknown): string | null {
-	if (value === undefined || option.summary == null) return null;
+/**
+ * Returns the post form line of an option, or null. 値があれば summary、無ければ
+ * 返信・引用のときだけ contextSummary (#160) を使う。要約が例外を投げたら、行を
+ * 出さない (投稿は止めない)。
+ */
+export function noteOptionSummary(option: NoteOptionRegistration, value: unknown, context: NoteOptionContext = noContext): string | null {
+	if (value !== undefined) return textOf(() => option.summary?.(value, context));
+	if (context.replyId == null && context.quoteId == null) return null;
+	return textOf(() => option.contextSummary?.(context));
+}
+
+function textOf(fn: () => string | null | undefined): string | null {
 	try {
-		const text = option.summary(value);
+		const text = fn();
 		return typeof text === 'string' && text !== '' ? text : null;
 	} catch {
 		return null;
