@@ -1,7 +1,8 @@
 // Package fxvideo picks the MP4 that the server relays for an X video, shared by
 // fxtwitter-preview and x-mirror (#95)。どちらも同じ制限で中継する:
 // 動画のホスト (設定ファイルの mediaVideoHost) の MP4 だけ、H.264 で、
-// ビットレートと大きさに上限がある。
+// ビットレートに上限がある。丸ごと中継するときは大きさにも上限がある
+// (Source)。Range で少しずつ中継するときは長さでは絞らない (StreamSource、#154)。
 package fxvideo
 
 import (
@@ -15,7 +16,7 @@ import (
 )
 
 const (
-	// MaxBytes is the largest video relayed to a browser.
+	// MaxBytes is the largest video relayed to a browser in one piece (Source)。
 	MaxBytes = 32 << 20
 	// MaxBitrate is the highest bitrate chosen.
 	MaxBitrate = 2_500_000
@@ -50,9 +51,22 @@ type Format struct {
 	Bitrate   int    `json:"bitrate"`
 }
 
-// Source returns the URL of the rendition to relay, or "" when none fits.
-// 収まるもののうち、ビットレートが一番高いものを選ぶ。
+// Source returns the URL of the rendition to relay whole, or "" when none fits.
+// MaxBytes に収まるもののうち、ビットレートが一番高いものを選ぶ。
 func Source(video Video, hosts xmedia.Hosts) string {
+	return pick(video, hosts, MaxBytes)
+}
+
+// StreamSource returns the URL of the rendition to relay in parts with Range
+// (#154), or "" when none fits. 少しずつ中継するので長さでは絞らず、
+// ビットレートの上限 (MaxBitrate) の中で一番高いものを選ぶ。
+func StreamSource(video Video, hosts xmedia.Hosts) string {
+	return pick(video, hosts, 0)
+}
+
+// pick chooses the best rendition. maxBytes が正なら、長さ×ビットレートが
+// それを超えるものを外す。
+func pick(video Video, hosts xmedia.Hosts, maxBytes float64) string {
 	candidates := append([]Format(nil), video.Formats...)
 	if video.URL != "" {
 		candidates = append(candidates, Format{URL: video.URL, Container: "mp4"})
@@ -70,7 +84,7 @@ func Source(video Video, hosts xmedia.Hosts) string {
 		if _, ok := SafeURL(candidate.URL, hosts); !ok {
 			continue
 		}
-		if candidate.Bitrate > 0 && video.Duration > 0 && video.Duration*float64(candidate.Bitrate)/8 > MaxBytes {
+		if maxBytes > 0 && candidate.Bitrate > 0 && video.Duration > 0 && video.Duration*float64(candidate.Bitrate)/8 > maxBytes {
 			continue
 		}
 		score := candidate.Bitrate

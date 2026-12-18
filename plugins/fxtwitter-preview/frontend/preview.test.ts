@@ -74,6 +74,16 @@ function prepareCalls(kind?: string) {
 	return api.mock.calls.filter(call => call[0].endsWith('/media/prepare') && (kind == null || call[1]?.kind === kind));
 }
 
+function streamCalls() {
+	return api.mock.calls.filter(call => call[0].endsWith('/media/video-stream'));
+}
+
+// streamUrl is the playback URL the backend issues for a video (#154)。
+function streamUrl(params: Record<string, unknown>): string {
+	const q = new URLSearchParams({ postId: String(params.postId), target: String(params.target), index: String(params.index), noteId: String(params.noteId), src: '0123456789abcdef0123456789abcdef', _mu: 'u.1.sig' });
+	return `/api/plugin/fxtwitter-preview/media/video-range?${q.toString()}`;
+}
+
 function publicFetchCalls() {
 	return fetchMock.mock.calls.filter(([url]) => String(url).includes('/public-media/'));
 }
@@ -100,6 +110,7 @@ beforeEach(() => {
 	api = vi.fn(async (path: string, params: Record<string, string>) => {
 		if (path.endsWith('/capabilities')) return { externalFetchEnabled: true };
 		if (path.endsWith('/preview')) return data();
+		if (path.endsWith('/media/video-stream')) return { url: streamUrl(params) };
 		if (path.endsWith('/media/prepare')) {
 			const isVideo = params.kind === 'video';
 			return {
@@ -159,7 +170,7 @@ test('timeline opens the Fx card automatically by default with the same media as
 	expect(previewCalls()).toHaveLength(1);
 	expect(previewCalls()[0][1]).toEqual({ noteId: 'note-1', postId: '1234567890' });
 	await waitFor(() => expect(view.container.querySelector<HTMLButtonElement>('[data-fx-video-play]')?.disabled).toBe(false));
-	expect(prepareCalls('video')).toHaveLength(0);
+	expect(streamCalls()).toHaveLength(0);
 });
 
 test('timeline waits for the Fx action when automatic opening is off, and details still open automatically', async () => {
@@ -225,7 +236,7 @@ test('provider authorization failure returns to the host standard URL preview', 
 		return iframe;
 	});
 	expect(nativeTweet).not.toBeNull();
-	expect(prepareCalls('video')).toHaveLength(0);
+	expect(streamCalls()).toHaveLength(0);
 });
 test.each([{ revealed: false }, { active: false }, { inViewport: false }, { source: null }])('direct loader refuses gated context %j', async patch => {
 	await expect(loadPreview(input, { ...context, ...patch }, new AbortController().signal)).rejects.toThrow();
@@ -376,7 +387,7 @@ test.each(['success', 'failure'] as const)('main and quote photos coexist with t
 	}
 	expect(view.container.querySelector('iframe')).toBeNull();
 	expect(prepareCalls().map(call => call[1]?.kind)).toEqual(expect.arrayContaining(['image', 'quote-image']));
-	expect(prepareCalls('video')).toHaveLength(0);
+	expect(streamCalls()).toHaveLength(0);
 	expect(publicFetchCalls().every(([, options]) => options?.credentials === 'omit')).toBe(true);
 });
 
@@ -414,13 +425,15 @@ test('main and quoted videos open as separate native viewer items without embedd
 	await fireEvent.click(buttons[1]);
 	await waitFor(() => expect(viewer).toHaveBeenCalledTimes(2));
 	expect(viewer.mock.calls[1][0][0]).toMatchObject({ type: 'video', id: '9876543210:video:0', filename: 'x-9876543210-1.mp4' });
-	expect(prepareCalls('video').map(call => call[1])).toEqual([
-		expect.objectContaining({ noteId: 'note-1', postId: '1234567890', kind: 'video', target: 'main', index: 0, playbackUrl: videoURL }),
-		expect.objectContaining({ noteId: 'note-1', postId: '1234567890', kind: 'video', target: 'quote', index: 0, playbackUrl: quoteVideoURL }),
+	// 一括で読まずに、再生用の URL をビューアへ渡す (#154)。
+	expect(streamCalls().map(call => call[1])).toEqual([
+		{ noteId: 'note-1', postId: '1234567890', target: 'main', index: 0, playbackUrl: videoURL },
+		{ noteId: 'note-1', postId: '1234567890', target: 'quote', index: 0, playbackUrl: quoteVideoURL },
 	]);
-	expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(expect.arrayContaining([
-		expect.stringContaining('/public-media/0123456789abcdef0123456789abcdef.mp4'),
-	]));
+	expect(viewer.mock.calls[0][0][0].url).toBe(streamUrl({ noteId: 'note-1', postId: '1234567890', target: 'main', index: 0 }));
+	expect(viewer.mock.calls[0][0][0].blob).toBeUndefined();
+	expect(prepareCalls('video')).toHaveLength(0);
+	expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('.mp4'))).toBe(false);
 	expect(fetchMock.mock.calls.every(([, options]) => options?.credentials === 'omit')).toBe(true);
 	expect(view.container.querySelector('iframe')).toBeNull();
 	expect(view.queryByText('Xで投稿を開く')).toBeNull();
@@ -453,7 +466,9 @@ test('video bytes are requested only after an explicit play action and never cre
 	const button = must(view.container.querySelector<HTMLButtonElement>('[data-fx-video-play]'));
 	await fireEvent.click(button);
 	await waitFor(() => expect(viewer).toHaveBeenCalledTimes(1));
-	expect(fetchMock).toHaveBeenCalledTimes(1);
+	// 動画の中身はここでは読まない。ビューアの <video> が Range で読む (#154)。
+	expect(fetchMock).not.toHaveBeenCalled();
+	expect(streamCalls()).toHaveLength(1);
 	expect(URL.createObjectURL).not.toHaveBeenCalled();
 	expect(view.container.querySelector('iframe,script,link[rel="preconnect"]')).toBeNull();
 });
@@ -578,19 +593,34 @@ test('ready photos remain owned offscreen and re-entry does not refetch them', a
 	expect(publicFetchCalls()).toHaveLength(fetchCount);
 	expect(prepareCalls('image')).toHaveLength(prepareCount);
 });
-test('CW collapse aborts an in-flight video prepare before public bytes reach the viewer', async () => {
-	let finish!: (value: { url: string; contentType: string; expiresAt: string; size: number }) => void;
-	api.mockImplementation(async (path: string) => {
-		if (path.endsWith('/media/prepare')) return new Promise(resolve => { finish = resolve; });
+test.each([
+	['another post', { postId: '9999999999' }],
+	['another video', { index: 1 }],
+	['the quoted video', { target: 'quote' }],
+	['another note', { noteId: 'note-2' }],
+])('a playback URL for %s is not opened (#154)', async (_why, change) => {
+	api.mockImplementation(async (path: string, params: Record<string, unknown>) => {
+		if (path.endsWith('/media/video-stream')) return { url: streamUrl({ ...params, ...change }) };
 		throw new Error(`unexpected ${path}`);
 	});
 	const view = card();
 	await fireEvent.click(must(await view.findByRole('button', { name: '動画を再生' })));
-	await waitFor(() => expect(api.mock.calls.some(call => call[0].endsWith('/media/prepare'))).toBe(true));
-	const signal = api.mock.calls.find(call => call[0].endsWith('/media/prepare'))?.[2].signal as AbortSignal;
+	await waitFor(() => expect(view.getByRole('status').textContent).toContain('動画を読み込めませんでした'));
+	expect(viewer).not.toHaveBeenCalled();
+});
+test('CW collapse aborts an in-flight video start before the playback URL reaches the viewer', async () => {
+	let finish!: (value: { url: string }) => void;
+	api.mockImplementation(async (path: string) => {
+		if (path.endsWith('/media/video-stream')) return new Promise(resolve => { finish = resolve; });
+		throw new Error(`unexpected ${path}`);
+	});
+	const view = card();
+	await fireEvent.click(must(await view.findByRole('button', { name: '動画を再生' })));
+	await waitFor(() => expect(streamCalls()).toHaveLength(1));
+	const signal = streamCalls()[0][2].signal as AbortSignal;
 	await view.rerender({ context: { ...context, revealed: false } });
 	expect(signal.aborted).toBe(true);
-	finish({ url: '/api/plugin/fxtwitter-preview/public-media/0123456789abcdef0123456789abcdef.mp4', contentType: 'video/mp4', expiresAt: '2026-11-14T00:10:00Z', size: 3 });
+	finish({ url: streamUrl({ noteId: 'note-1', postId: '1234567890', target: 'main', index: 0 }) });
 	await flushPreview();
 	expect(fetchMock).not.toHaveBeenCalled();
 	expect(viewer).not.toHaveBeenCalled();
@@ -642,7 +672,7 @@ test.each([
 	const view = card(response);
 	await fireEvent.click(must(await view.findByRole('button', { name: '動画を再生' })));
 	await waitFor(() => expect(view.getByRole('status').textContent).toContain('動画を読み込めませんでした'));
-	expect(api.mock.calls.filter(call => call[0].endsWith('/media/prepare'))).toHaveLength(0);
+	expect(streamCalls()).toHaveLength(0);
 	expect(viewer).not.toHaveBeenCalled();
 	expect(view.getByText('Xで投稿を開く').getAttribute('href')).toBe('https://x.com/i/status/1234567890');
 });
@@ -695,7 +725,7 @@ test('a YouTube video opens the host player only when pressed', async () => {
 	expect(button.disabled).toBe(false);
 	await fireEvent.click(button);
 	expect(youTube.open).toHaveBeenCalledExactlyOnceWith('dQw4w9WgXcQ');
-	expect(prepareCalls('video')).toHaveLength(0);
+	expect(streamCalls()).toHaveLength(0);
 
 	// 見せていない (センシティブの確認の前など) ときは押せない。形の合わない ID も開かない。
 	youTube.open.mockClear();
@@ -721,7 +751,7 @@ test('a video with its own source reads the poster and the video from it', async
 	await waitFor(() => expect(openViewer).toHaveBeenCalledTimes(1));
 	expect(openViewer.mock.calls[0][0]).toMatchObject({ id: '1001:video:0', type: 'video', filename: 'x-1001-1.mp4' });
 	expect(prepareCalls('poster')).toHaveLength(0);
-	expect(prepareCalls('video')).toHaveLength(0);
+	expect(streamCalls()).toHaveLength(0);
 
 	// 動画を読めなければ、エラーを出して再試行できる。
 	video.mockRejectedValueOnce(new Error('relay failed'));
@@ -765,13 +795,12 @@ test.each([
 	{ code: 'VIDEO_REMOVED_DMCA', text: '著作権の申し立てにより、Xで削除された動画です。', retry: false },
 	{ code: 'VIDEO_SOURCE_FORBIDDEN', text: 'Xが動画の配信を拒否しました。', retry: false },
 	{ code: 'VIDEO_SOURCE_GONE', text: 'Xで削除された動画です。', retry: false },
-	{ code: 'VIDEO_TOO_LARGE', text: 'アプリ内で再生できる大きさを超えています。', retry: false },
 	{ code: 'VIDEO_SOURCE_TIMEOUT', text: 'Xからの応答が時間内にありませんでした。時間をおいて再試行してください。', retry: true },
 	{ code: 'VIDEO_SOURCE_FAILED', text: 'Xから動画を取得できませんでした。時間をおいて再試行してください。', retry: true },
 	{ code: 'SOMETHING_ELSE', text: '動画を読み込めませんでした。', retry: true },
 ])('video playback failure $code explains the cause', async ({ code, text, retry }) => {
 	api.mockImplementation(async (path: string) => {
-		if (path.endsWith('/media/prepare')) throw Object.assign(new Error('video unavailable'), { status: 404, code });
+		if (path.endsWith('/media/video-stream')) throw Object.assign(new Error('video unavailable'), { status: 404, code });
 		return data();
 	});
 	const view = card(data());
@@ -787,7 +816,7 @@ test('unsupported external video has no playback or source link', async () => {
 	const view = card(response); await nextTick(); await nextTick();
 	const play = view.container.querySelector<HTMLButtonElement>('[data-fx-video-play]');
 	expect(play).not.toBeNull(); expect(play?.disabled).toBe(true);
-	expect(view.container.querySelector('iframe')).toBeNull(); expect(prepareCalls('video')).toHaveLength(0);
+	expect(view.container.querySelector('iframe')).toBeNull(); expect(streamCalls()).toHaveLength(0);
 	expect(view.queryByRole('status')).toBeNull();
 	expect(view.queryByText('Xで投稿を開く')).toBeNull();
 });
@@ -848,7 +877,7 @@ test.each([
 		return button;
 	});
 	expect(playButton).not.toBeNull();
-	expect(prepareCalls('video')).toHaveLength(0);
+	expect(streamCalls()).toHaveLength(0);
 	expect(viewer).not.toHaveBeenCalled();
 	expect(view.container.querySelector('iframe')).toBeNull();
 });
@@ -1076,6 +1105,7 @@ test('current coordinator KeepAlive deactivation disposes ready media without cr
 	api.mockImplementation(async (path, params) => {
 		if (path.endsWith('/capabilities')) return { externalFetchEnabled: true };
 		if (path.endsWith('/preview')) return response;
+		if (path.endsWith('/media/video-stream')) return { url: streamUrl(params) };
 		if (path.endsWith('/media/prepare')) {
 			const isVideo = params.kind === 'video';
 			return {
@@ -1129,7 +1159,7 @@ test.each([
 	const view = card(response);
 	await fireEvent.click(must(await view.findByRole('button', { name: '動画を再生' })));
 	await waitFor(() => expect(view.getByRole('status').textContent).toContain('動画を読み込めませんでした'));
-	expect(api.mock.calls.filter(call => call[0].endsWith('/media/prepare'))).toHaveLength(0);
+	expect(streamCalls()).toHaveLength(0);
 });
 
 // カードの応答のコミュニティノートと言語を、そのまま画面へ渡す (#145)。壊れたノートだけを落とす。

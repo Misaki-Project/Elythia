@@ -68,7 +68,6 @@ const sourceErrors: Record<string, { message: string; terminal: boolean }> = {
 	VIDEO_SOURCE_GONE: { message: 'Xで削除された動画です。', terminal: true },
 	VIDEO_SOURCE_TIMEOUT: { message: 'Xからの応答が時間内にありませんでした。時間をおいて再試行してください。', terminal: false },
 	VIDEO_SOURCE_FAILED: { message: 'Xから動画を取得できませんでした。時間をおいて再試行してください。', terminal: false },
-	VIDEO_TOO_LARGE: { message: 'アプリ内で再生できる大きさを超えています。', terminal: true },
 };
 
 const errorMessage = computed(() => {
@@ -99,10 +98,16 @@ function formatDuration(value?: number): string | null {
 	return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-function validPublicUrl(value: unknown): void {
-	if (typeof value !== 'string') throw new Error('invalid URL');
+// validStreamUrl accepts only the playback URL of this video (#154)。署名の確かめは
+// バックエンドとメディアビューア (plugin-api) が行う。ここでは別の動画の URL を
+// 開かないことだけを見る。
+function validStreamUrl(value: unknown): string {
+	if (typeof value !== 'string') throw new Error('invalid playback URL');
 	const url = new URL(value, window.location.origin);
-	if (url.origin !== window.location.origin || url.hash !== '' || url.search !== '' || !/^\/api\/plugin\/fxtwitter-preview\/public-media\/[a-f0-9]{32}\.(?:jpg|jpeg|png|webp|avif|mp4)$/.test(url.pathname) || !url.pathname.endsWith('.mp4')) throw new Error('invalid public video URL');
+	if (url.origin !== window.location.origin || url.hash !== '' || url.pathname !== '/api/plugin/fxtwitter-preview/media/video-range'
+		|| url.searchParams.get('postId') !== props.cachePostId || url.searchParams.get('target') !== props.target
+		|| url.searchParams.get('index') !== String(props.index) || url.searchParams.get('noteId') !== sourceNoteId.value) throw new Error('invalid playback URL');
+	return value;
 }
 
 function revokePoster(): void {
@@ -242,19 +247,17 @@ async function play(): Promise<void> {
 			activeVideo.value = refreshedVideo;
 		}
 		const playbackUrl = validatePlaybackUrl(activeVideo.value.playbackUrl, noteId);
-		const prepared = await api<PreparedPublicMedia>('media/prepare', {
+		// 一括で読まずに、再生用の URL をメディアビューアに渡す。ブラウザが Range で
+		// 必要な部分だけを取りに行く (#154)。
+		const stream = await api<{ url: string }>('media/video-stream', {
 			noteId,
 			postId: props.cachePostId,
-			kind: 'video',
 			target: props.target,
 			index: props.index,
 			playbackUrl,
 		}, { signal: controller.signal });
 		if (controller.signal.aborted || current !== generation || !canPlay.value) return;
-		validPublicUrl(prepared.url);
-		const blob = await fetchPreparedPublicBlob(prepared, { expectedType: 'video', maxBytes: MAX_VIDEO_BYTES, signal: controller.signal });
-		if (controller.signal.aborted || current !== generation || !canPlay.value) return;
-		const item: PluginMediaItem = { id: `${props.contentPostId}:video:${props.index}`, type: 'video', blob, filename: `x-${props.contentPostId}-${props.index + 1}.mp4`, isSensitive: props.isSensitive === true, initiallyRevealed: true };
+		const item: PluginMediaItem = { id: `${props.contentPostId}:video:${props.index}`, type: 'video', url: validStreamUrl(stream.url), filename: `x-${props.contentPostId}-${props.index + 1}.mp4`, isSensitive: props.isSensitive === true, initiallyRevealed: true };
 		await openPluginMedia([item], item.id);
 		if (current === generation) state.value = 'idle';
 	} catch (error) {
