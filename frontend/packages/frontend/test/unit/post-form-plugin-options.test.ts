@@ -41,6 +41,8 @@ const testState = vi.hoisted(() => ({
 	accounts: [] as { id: string; token: string }[],
 	chooseAccount: null as ((account: { id: string }) => void) | null,
 	dialogTitles: [] as unknown[],
+	// ダイアログに渡したクリアの横の文 (#160)。
+	dialogFooters: [] as ((value: unknown) => string | null)[],
 	noteDeliveryPlugins: ['targets', 'other'] as string[],
 }));
 
@@ -125,8 +127,9 @@ vi.mock('@/os.js', () => ({
 		return { dispose: vi.fn() };
 	},
 	// 指定のダイアログは、開いたらすぐに testState.dialogValue で閉じる。
-	popupAsyncWithDialog: async (_component: unknown, props: { title?: unknown }, events: { done: (result: { canceled: boolean; value: unknown }) => void }) => {
+	popupAsyncWithDialog: async (_component: unknown, props: { title?: unknown; footer?: (value: unknown) => string | null }, events: { done: (result: { canceled: boolean; value: unknown }) => void }) => {
 		testState.dialogTitles.push(props.title);
+		if (props.footer != null) testState.dialogFooters.push(props.footer);
 		events.done({ canceled: false, value: testState.dialogValue });
 		return { dispose: vi.fn() };
 	},
@@ -198,6 +201,7 @@ beforeEach(() => {
 	Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false });
 	testState.dialogValue = { mode: 'include', hosts: ['a.example'] };
 	testState.dialogTitles = [];
+	testState.dialogFooters = [];
 	testState.noteDeliveryPlugins = ['targets', 'other'];
 	testState.menuItems = [];
 	testState.popupEvents = null;
@@ -623,5 +627,61 @@ describe('MkPostForm instant forms and the initial caret', () => {
 		const view = await mountWithOption({ props: { initialText: 'abc', autofocus: true } });
 		const textarea = view.container.querySelector('textarea') as HTMLTextAreaElement;
 		expect(textarea.selectionStart).toBe(3);
+	});
+});
+
+// 返信と引用では、本体が返信先・引用元をプラグインへ渡すので、指定が無くても
+// プラグインの説明を出せる (#160)。
+describe('MkPostForm tells the plugins what the note replies to or quotes', () => {
+	async function mountWithContext(props: Record<string, unknown>) {
+		await launchServerPlugins([{
+			name: 'targets',
+			setup(host) {
+				host.postForm.registerNoteOption({
+					icon: 'ti ti-world-share',
+					label: () => 'targets',
+					component: {},
+					summary: (v, ctx) => `limited: ${(v as { hosts?: string[] }).hosts?.join(',') ?? ''} reply=${ctx.replyId} quote=${ctx.quoteId}`,
+					footer: (_v, ctx) => `footer reply=${ctx.replyId} quote=${ctx.quoteId}`,
+					contextSummary: ctx => `inherits reply=${ctx.replyId} quote=${ctx.quoteId}`,
+				});
+			},
+		}]);
+		const view = render(MkPostForm, {
+			props: { initialText: 'hello', instant: true, autofocus: false, mock: false, ...props },
+			global: {
+				stubs: { MkEllipsis: true, MkAcct: true, MkTime: true, I18n: true, MkTip: true, MkNoteSimple: true },
+				directives: { 'click-anime': () => {}, tooltip: () => {} },
+			},
+		});
+		await flush();
+		return view;
+	}
+	const note = (id: string) => ({ id, userId: 'other', user: { id: 'other', username: 'other', host: null }, text: 'parent', cw: null, visibility: 'public', localOnly: false, files: [], fileIds: [], mentions: [], visibleUserIds: [] });
+
+	test('a reply shows the context line without a clear button', async () => {
+		const view = await mountWithContext({ reply: note('parent') });
+		const line = view.getByTestId('post-form-plugin-option-summary-targets');
+		expect(line.textContent).toContain('inherits reply=parent quote=null');
+		expect(view.queryByTestId('post-form-plugin-option-summary-clear-targets')).toBeNull();
+	});
+
+	test('a quote hands the quoted note', async () => {
+		const view = await mountWithContext({ renote: note('quoted') });
+		expect(view.getByTestId('post-form-plugin-option-summary-targets').textContent).toContain('inherits reply=null quote=quoted');
+	});
+
+	test('an ordinary form shows no context line', async () => {
+		const view = await mountWithContext({});
+		expect(view.queryByTestId('post-form-plugin-option-summary-targets')).toBeNull();
+	});
+
+	test('a set value shows the summary with the context, and the dialog footer gets it', async () => {
+		const view = await mountWithContext({ reply: note('parent') });
+		await fireEvent.click(view.getByTestId('post-form-plugin-option-summary-targets').querySelector('button')!);
+		await flush();
+		expect(view.getByTestId('post-form-plugin-option-summary-targets').textContent).toContain('limited: a.example reply=parent quote=null');
+		expect(view.getByTestId('post-form-plugin-option-summary-clear-targets')).toBeTruthy();
+		expect(testState.dialogFooters[0](null)).toBe('footer reply=parent quote=null');
 	});
 });

@@ -22,7 +22,7 @@ import {
 	noteOptionSummary,
 	toBadgeNote,
 } from '@/plugin-api.js';
-import type { BadgeNote, PluginHost } from '@/plugin-api.js';
+import type { BadgeNote, NoteOptionContext, PluginHost } from '@/plugin-api.js';
 
 vi.mock('@/i.js', async importOriginal => {
 	const actual = await importOriginal<typeof import('@/i.js')>();
@@ -117,6 +117,45 @@ describe('note option summary', () => {
 		expect(noteOptionSummary(await registered(() => ''), { a: 1 })).toBeNull();
 		_resetNoteOptionsForTest();
 		expect(noteOptionSummary(await registered(() => { throw new Error('broken'); }), { a: 1 })).toBeNull();
+	});
+});
+
+describe('note option context (#160)', () => {
+	async function registered(def: { summary?: (v: unknown, c: NoteOptionContext) => string | null; footer?: (v: unknown, c: NoteOptionContext) => string | null; contextSummary?: (c: NoteOptionContext) => string | null }) {
+		(await hostOf('targets')).postForm.registerNoteOption({ icon: 'ti ti-truck', label: () => 'Targets', component: {}, ...def });
+		return noteOptions()[0];
+	}
+	const reply: NoteOptionContext = { replyId: 'r', quoteId: null };
+	const quote: NoteOptionContext = { replyId: null, quoteId: 'q' };
+
+	test('shows the context summary only for a reply or a quote without a value', async () => {
+		const option = await registered({ summary: () => 'set', contextSummary: c => `ctx ${c.replyId} ${c.quoteId}` });
+		expect(noteOptionSummary(option, undefined, reply)).toBe('ctx r null');
+		expect(noteOptionSummary(option, undefined, quote)).toBe('ctx null q');
+		expect(noteOptionSummary(option, undefined)).toBeNull();
+		expect(noteOptionSummary(option, undefined, { replyId: null, quoteId: null })).toBeNull();
+		expect(noteOptionSummary(option, { a: 1 }, reply)).toBe('set');
+	});
+
+	test('hands the context to the summary and the footer', async () => {
+		const option = await registered({ summary: (_v, c) => `s ${c.replyId}`, footer: (_v, c) => `f ${c.quoteId}` });
+		expect(noteOptionSummary(option, { a: 1 }, reply)).toBe('s r');
+		expect(noteOptionFooter(option, null, quote)).toBe('f q');
+		expect(noteOptionSummary(option, { a: 1 })).toBe('s null');
+	});
+
+	test('falls back from the footer to the context summary', async () => {
+		const option = await registered({ contextSummary: () => 'ctx' });
+		expect(noteOptionFooter(option, null, reply)).toBe('ctx');
+		expect(noteOptionFooter(option, null)).toBeNull();
+	});
+
+	test('shows nothing without a context summary, for an empty one, or when it throws', async () => {
+		expect(noteOptionSummary(await registered({}), undefined, reply)).toBeNull();
+		_resetNoteOptionsForTest();
+		expect(noteOptionSummary(await registered({ contextSummary: () => '' }), undefined, reply)).toBeNull();
+		_resetNoteOptionsForTest();
+		expect(noteOptionSummary(await registered({ contextSummary: () => { throw new Error('broken'); } }), undefined, reply)).toBeNull();
 	});
 });
 

@@ -330,3 +330,75 @@ func TestCreate_PluginOptions_ForgetRunsInBackgroundGroup(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Eventually(t, func() bool { return g.Running() == 1 }, 2*time.Second, 5*time.Millisecond)
 }
+
+// A reply may have had the conditions of the note it replies to copied by the
+// create service (#160), so a reply that is not stored is forgotten even
+// without pluginOptions.
+func TestCreate_PluginOptions_ForgetInheritedReply(t *testing.T) {
+	parent := func() *model.Note {
+		return &model.Note{ID: "parent", UserID: "user2", Visibility: model.NoteVisibilityPublic}
+	}
+	t.Run("reply not stored", func(t *testing.T) {
+		noteRepo := testutil.NewMockNoteRepository()
+		noteRepo.Notes["parent"] = parent()
+		h := newHandlerWithRepos(t, &insertFailingNoteRepo{noteRepo}, testutil.NewMockPollRepository())
+		r, forgot := forgetRegistry(t, nil)
+		h.SetNoteDeliveryRules(r)
+		rec := postCreate(t, h, `{"text":"hi","replyId":"parent"}`)
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.Len(t, forgot.waitFor(t, 1), 1)
+	})
+	t.Run("quote not stored", func(t *testing.T) {
+		noteRepo := testutil.NewMockNoteRepository()
+		noteRepo.Notes["parent"] = parent()
+		h := newHandlerWithRepos(t, &insertFailingNoteRepo{noteRepo}, testutil.NewMockPollRepository())
+		r, forgot := forgetRegistry(t, nil)
+		h.SetNoteDeliveryRules(r)
+		rec := postCreate(t, h, `{"text":"hi","renoteId":"parent"}`)
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.Len(t, forgot.waitFor(t, 1), 1)
+	})
+	t.Run("no plugin", func(t *testing.T) {
+		noteRepo := testutil.NewMockNoteRepository()
+		noteRepo.Notes["parent"] = parent()
+		h := newHandlerWithRepos(t, noteRepo, testutil.NewMockPollRepository())
+		rec := postCreate(t, h, `{"text":"hi","replyId":"parent"}`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	})
+}
+
+// The plugins copy the conditions with the request's context, so a client
+// that goes away does not leave them running (#160).
+func TestCreate_InheritUsesRequestContext(t *testing.T) {
+	noteRepo := testutil.NewMockNoteRepository()
+	noteRepo.Notes["parent"] = &model.Note{ID: "parent", UserID: "user2", Visibility: model.NoteVisibilityPublic}
+	idGen, _ := id.NewGenerator("aidx")
+	createSvc := corenote.NewCreateService(noteRepo, testutil.NewMockPollRepository(), idGen, nil, nil, nil, nil, nil, nil, nil)
+	h := newHandlerNilDeps(noteRepo, createSvc, corenote.NewDeleteService(noteRepo), corenote.NewQueryService(noteRepo, nil), nil, nil, nil, nil, idGen)
+
+	type key struct{}
+	var got any
+	r := notedelivery.New()
+	require.NoError(t, r.Add("targets", plugin.NoteDeliveryRegistration{
+		Prepare: func(context.Context, plugin.NoteDeliveryPrepareRequest) error { return nil },
+		Targets: func(context.Context, []string) (map[string]plugin.DeliveryTargets, error) { return nil, nil },
+		Inherit: func(ctx context.Context, req plugin.NoteDeliveryInheritRequest) error {
+			got = ctx.Value(key{})
+			assert.Equal(t, "parent", req.ReplyID)
+			return nil
+		},
+	}))
+	h.SetNoteDeliveryRules(r)
+	createSvc.SetNoteDeliveryInheritor(r)
+
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodPost, "/api/notes/create", strings.NewReader(`{"text":"hi","replyId":"parent"}`))
+	req = req.WithContext(context.WithValue(req.Context(), key{}, "req"))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	setAuthUser(c, &model.User{ID: "user1", Username: "alice", AvatarDecorations: datatypes.JSON([]byte("[]"))})
+	require.NoError(t, h.Create(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "req", got)
+}

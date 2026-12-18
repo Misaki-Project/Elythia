@@ -159,11 +159,16 @@ plugin:   field ModerationLogEntry.Reason string
 plugin:   field ModerationLogEntry.Target string
 plugin:   field ModerationLogPreview.MediaCount int
 plugin:   field ModerationLogPreview.Text string
+plugin:   field NoteDeliveryInheritRequest.NoteID string
+plugin:   field NoteDeliveryInheritRequest.QuoteID string
+plugin:   field NoteDeliveryInheritRequest.ReplyID string
+plugin:   field NoteDeliveryInheritRequest.UserID string
 plugin:   field NoteDeliveryPrepareRequest.NoteID string
 plugin:   field NoteDeliveryPrepareRequest.Option json.RawMessage
 plugin:   field NoteDeliveryPrepareRequest.UserID string
 plugin:   field NoteDeliveryRegistration.ForgetNotes func(ctx context.Context, ids []string) error
 plugin:   field NoteDeliveryRegistration.ForgetUser func(ctx context.Context, userID string) error
+plugin:   field NoteDeliveryRegistration.Inherit func(ctx context.Context, req NoteDeliveryInheritRequest) error
 plugin:   field NoteDeliveryRegistration.Prepare func(ctx context.Context, req NoteDeliveryPrepareRequest) error
 plugin:   field NoteDeliveryRegistration.Targets func(ctx context.Context, ids []string) (map[string]DeliveryTargets, error)
 plugin:   field NoteEvent.ID string
@@ -338,6 +343,7 @@ plugin: type Migration struct
 plugin: type ModerationLogContext interface
 plugin: type ModerationLogEntry struct
 plugin: type ModerationLogPreview struct
+plugin: type NoteDeliveryInheritRequest struct
 plugin: type NoteDeliveryPrepareRequest struct
 plugin: type NoteDeliveryRegistration struct
 plugin: type NoteEvent struct

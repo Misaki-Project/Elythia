@@ -669,3 +669,67 @@ func TestHiddenFromVisitors_NothingToJudge(t *testing.T) {
 	assert.Nil(t, r.HiddenFromVisitors(context.Background(), nil))
 	assert.Empty(t, f.calls, "no note, no call")
 }
+
+// Inherit reaches only the plugins that registered it, with the notes the
+// reply or quote refers to (#160).
+func TestInherit_CallsRegisteredPlugins(t *testing.T) {
+	r := New()
+	var got []plugin.NoteDeliveryInheritRequest
+	withInherit := (&fakePlugin{}).registration()
+	withInherit.Inherit = func(ctx context.Context, req plugin.NoteDeliveryInheritRequest) error {
+		if _, ok := ctx.Deadline(); !ok {
+			return errors.New("no deadline")
+		}
+		got = append(got, req)
+		return nil
+	}
+	require.NoError(t, r.Add("a", withInherit))
+	require.NoError(t, r.Add("b", (&fakePlugin{}).registration()))
+
+	require.NoError(t, r.Inherit(context.Background(), "n1", "u1", "r1", "q1"))
+	assert.Equal(t, []plugin.NoteDeliveryInheritRequest{{NoteID: "n1", UserID: "u1", ReplyID: "r1", QuoteID: "q1"}}, got)
+
+	require.NoError(t, r.Inherit(context.Background(), "n2", "u1", "", ""))
+	assert.Len(t, got, 1, "a note that refers to nothing asks nothing")
+
+	require.NoError(t, r.Inherit(context.Background(), "n3", "u1", "", "q3"))
+	require.Len(t, got, 2)
+	assert.Equal(t, "q3", got[1].QuoteID)
+}
+
+// A failing Inherit is never the client's fault, even when the plugin wraps
+// ErrBadNoteOption: nothing in the request can fix it.
+func TestInherit_Errors(t *testing.T) {
+	tests := []struct {
+		name    string
+		inherit func(context.Context, plugin.NoteDeliveryInheritRequest) error
+	}{
+		{name: "error", inherit: func(context.Context, plugin.NoteDeliveryInheritRequest) error { return errors.New("db down") }},
+		{name: "bad option", inherit: func(context.Context, plugin.NoteDeliveryInheritRequest) error {
+			return fmt.Errorf("%w: x", plugin.ErrBadNoteOption)
+		}},
+		{name: "panic", inherit: func(context.Context, plugin.NoteDeliveryInheritRequest) error { panic("boom") }},
+		{name: "late", inherit: func(context.Context, plugin.NoteDeliveryInheritRequest) error {
+			time.Sleep(50 * time.Millisecond)
+			return nil
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := New()
+			r.timeout = 10 * time.Millisecond
+			reg := (&fakePlugin{}).registration()
+			reg.Inherit = tt.inherit
+			require.NoError(t, r.Add("targets", reg))
+			err := r.Inherit(context.Background(), "n1", "u1", "r1", "")
+			require.Error(t, err)
+			assert.False(t, errors.Is(err, ErrBadOption))
+			assert.Contains(t, err.Error(), `"targets"`)
+		})
+	}
+}
+
+func TestInherit_NilRegistry(t *testing.T) {
+	var r *Registry
+	require.NoError(t, r.Inherit(context.Background(), "n1", "u1", "r1", "q1"))
+}

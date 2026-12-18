@@ -51,8 +51,30 @@ type NoteDeliveryRegistration struct {
 	// 1回で渡すIDは、APのoutboxの1ページ分(20件)までになる。
 	Targets func(ctx context.Context, ids []string) (map[string]DeliveryTargets, error)
 
-	// ForgetNotes drops what Prepare stored for notes that no longer need it.
-	// Optional: nil means the plugin keeps the rows.
+	// Inherit hands the plugin the note a local reply or quote refers to, before
+	// the note is stored. Optional: nil means replies and quotes get only what
+	// their author asked for.
+	//
+	// 返信先や引用元を絞っていても、返信や引用は今までは作者の指定だけで配送
+	// されていた。プラグインは、返信先・引用元の条件を写し取って、そのノートの
+	// [NoteDeliveryRegistration.Targets] に加えることで、絞りを外さずに
+	// 会話を続けさせられる。
+	//
+	// **ローカルの利用者が返信か引用を作るときだけ、指定の有無に関係なく呼ぶ。**
+	// notes/createと予約投稿の両方で呼び、指定があれば
+	// [NoteDeliveryRegistration.Prepare] の後に呼ぶ。本文の無いリノートでは
+	// 呼ばない (Announceが運ぶのは元のノートのURIだけで、取りに来る相手は元の
+	// ノートの条件で断られる)。返信先・引用元はローカルのノートとは限らない。
+	//
+	// エラーはノートを作らない。利用者の指定の誤りではないので、
+	// [ErrBadNoteOption]を包んでいても500になる。ノートの保存に失敗したときに
+	// [NoteDeliveryRegistration.ForgetNotes] で知らせるのは、Prepareと同じく
+	// notes/createだけ (予約投稿では知らせない。IDは使い回さないので、残った
+	// 行は他のノートに効かない)。
+	Inherit func(ctx context.Context, req NoteDeliveryInheritRequest) error
+
+	// ForgetNotes drops what Prepare and Inherit stored for notes that no longer
+	// need it. Optional: nil means the plugin keeps the rows.
 	//
 	// 本体が呼ぶのは、Prepareの後にノートの保存に失敗したときと、ローカルの
 	// ノートを削除したとき (Deleteサービスを通るもの)。どちらも、作成や削除の
@@ -65,8 +87,8 @@ type NoteDeliveryRegistration struct {
 	// エラーは本体のログに残すだけで、ノートの作成や削除は止めない。
 	ForgetNotes func(ctx context.Context, ids []string) error
 
-	// ForgetUser drops what Prepare stored for every note of a deleted local
-	// user. Optional: nil means the plugin keeps the rows.
+	// ForgetUser drops what Prepare and Inherit stored for every note of a
+	// deleted local user. Optional: nil means the plugin keeps the rows.
 	//
 	// 利用者の削除のジョブが、その利用者のノートを消し終えた後に呼ぶ。エラーは
 	// 本体のログに残すだけで、削除は止めない。
@@ -84,6 +106,20 @@ type NoteDeliveryPrepareRequest struct {
 	// client sent it. 本体は中身を読まない。nullは渡さない (送られなかったのと
 	// 同じに扱う)。
 	Option json.RawMessage
+}
+
+// NoteDeliveryInheritRequest is what [NoteDeliveryRegistration.Inherit]
+// receives.
+type NoteDeliveryInheritRequest struct {
+	// NoteID is the ID the note will be stored under.
+	NoteID string
+	// UserID is the local author.
+	UserID string
+	// ReplyID is the note this one replies to, or "".
+	ReplyID string
+	// QuoteID is the note this one quotes, or "". 本文の無いリノートでは
+	// 呼ばないので、ここに入るのは引用だけ。
+	QuoteID string
 }
 
 // DeliveryTargetsMode tells how [DeliveryTargets.Hosts] is read.

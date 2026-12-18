@@ -194,6 +194,33 @@ func (r *Registry) Prepare(ctx context.Context, noteID, userID string, options m
 	return nil
 }
 
+// Inherit hands the note a local reply or quote refers to, to every plugin
+// that registered Inherit, before the note is stored.
+//
+// replyID と quoteID の両方が空なら何もしない。エラーは利用者の指定の誤りでは
+// ないので、[ErrBadOption] にはしない (呼ぶ側では500になる)。
+func (r *Registry) Inherit(ctx context.Context, noteID, userID, replyID, quoteID string) error {
+	if replyID == "" && quoteID == "" {
+		return nil
+	}
+	for _, p := range r.snapshot() {
+		if p.reg.Inherit == nil {
+			continue
+		}
+		req := plugin.NoteDeliveryInheritRequest{NoteID: noteID, UserID: userID, ReplyID: replyID, QuoteID: quoteID}
+		err := call(ctx, r.callTimeout(), p.name, func(ctx context.Context) error {
+			return p.reg.Inherit(ctx, req)
+		})
+		if err != nil {
+			// 利用者には 500 しか返さないので、運営者が原因を追えるようここで残す。
+			slog.Error("note delivery: plugin inherit failed; note not created",
+				"plugin", p.name, "note", noteID, "err", err)
+			return fmt.Errorf("notedelivery: plugin %q: inherit: %w", p.name, err)
+		}
+	}
+	return nil
+}
+
 func isNull(raw json.RawMessage) bool {
 	var v any
 	return len(raw) == 0 || (json.Unmarshal(raw, &v) == nil && v == nil)

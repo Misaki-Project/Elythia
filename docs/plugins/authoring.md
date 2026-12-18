@@ -829,6 +829,7 @@ func noteDelivery(ctx plugin.Context) (plugin.NoteDeliveryRegistration, error) {
 - **指定は`notes/create`の`pluginOptions.<プラグイン名>`で受け取る。** 本体は中身を読まずに`Prepare`へ渡す。`Prepare`は**ノートを保存する前**に、保存するIDで呼ばれる。保存の後だと、条件を書く前に配送が走りうるため
 - **`Prepare`のエラーはノートを作らない。** `plugin.ErrBadNoteOption`を包んだエラーは400 `INVALID_PARAM`、それ以外は500になる。どちらも、プラグインのメッセージは利用者に返さない。`pluginOptions`に、登録されていないプラグインの名前があっても400になる (絞ったつもりの指定を黙って捨てない)。値が`null`の項目は送られなかったものとして扱い、名前も確かめない。400以外の失敗 (エラー・panic・期限切れ) は、プラグインの名前とノートのIDを付けて本体のログに残す。panicは値とスタックも残す
 - **`Targets`は配送と照会のたびに呼ばれる。** 1回に渡すIDは20件まで。条件の無いノートは返す map に入れない。**エラー・panic・5秒の期限切れは「どこにも配らない・誰にも見せない」になる**。どのノートを絞っていたかも読めないので、そのとき渡したノートは、条件を付けていないものも含めて全部が対象になる。プラグインの障害のあいだは、そのサーバーのローカルのノートが1つも連合しない。配送の再試行は無いので、障害のあいだに作られたノートは連合しないまま残る。障害のあいだに止めた引用の承認のUpdateとQuoteRequestも、送り直さない (QuoteRequestは送り直しの予定も作らない)。照会は404ではなく503にする (下を参照)
+- **`Inherit`で、返信先・引用元の絞りを返信・引用に引き継げる (#160)。** 省略できる。ローカルの利用者が返信か引用を作るとき、`pluginOptions`の有無に関係なく、**ノートを保存する前**に、保存するIDと返信先 (`ReplyID`)・引用元 (`QuoteID`) のIDで呼ばれる。指定があれば`Prepare`の後に呼ぶ。notes/createと予約投稿の両方で呼ぶ。本文の無いリノートでは呼ばない (Announceが運ぶのは元のノートのURIだけで、取りに来る相手は元のノートの条件で断られる)。返信先・引用元はリモートのノートのこともある。プラグインは、返信先・引用元の条件を写し取り、そのノートの`Targets`に加えて返す。省略すると、返信と引用は作者の指定だけで配送されるので、絞ったノートへの返信が絞りの外のホストへ届く。**エラーはノートを作らない。** 利用者の指定の誤りではないので、`plugin.ErrBadNoteOption`を包んでいても500になる。エラー・panic・期限切れは`Prepare`と同じくログに残る。保存に失敗したときの`ForgetNotes`は、notes/createでは`Prepare`と同じく呼ぶが、予約投稿では呼ばない
 - **`ForgetNotes` / `ForgetUser`で、`Prepare`が書いた行を片付けられる (#4202)。** どちらも省略できる。`ForgetNotes`は、`Prepare`の後にノートの保存に失敗したとき (行が書かれていないことをDBのprimaryで確かめられたときだけ。読み取りのレプリカは見ない。保存の後で失敗したノートは照会されうるので、条件を残す)と、ローカルのノートを削除したとき (`notes/delete`やモデレーターによる削除など、削除のサービスを通るもの) に、そのノートのIDで呼ばれる。どちらも、作成や削除の応答を待たせないよう、別のgoroutineから呼ぶ。同時に走る呼び出しは8件までで、それを超えた分と、サーバーを止めている途中の分は呼ばずに捨てる (本体のログに残る)。返信先やリノート元の削除に伴ってDBの外部キーで消えるノートには呼ばれない。保存した`localOnly`のノートにも呼ばない (連合はしないが、OGPを隠すのに条件を使う)。`ForgetUser`は、ローカルの利用者の削除のジョブが、その利用者のノートを消し終えた後に呼ぶ。どちらも、エラー・panic・期限切れは本体のログに残すだけで、ノートの作成や削除は止めない。呼ばれなかった行が残っても、IDは使い回されないので他のノートには効かない。片付けは、まだ配送の枠を待っている作成の配送より先に走ることがあり、プラグインが複数あると、1つずつ順に片付ける途中を配送が読むこともある。本体は、条件を読んだ後でノートがまだあるかをDBのprimaryで確かめ、無ければ配らない。読んだ条件が絞っていても確かめる (片付けの途中なら、残った条件は一部のプラグインのものでしかない)。確かめないのは、読んだ条件が誰にも配らないものだったときだけ。このため、プラグインの側で片付けを遅らせる必要はない。**確かめられなかったとき (primaryの一時的な障害など) も配らない。** 条件を付けていないノートも含めてそのノートは連合せず、配送の再試行も無いので、連合しないまま残る (`Targets`の障害と同じ)
 - **期限は`Prepare` / `Targets`に渡す`context`でしか伝わらない。** 本体はプラグインの処理を途中で止められないので、`context`を見ない処理は期限を過ぎても戻るまで配送や照会を待たせる。期限を過ぎてから返った結果は、成功でも失敗として扱う
 - **ホストは利用者の`host`と比べる。** 配送ではフォロワー・宛先の利用者の`host`を見る。inboxのURLのホストではない (inboxを別のホストに置くサーバーで、判定がずれるため)。比べる前に、本体が両方を利用者の`host`と同じ形 (小文字・punycode・末尾の`.`と既定のポートを外したもの) にそろえる。`Bad.Example`・`bad.example.`・`bad.example:443`・`bad.example:80`・`パイ.example`は、それぞれ`bad.example`・`xn--eckve.example`と同じに扱う (`:80`は、httpのactorの`host`がポートを外した形で持たれるため。#4202)。既定でないポート (`bad.example:8443`) は別のサーバーのまま扱う
@@ -1421,10 +1422,19 @@ host.postForm.registerNoteOption({
 `footer`を渡すと、指定のダイアログのクリアのボタンの横に、編集中の値の説明を2行まで出す (`\n`で改行し、超えた分は切る。値が変わるたびに呼び直す)。未設定の値 (`null`) でも呼ぶので、「何も絞らない」ことの説明にも使える。省略すると、値があるときだけ`summary`を出す。省略したときと、`null`か空文字を返したとき、
 例外を投げたときは行を出さない(投稿は止めない)。
 
+`summary`・`footer`は、2つ目の引数で返信先と引用元のID (`NoteOptionContext`の`replyId`・`quoteId`。
+無ければ`null`) を受け取る (#160)。ノートを作るとき、本体は同じIDをバックエンドの`Inherit`へ渡す。
+`contextSummary`を渡すと、返信か引用のフォームで値が未設定のあいだ、`summary`の代わりに1行を出す
+(例: 「返信先の配送制限を引き継ぎます」)。この行には外すボタンを付けない (外す値が無いため)。押すと
+指定のダイアログを開く。`footer`を省略したときは、未設定の値でもこの行をクリアの横に出す。
+引用は、URLを貼って付けたものも含む。本文を書かずに投稿するとリノートになり、バックエンドの`Inherit`は
+呼ばれないが、フォームでは区別しない。
+
 ```ts
 host.postForm.registerNoteOption({
 	// ...
 	summary: value => `Delivery limited to ${(value as { hosts: string[] }).hosts.length} servers`,
+	contextSummary: ctx => ctx.replyId != null ? 'Inherits the limit of the replied note' : null,
 });
 ```
 
@@ -1930,6 +1940,7 @@ type NoteEvent struct
 type NoteDeliveryRegistration struct
   Prepare     func(ctx context.Context, req NoteDeliveryPrepareRequest) error
   Targets     func(ctx context.Context, ids []string) (map[string]DeliveryTargets, error)
+  Inherit     func(ctx context.Context, req NoteDeliveryInheritRequest) error
   ForgetNotes func(ctx context.Context, ids []string) error
   ForgetUser  func(ctx context.Context, userID string) error
 
@@ -1937,6 +1948,12 @@ type NoteDeliveryPrepareRequest struct
   NoteID string
   UserID string
   Option json.RawMessage
+
+type NoteDeliveryInheritRequest struct
+  NoteID  string
+  UserID  string
+  ReplyID string
+  QuoteID string
 
 type DeliveryTargetsMode string
 
