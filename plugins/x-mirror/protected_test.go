@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -227,5 +228,48 @@ func TestMigrationHidesProtectedAccounts(t *testing.T) {
 		if state+"/"+reason != want {
 			t.Fatalf("%s = %s/%s, want %s", id, state, reason, want)
 		}
+	}
+}
+
+// 鍵アカウントの人のリポストは、元のポストがほかの人の表示中のものでも、タイム
+// ラインに出さない。公開に戻ったら出す (#158)。
+func TestProtectedAccountRepostsLeaveTheTimeline(t *testing.T) {
+	x := newFakeX()
+	p, s := newTestPoller(t, x, &fakeAPI{grants: -1})
+	ctx := context.Background()
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	approvedAccount(t, s, "alice", nil, "u1")
+	lastActive(t, s, "u1", now)
+	x.status["https://fxtwitter.com/alice/feed.xml"] = http.StatusInternalServerError
+	x.bodies[profileEndpoint+"alice/statuses?count=20&with_replies=1"] = resultsJSON(t,
+		statusMap("bob", "5001", "reposted", repostedBy("alice"), at(time.Date(2026, 12, 11, 14, 30, 0, 0, time.UTC))),
+		statusMap("alice", "5000", "own", at(time.Date(2026, 12, 11, 13, 30, 0, 0, time.UTC))),
+	)
+	if err := p.RunDue(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	repost := "r" + xid("alice") + "_5001 by @alice"
+	if got := timelineEntries(t, s, "u1", "", 10); !slices.Equal(got, []string{repost, "5000"}) {
+		t.Fatalf("before = %v", got)
+	}
+	setProtected := func(protected bool) {
+		t.Helper()
+		var pr profile
+		pr.ID, pr.ScreenName, pr.Protected = xid("alice"), "alice", protected
+		if err := s.SaveProfile(ctx, xid("alice"), "alice", &pr, "ok", "", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setProtected(true)
+	if got := timelineEntries(t, s, "u1", "", 10); len(got) != 0 {
+		t.Fatalf("while protected = %v", got)
+	}
+	// 元のポスト (bob のもの) は隠していない。
+	if got, err := s.Post(ctx, "5001"); err != nil || got == nil || got.State != "visible" {
+		t.Fatalf("bob's 5001 = %+v, %v", got, err)
+	}
+	setProtected(false)
+	if got := timelineEntries(t, s, "u1", "", 10); !slices.Equal(got, []string{repost, "5000"}) {
+		t.Fatalf("after unlock = %v", got)
 	}
 }

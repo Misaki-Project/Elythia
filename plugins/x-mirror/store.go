@@ -613,8 +613,8 @@ type timelineQuery struct {
 
 // Timeline lists timeline entries newest first: 購読先のポストと、購読先の
 // リポスト。リポストはリポストした時刻で並べる。削除済み・非表示・中身を消した
-// ポストと、取得を止めたアカウントのポストのリポストは出さない (モデレーターは
-// 詳細画面で見られる)。
+// ポストのリポストと、取得を止めたアカウント・鍵アカウントのリポストは出さない
+// (モデレーターは詳細画面で見られる)。
 func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]storedPost, error) {
 	return s.listEntries(ctx, `
 		SELECT p.post_id AS key, p.post_id, p.posted_at AS sort_at, NULL::text AS reposter_id
@@ -633,6 +633,11 @@ func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]storedPost, er
 		  -- 止めたアカウントのリポストは出さない (止めたアカウントのポストは、止めた
 		  -- ときに隠すか消すので、元のポストの側は state で落ちる)。
 		  AND NOT EXISTS (SELECT 1 FROM xm_block b WHERE b.x_user_id = r.reposter_id)
+		  -- 鍵アカウントの人のリポストも出さない (#158)。誰のポストをリポストしたかも、
+		  -- その人の活動なので。元のポストが別の人のもので表示中でも落とす。
+		  AND NOT EXISTS (
+			SELECT 1 FROM xm_profile pr WHERE pr.x_user_id = r.reposter_id AND pr.payload->'protected' = 'true'::jsonb
+		  )
 		  AND (NOT $2 OR EXISTS (SELECT 1 FROM xm_subscription s WHERE s.user_id = $1 AND s.x_user_id = r.reposter_id))
 		  AND NOT $3
 		  AND (NOT $4 OR p.reply_to_post_id IS NULL)
