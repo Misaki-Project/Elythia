@@ -13,7 +13,7 @@ export const firstPageSize = 5;
 export const nextPageSize = 10;
 
 /**
- * Pages the Elythia notes reacting to an X post, newest first (#102)。
+ * Pages the server notes reacting to an X post, newest first (#102)。
  * 同じノートは二度並べない (自分で作ったものを先に足したあとに、続きで来ても)。
  * 失敗の扱いは本体の一覧と同じ: 最初の読み込みが落ちたら error を立てて再読み込みを
  * 出し、続きが落ちたら「もっと見る」を残して押し直せるようにする。

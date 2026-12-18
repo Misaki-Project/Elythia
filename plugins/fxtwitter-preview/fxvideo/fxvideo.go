@@ -1,4 +1,4 @@
-// Package fxvideo picks the MP4 that Elythia relays for an X video, shared by
+// Package fxvideo picks the MP4 that the server relays for an X video, shared by
 // fxtwitter-preview and x-mirror (#95)。どちらも同じ制限で中継する:
 // 動画のホスト (設定ファイルの mediaVideoHost) の MP4 だけ、H.264 で、
 // ビットレートと大きさに上限がある。

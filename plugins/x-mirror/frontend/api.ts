@@ -22,7 +22,7 @@ export type XPost = {
 	text: string;
 	// X が付けた本文の言語 (ja、en など)。前の版で保存したポストには無い。
 	lang?: string;
-	// 本文のリンク(fxtwitter-preview と同じ形)。ハッシュタグは Elythia のハッシュタグへつなぐ。
+	// 本文のリンク(fxtwitter-preview と同じ形)。ハッシュタグは本体のハッシュタグへつなぐ。
 	textEntities?: PublicTextEntity[];
 	createdAt: string;
 	author: XAuthor;
@@ -193,7 +193,7 @@ export function profilePath(handle: string): string {
 	return `/plugin/x-mirror/user/${encodeURIComponent(handle)}`;
 }
 
-// 本文と自己紹介のURLだけをリンクにする(Xの本文は Elythia の MFM として読まない)。
+// 本文と自己紹介のURLだけをリンクにする(Xの本文は本体の MFM として読まない)。
 const urlPattern = /(https?:\/\/[^\s]+)/g;
 export function linkParts(text: string): { text: string; href: string | null }[] {
 	return text.split(urlPattern).filter(p => p !== '').map(p => (/^https?:\/\//.test(p) ? { text: p.replace(/^https?:\/\//, ''), href: p } : { text: p, href: null }));

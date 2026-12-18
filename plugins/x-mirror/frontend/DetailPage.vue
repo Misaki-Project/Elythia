@@ -15,7 +15,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<XNote :post="a" sub hideReplyTo/>
 				</div>
 				<XNote :key="detail.post.id" :post="detail.post" detailed :hideReplyTo="detail.ancestors.length > 0" @renoted="onRenoted"/>
-				<!-- 上の段で Elythia での反応と X での反応を分け、下の段は本体のノート詳細と同じタブにする。 -->
+				<!-- 上の段でサーバーでの反応と X での反応を分け、下の段は本体のノート詳細と同じタブにする。 -->
 				<div :class="$style.sides" role="tablist">
 					<button
 						v-for="sd in sides" :key="sd.key"
@@ -159,7 +159,7 @@ const reactionEntries = computed(() => Object.entries(detail.value?.post.reactio
 const quoteCount = computed(() => detail.value?.localCounts.quote ?? 0);
 const renoteCount = computed(() => detail.value?.localCounts.renote ?? 0);
 const reactionCount = computed(() => reactionEntries.value.reduce((sum, [, n]) => sum + n, 0));
-// Elythia の側は手元の件数、X の側は X 上の件数(一覧に出るのはその一部)を添える。
+// サーバーの側は手元の件数、X の側は X 上の件数(一覧に出るのはその一部)を添える。
 const tabs = computed<{ key: TabKey; side: Side; label: string; icon: string; count: string }[]>(() => {
 	const xCounts = detail.value?.post.counts;
 	const n = (v: number | undefined): string => (v ? formatCount(v) : '');
@@ -180,7 +180,7 @@ const related = ref<Related | null>(null);
 let relatedSeq = 0;
 const relatedNotice = computed(() => {
 	if (related.value == null) return null;
-	if (tab.value === 'xQuotes') return 'Xの引用は一覧で取得できないため、Elythiaに取り込み済みのポストのうち、このポストを引用しているものだけを表示しています。';
+	if (tab.value === 'xQuotes') return 'Xの引用は一覧で取得できないため、このサーバーに取り込み済みのポストのうち、このポストを引用しているものだけを表示しています。';
 	if (!related.value.complete) return 'Xから返信を取得できなかったため、取り込み済みの分だけを表示しています。';
 	return null;
 });
@@ -356,7 +356,7 @@ definePage(() => ({
 	padding: 12px 16px;
 }
 
-/* 上の段: Elythia と X の切り替え。下の段のタブと見分けがつくよう、塗りの切り替えにする。 */
+/* 上の段: サーバーと X の切り替え。下の段のタブと見分けがつくよう、塗りの切り替えにする。 */
 .sides {
 	display: flex;
 	gap: 6px;

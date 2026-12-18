@@ -748,7 +748,7 @@ func (s *store) PostHeads(ctx context.Context, ids []string) (map[string]storedH
 	return out, rows.Err()
 }
 
-// --- Elythia内の反応 ---
+// --- このサーバーでの反応 ---
 
 type localReactions struct {
 	Counts map[string]int `json:"counts"`
