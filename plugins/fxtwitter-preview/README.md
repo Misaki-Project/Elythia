@@ -86,7 +86,7 @@ migration 7 は、429 を受けたときの全体の停止を覚える `fetch_pa
 
 ## クリック発行の完全投稿 embed
 
-`nativeProxy` では main/quote の各 X video に poster と個別の再生操作を表示し、選んだ1件だけを認証済み same-origin `GET /media/video/:postId/:target/:index` から Blob として読み込みます。各要求で login、checked role policy、note ACL と正確な status link、cache token/expiry、現在の target/index descriptor を取得前後に再検証します。upstream は `mediaVideoHost` に書いた HTTPS host、redirectなし、MP4 MIME/FTYP検証、32 MiB上限です。応答は `private, no-store` で、write deadline は2分です。raw video CDN URL は public DTO に含めません。
+`nativeProxy` では main/quote の各 X video に poster と個別の再生操作を表示し、選んだ1件だけを、一括で読まずに Range で少しずつ流します (#154)。再生を押すと、認証済みの `POST /media/video-stream` が login、checked role policy、note ACL と正確な status link、cache token/expiry を確かめ、取得元へ先頭の 1 KiB だけを取りに行って答えるかを確かめてから、本体の再生用の URL (`plugin.MediaURL`、最大6時間) を返します。メディアビューアの `<video>` はその URL の `GET /media/video-range` へ、再生とシークに合わせて Range で取りに来ます。どこまで先読みするかはブラウザに任せ、1回の応答は 4 MiB までです。各 Range でも checked role policy と note ACL を確かめ、URL を出したときの動画 (取得元の URL の要約) と今の cache の動画が違えば返しません。cache の取り直しの最中は最後に取れた中身で続け、投稿が取れなくなったら止めます。動画は長さでは画質を絞らず、ビットレートの上限 (2.5 Mbps) の中で一番高いものを選びます。upstream は `mediaVideoHost` に書いた HTTPS host、redirectなし、MP4 MIME/FTYP検証です。応答は `private, no-store` で、write deadline は2分です。raw video CDN URL は public DTO に含めません。
 
 `officialEmbed` はクリック後の認証済み `POST /embed/shell` で完全投稿の `https://platform.twitter.com/embed/index.html` URL を発行します。post ID、cache-bound token、有効期限、引用 target、theme/lang、per-click nonce を検証し、note ACL を再確認します。`linkOnly` は embed と native playback capability を公開しません。元の `Tweet.html` 動画専用 presentation は使いません。
 

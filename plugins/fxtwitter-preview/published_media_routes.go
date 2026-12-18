@@ -40,11 +40,7 @@ func registerPublishedMediaRoutes(ctx plugin.Context, r plugin.Router, s *store,
 		if err := plugin.BindStrict(req, &body); err != nil || body.NoteID == "" || !statusIDPattern.MatchString(body.PostID) || body.Index < 0 {
 			return nil, plugin.NewCodedStatusError(http.StatusBadRequest, "invalid media prepare request", "INVALID_REQUEST")
 		}
-		maxIndex := maxFxPhotoItems
-		if body.Kind == "video" {
-			maxIndex = maxFxVideoItems
-		}
-		if body.Index >= maxIndex {
+		if body.Index >= maxFxPhotoItems {
 			return nil, plugin.NewCodedStatusError(http.StatusBadRequest, "invalid media prepare request", "INVALID_REQUEST")
 		}
 		allowed, _, policyErr := checkedPreviewPolicy(req)
@@ -59,9 +55,8 @@ func registerPublishedMediaRoutes(ctx plugin.Context, r plugin.Router, s *store,
 		}
 
 		now := time.Now().UTC()
-		if body.Kind == "video" {
-			return preparePublishedVideo(req, ctx, s, cfg, body, now)
-		}
+		// 動画はここでは用意しない。丸ごと読まずに、/media/video-stream の再生用の
+		// URL から Range で少しずつ流す (#154)。
 		if !isPublishedStaticKind(body.Kind) {
 			return nil, plugin.NewCodedStatusError(http.StatusBadRequest, "invalid media prepare request", "INVALID_REQUEST")
 		}
@@ -218,63 +213,6 @@ func publicXDescriptor(post *PublicPost, kind string, index int, rawURL string) 
 	default:
 		return false
 	}
-}
-
-func preparePublishedVideo(req plugin.Request, ctx plugin.Context, s *store, cfg config, body publishedMediaPrepareRequest, now time.Time) (any, error) {
-	token, ok := parsePublishedVideoPlaybackURL(body.PlaybackURL, body.NoteID, body.PostID, body.Target, body.Index)
-	if cfg.VideoPlaybackMode != "nativeProxy" || !ok {
-		return nil, plugin.ErrNotFound("video unavailable")
-	}
-	if !processNativeVideoLimiter.Allow(req.UserID(), now) {
-		return nil, plugin.NewCodedStatusError(http.StatusTooManyRequests, "video playback request limit exceeded; try again in a minute", "VIDEO_RATE_LIMITED")
-	}
-	rawURL, err := s.ResolveNativeVideoSource(req.Context(), body.PostID, token, body.Target, body.Index, now)
-	if err != nil {
-		return nil, plugin.ErrNotFound("video unavailable")
-	}
-	entry, err := s.ReadPublic(req.Context(), body.PostID)
-	if err != nil || entry == nil || entry.State != "ready" || entry.Post == nil || entry.FetchedAt == nil || !entry.NextFetchAt.After(now) {
-		return nil, plugin.ErrNotFound("video unavailable")
-	}
-	sourceKey := publishedMediaSourceKey("video-v1", body.PostID, body.Target, strconv.Itoa(body.Index), rawURL, entry.FetchedAt.UTC().Format(time.RFC3339Nano), token)
-	if media, ok := processPublishedMediaRegistry.FindBySource(sourceKey, now); ok {
-		return publishedMediaPrepareResult(media), nil
-	}
-	waitCtx, cancelWait := context.WithTimeout(req.Context(), mediaQueueWaitBudget(mediaRequestCapacity, mediaBufferCapacity, mediaUserActiveLimit, nativeVideoMaxBytes, cfg.RequestTimeout, mediaQueueWaitTimeout))
-	defer cancelWait()
-	releaseUser, err := processNativeVideoRequestGate.acquire(waitCtx, req.UserID(), nativeVideoMaxBytes)
-	if err != nil {
-		return nil, plugin.NewCodedStatusError(http.StatusServiceUnavailable, "video request capacity is busy; retry shortly", "VIDEO_BUSY")
-	}
-	defer releaseUser()
-	if waitCtx.Err() != nil || !checkedPreviewAllowed(req) || verifyVisibleNote(waitCtx, ctx.API(), req.UserID(), body.NoteID, body.PostID) != nil {
-		return nil, plugin.ErrNotFound("video unavailable")
-	}
-	currentURL, err := s.ResolveNativeVideoSource(waitCtx, body.PostID, token, body.Target, body.Index, time.Now().UTC())
-	currentEntry, entryErr := s.ReadPublic(waitCtx, body.PostID)
-	if err != nil || entryErr != nil || currentEntry == nil || currentEntry.FetchedAt == nil || !currentEntry.FetchedAt.Equal(*entry.FetchedAt) || currentURL != rawURL {
-		return nil, plugin.ErrNotFound("video unavailable")
-	}
-	fetchCtx, cancelFetch := context.WithTimeout(req.Context(), cfg.RequestTimeout)
-	defer cancelFetch()
-	blob, releaseVideo, err := fetchVideoWithAdmission(fetchCtx, cfg.mediaHTTP(ctx), cfg.Media, rawURL, nativeVideoMaxBytes, processNativeVideoAdmission)
-	if err != nil {
-		return nil, nativeVideoUnavailable(ctx.Logger(), body.PostID, err)
-	}
-	defer releaseVideo()
-	if req.Context().Err() != nil || !checkedPreviewAllowed(req) || verifyVisibleNote(req.Context(), ctx.API(), req.UserID(), body.NoteID, body.PostID) != nil {
-		return nil, plugin.ErrNotFound("video unavailable")
-	}
-	currentURL, err = s.ResolveNativeVideoSource(req.Context(), body.PostID, token, body.Target, body.Index, time.Now().UTC())
-	currentEntry, entryErr = s.ReadPublic(req.Context(), body.PostID)
-	if err != nil || entryErr != nil || currentEntry == nil || currentEntry.FetchedAt == nil || !currentEntry.FetchedAt.Equal(*entry.FetchedAt) || currentURL != rawURL {
-		return nil, plugin.ErrNotFound("video unavailable")
-	}
-	media, err := processPublishedMediaRegistry.PublishForSource(blob.ContentType, blob.Body, sourceKey, time.Now().UTC())
-	if err != nil {
-		return nil, plugin.NewCodedStatusError(http.StatusServiceUnavailable, "public media capacity is unavailable", "PUBLIC_MEDIA_BUSY")
-	}
-	return publishedMediaPrepareResult(media), nil
 }
 
 func publishedMediaPrepareResult(media publishedMedia) map[string]any {

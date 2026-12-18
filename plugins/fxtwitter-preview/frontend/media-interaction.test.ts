@@ -42,8 +42,11 @@ function mediaURL(index: number, ext = 'png'): string {
 
 beforeEach(() => {
 	objectURLIndex = 0;
-	hostApi = vi.fn(async (_path: string, params: Record<string, unknown>) => {
+	hostApi = vi.fn(async (path: string, params: Record<string, unknown>) => {
 		const index = Number(params.index ?? 0);
+		if (path.endsWith('/media/video-stream')) {
+			return { url: `/api/plugin/fxtwitter-preview/media/video-range?postId=${String(params.postId)}&target=${String(params.target)}&index=${index}&noteId=${String(params.noteId)}&src=${'0'.repeat(32)}&_mu=u.1.sig` };
+		}
 		const isVideo = params.kind === 'video';
 		return { url: mediaURL(index + (isVideo ? 100 : 0), isVideo ? 'mp4' : 'png'), contentType: isVideo ? 'video/mp4' : 'image/png', size: 3, expiresAt: '2026-11-15T00:00:00Z' };
 	});
@@ -123,10 +126,11 @@ test('plays each video through its own playback capability and viewer item', asy
 	await waitFor(() => expect(view.getAllByRole('button', { name: '動画を再生' })).toHaveLength(2));
 	await fireEvent.click(view.getAllByRole('button', { name: '動画を再生' })[1]);
 	await waitFor(() => expect(openMedia).toHaveBeenCalledOnce());
-	expect(hostApi).toHaveBeenCalledWith(expect.stringMatching(/media\/prepare$/), expect.objectContaining({ kind: 'video', target: 'main', index: 1, playbackUrl: video(1).playbackUrl }), expect.anything());
+	expect(hostApi).toHaveBeenCalledWith(expect.stringMatching(/media\/video-stream$/), expect.objectContaining({ target: 'main', index: 1, playbackUrl: video(1).playbackUrl }), expect.anything());
 	const [firstCallItems, firstId] = openMedia.mock.calls[0];
 	expect(firstCallItems).toHaveLength(1);
 	expect(firstCallItems[0]).toMatchObject({ id: '1234567890:video:1', type: 'video', filename: 'x-1234567890-2.mp4' });
+	expect(firstCallItems[0].url).toContain('/media/video-range?postId=1234567890&target=main&index=1&');
 	expect(firstId).toBe('1234567890:video:1');
 	expect(view.getAllByText('1:05')).toHaveLength(2);
 	await fireEvent.click(view.getAllByRole('button', { name: '動画を再生' })[0]);
@@ -141,7 +145,8 @@ test('refreshes an expired video capability on explicit retry and does not retry
 	const expiredView = card(post);
 	hostApi.mockImplementation(async (path: string, params: Record<string, unknown>) => {
 		if (path.endsWith('/preview')) return { state: 'ready', post: { ...post, videos: [freshVideo] } };
-		if (params.kind === 'video' && params.playbackUrl === firstVideo.playbackUrl) throw Object.assign(new Error('expired'), { status: 404 });
+		if (path.endsWith('/media/video-stream') && params.playbackUrl === firstVideo.playbackUrl) throw Object.assign(new Error('expired'), { status: 404 });
+		if (path.endsWith('/media/video-stream')) return { url: `/api/plugin/fxtwitter-preview/media/video-range?postId=1234567890&target=main&index=0&noteId=note-1&src=${'0'.repeat(32)}&_mu=u.1.sig` };
 		return { url: mediaURL(100, 'mp4'), contentType: 'video/mp4', size: 3, expiresAt: '2026-11-15T00:00:00Z' };
 	});
 	await fireEvent.click(await expiredView.findByRole('button', { name: '動画を再生' }));
@@ -149,12 +154,12 @@ test('refreshes an expired video capability on explicit retry and does not retry
 	await fireEvent.click(expiredView.getByRole('button', { name: '再試行' }));
 	await waitFor(() => expect(openMedia).toHaveBeenCalledOnce());
 	expect(hostApi).toHaveBeenCalledWith(expect.stringMatching(/\/preview$/), expect.objectContaining({ noteId: 'note-1', postId: '1234567890' }), expect.anything());
-	expect(hostApi).toHaveBeenCalledWith(expect.stringMatching(/media\/prepare$/), expect.objectContaining({ playbackUrl: freshVideo.playbackUrl }), expect.anything());
+	expect(hostApi).toHaveBeenCalledWith(expect.stringMatching(/media\/video-stream$/), expect.objectContaining({ playbackUrl: freshVideo.playbackUrl }), expect.anything());
 
 	cleanup();
 	openMedia.mockClear();
-	hostApi.mockImplementation(async (_path: string, params: Record<string, unknown>) => {
-		if (params.kind === 'video') throw Object.assign(new Error('forbidden'), { status: 403 });
+	hostApi.mockImplementation(async (path: string, params: Record<string, unknown>) => {
+		if (path.endsWith('/media/video-stream')) throw Object.assign(new Error('forbidden'), { status: 403 });
 		return { url: mediaURL(Number(params.index ?? 0)), contentType: 'image/png', size: 3, expiresAt: '2026-11-15T00:00:00Z' };
 	});
 	const deniedView = card(post);
@@ -347,7 +352,7 @@ test('does not play a refreshed quote video after the quote identity changes', a
 	const post = makePost({ quote });
 	hostApi.mockImplementation(async (path: string, params: Record<string, unknown>) => {
 		if (path.endsWith('/preview')) return { state: 'ready', post: { ...post, quote: { ...quote, id: '1111111111' } } };
-		if (params.kind === 'video') throw Object.assign(new Error('expired'), { status: 404 });
+		if (path.endsWith('/media/video-stream')) throw Object.assign(new Error('expired'), { status: 404 });
 		return { url: mediaURL(Number(params.index ?? 0), 'mp4'), contentType: 'video/mp4', size: 3, expiresAt: '2026-11-15T00:00:00Z' };
 	});
 	const view = card(post);
@@ -356,7 +361,7 @@ test('does not play a refreshed quote video after the quote identity changes', a
 	await fireEvent.click(view.getByRole('button', { name: '再試行' }));
 	await waitFor(() => expect(view.getByText('動画へのアクセスが許可されていません。')).toBeTruthy());
 	expect(openMedia).not.toHaveBeenCalled();
-	expect(hostApi.mock.calls.filter(call => call[1]?.kind === 'video')).toHaveLength(1);
+	expect(hostApi.mock.calls.filter(call => String(call[0]).endsWith('/media/video-stream'))).toHaveLength(1);
 });
 
 test('aborts full-gallery loading when the card leaves the viewport without fetching later images', async () => {

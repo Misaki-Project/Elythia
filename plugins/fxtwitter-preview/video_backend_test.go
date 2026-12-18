@@ -5,14 +5,9 @@ package fxtwitterpreview
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/elythia-network/elythia/plugin"
-	"github.com/elythia-network/elythia/plugin/plugintest"
 )
 
 func allowPreviewPolicies() map[string]any {
@@ -35,10 +30,13 @@ func TestSelectNativeVideoSourceChoosesSafeBoundedMP4(t *testing.T) {
 			{URL: "https://video.example/high.mp4?tag=14", Container: "mp4", Codec: "avc1", Bitrate: 900_000},
 			{URL: "https://video.example/list.m3u8", Container: "m3u8", Codec: "h264", Bitrate: 1_000_000},
 			{URL: "https://evil.example/evil.mp4", Container: "mp4", Codec: "h264", Bitrate: 1_100_000},
-			{URL: "https://video.example/too-large.mp4", Container: "mp4", Codec: "h264", Bitrate: nativeVideoMaxBitrate},
+			// Range で少しずつ流すので、長さで画質を絞らない。上限のビットレートちょうど
+			// までは選び、超えるものは選ばない (#154)。
+			{URL: "https://video.example/at-cap.mp4?tag=21", Container: "mp4", Codec: "h264", Bitrate: nativeVideoMaxBitrate},
+			{URL: "https://video.example/over-cap.mp4", Container: "mp4", Codec: "h264", Bitrate: nativeVideoMaxBitrate + 1},
 		},
 	}, testHosts)
-	if got.URL != "https://video.example/high.mp4?tag=14" {
+	if got.URL != "https://video.example/at-cap.mp4?tag=21" {
 		t.Fatalf("selected source = %q", got.URL)
 	}
 	for _, raw := range []string{
@@ -139,87 +137,5 @@ func TestVideoProxyLimiterDoesNotResetWindowForOutOfOrderTimestamp(t *testing.T)
 	}
 	if limiter.Allow("other-user", base.Add(time.Minute)) {
 		t.Fatal("out-of-order timestamp reset the global window")
-	}
-}
-
-func TestNativeVideoRouteRechecksPolicyAndVisibleNoteBeforeReturningBoundedMP4(t *testing.T) {
-	db := migratedDB(t)
-	now := time.Now().UTC()
-	cfg := testConfig()
-	cfg.VideoPlaybackMode = "nativeProxy"
-	s := newStore(db, cfg)
-	lease, err := s.AcquireFetch(context.Background(), "1234567890", "u1", now)
-	if err != nil || lease == nil {
-		t.Fatalf("lease=%#v err=%v", lease, err)
-	}
-	post := PublicPost{
-		ID: lease.PostID, Text: "video", Author: PublicAuthor{ID: "111111111", Name: "A", ScreenName: "a"}, HasVideo: true,
-		Video: &PublicVideo{Provider: "x"}, Videos: []PublicVideoMetadata{{Provider: "x"}},
-		privateVideoSources: privateVideoSources{Version: 1, Main: []privateVideoSource{{URL: "https://video.example/clip.mp4?tag=14"}}},
-	}
-	if _, err := s.CompleteReady(context.Background(), *lease, post, now); err != nil {
-		t.Fatal(err)
-	}
-	entry, err := s.ReadPublic(context.Background(), post.ID)
-	if err != nil || entry == nil || entry.PlaybackToken == "" {
-		t.Fatalf("cache entry=%#v err=%v", entry, err)
-	}
-	api := &stubAPI{body: `{"id":"note1","text":"https://x.com/a/status/1234567890"}`}
-	var outbound int
-	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		outbound++
-		if r.URL.Host != "video.example" {
-			t.Fatalf("video fetch escaped allowlisted host: %s", r.URL.Host)
-		}
-		return response(http.StatusOK, "video/mp4", string(testVideoMP4FTYP())), nil
-	})}
-	config := map[string]any{"externalFetchEnabled": true, "videoPlaybackMode": "nativeProxy"}
-	routes := plugintest.New(t).WithName("fxtwitter-preview").WithDB(db).WithAPI(api).WithHTTPClient(client).WithConfig(withTestHosts(config)).Routes(Plugin)
-	request := plugintest.Request{
-		UserID:              "u1",
-		Params:              map[string]string{"postId": post.ID, "target": "main", "index": "0"},
-		Query:               map[string]string{"noteId": "note1", "token": entry.PlaybackToken},
-		CheckedRolePolicies: allowPreviewPolicies(),
-	}
-	result, err := routes.Call(t, "GET /media/video/:postId/:target/:index", request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	blob, ok := result.(plugin.Blob)
-	if !ok || blob.ContentType != "video/mp4" || blob.CacheControl != "private, no-store" || blob.WriteTimeout != mediaResponseWriteTimeout || string(blob.Body) != string(testVideoMP4FTYP()) {
-		t.Fatalf("video response = %#v", result)
-	}
-	request.CheckedRolePolicies = map[string]any{"canUseFxTwitterPreview": false, "fxTwitterColdFetchesPerHour": 100, "fxTwitterColdFetchesPerDay": 600}
-	if _, err := routes.Call(t, "GET /media/video/:postId/:target/:index", request); err == nil {
-		t.Fatal("denied checked role policy still served video")
-	}
-	request.CheckedRolePolicies = allowPreviewPolicies()
-	request.Params["target"] = "quote"
-	request.Params["index"] = "1"
-	if _, err := routes.Call(t, "GET /media/video/:postId/:target/:index", request); err == nil {
-		t.Fatal("video route accepted an unavailable quote index")
-	}
-	request.Params["target"] = "main"
-	request.Params["index"] = "0"
-	api.body = `{"id":"note1","text":"https://x.com/a/status/9999999999"}`
-	if _, err := routes.Call(t, "GET /media/video/:postId/:target/:index", request); err == nil {
-		t.Fatal("video route accepted a mismatched visible-note link")
-	}
-	api.body = `{"id":"other-note","text":"https://x.com/a/status/1234567890"}`
-	if _, err := routes.Call(t, "GET /media/video/:postId/:target/:index", request); err == nil {
-		t.Fatal("video route accepted a note ID mismatch")
-	}
-	api.body = `{"id":"note1","text":"https://x.com/a/status/1234567890"}`
-	request.Query["token"] = strings.Repeat("0", 32)
-	if _, err := routes.Call(t, "GET /media/video/:postId/:target/:index", request); err == nil {
-		t.Fatal("video route accepted a mismatched capability")
-	}
-	request.Query["token"] = entry.PlaybackToken
-	api.err = errors.New("private note")
-	if _, err := routes.Call(t, "GET /media/video/:postId/:target/:index", request); err == nil {
-		t.Fatal("video route accepted an inaccessible note")
-	}
-	if outbound != 1 {
-		t.Fatalf("unauthorized playback made outbound requests: %d", outbound-1)
 	}
 }
