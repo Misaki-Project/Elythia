@@ -699,3 +699,42 @@ func TestRequest_InternalCaller(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, reply{}, got, "空なら外部からのリクエストとして扱う")
 }
+
+// plugintest は再生用の URL (#153) を本体と同じ条件で出し、断る。
+func TestMediaURLFake(t *testing.T) {
+	routes := plugintest.New(t).Routes(plugin.Definition{Name: "media", APIVersion: plugin.APIVersion, Routes: func(_ plugin.Context, r plugin.Router) error {
+		r.GET("/sign", func(req plugin.Request) (any, error) {
+			ttl, err := time.ParseDuration(req.Query("ttl"))
+			if err != nil {
+				return nil, err
+			}
+			return plugin.MediaURL(req, req.Query("path"), ttl)
+		})
+		return nil
+	}})
+	sign := func(req plugintest.Request) (any, error) {
+		t.Helper()
+		return routes.Call(t, "GET /sign", req)
+	}
+	res, err := sign(plugintest.Request{UserID: "u1", Query: map[string]string{"path": "/v/1?a=1", "ttl": "1h"}})
+	require.NoError(t, err)
+	assert.Equal(t, plugintest.MediaURLPrefix+"/v/1?a=1&"+plugin.MediaURLQueryKey+"=u1.3600", res)
+	res, err = sign(plugintest.Request{UserID: "u1", Query: map[string]string{"path": "/v", "ttl": "1m"}})
+	require.NoError(t, err)
+	assert.Equal(t, plugintest.MediaURLPrefix+"/v?"+plugin.MediaURLQueryKey+"=u1.60", res)
+
+	_, err = sign(plugintest.Request{Query: map[string]string{"path": "/v", "ttl": "1h"}})
+	require.ErrorIs(t, err, plugin.ErrMediaURLUnavailable, "未認証")
+	_, err = sign(plugintest.Request{UserID: "u1", ViaMediaURL: true, Query: map[string]string{"path": "/v", "ttl": "1h"}})
+	require.ErrorIs(t, err, plugin.ErrMediaURLUnavailable, "署名した URL で来た要求")
+	for _, ttl := range []string{"0s", "-1s", "6h1s"} {
+		_, err = sign(plugintest.Request{UserID: "u1", Query: map[string]string{"path": "/v", "ttl": ttl}})
+		require.Error(t, err, ttl)
+	}
+	for _, path := range []string{"v", "//x/v", "/_peer", "/a%2Fb", "/v#x", "/v?" + plugin.MediaURLQueryKey + "=1"} {
+		_, err = sign(plugintest.Request{UserID: "u1", Query: map[string]string{"path": path, "ttl": "1h"}})
+		require.Error(t, err, path)
+	}
+	_, err = sign(plugintest.Request{UserID: "u1", Query: map[string]string{"path": "/v?q=%E3%81%82", "ttl": "1h"}})
+	require.NoError(t, err, "クエリのエスケープは受ける")
+}

@@ -171,6 +171,52 @@ JSON を返したいときは `Blob` ではなく素の値を返す（本体が 
 
 それでも**取得元の `Content-Type` をそのまま流さず、扱う型を決めて検証すること。** 読み込みの上限（`io.LimitReader` など）もプラグイン側の責務。
 
+### 一部だけを返す (Range、#153)
+
+長い動画のように大きなものは、一括で読んで返さずに、ブラウザが `Range` で求めた部分だけを返す。`<video>` は再生とシークに合わせて必要な位置を順に取りに来るので、どこまで先読みするかはブラウザに任せられる。
+
+```go
+raw, ok := req.(plugin.RawRequest)
+if !ok {
+	return nil, plugin.ErrNotFound("unavailable")
+}
+r, ok := plugin.ParseByteRange(raw.Header("Range"))
+if !ok {
+	return nil, plugin.Errorf(http.StatusRequestedRangeNotSatisfiable, "unsupported range")
+}
+r = r.Limit(4 << 20) // 1回の応答は 4 MiB まで。ブラウザは続きをまた取りに来る
+// r.Header() を取得元へ送り、返った範囲と全体の大きさを使う。
+return plugin.Blob{
+	ContentType:  "video/mp4",
+	Body:         part,
+	ContentRange: &plugin.ContentRange{Start: start, Total: total},
+}, nil
+```
+
+- `ParseByteRange` が受けるのは `bytes=N-` と `bytes=N-M` だけ。末尾からの範囲 (`bytes=-N`) と複数の範囲は `ok=false` になる。空のヘッダーは全体 (`bytes=0-`) として読む
+- `ContentRange` を付けた `Blob` は 206 Partial Content で返り、`Content-Range: bytes <Start>-<Start+len(Body)-1>/<Total>` と `Accept-Ranges: bytes` が付く。本文が空のときと、範囲が全体からはみ出すときは 500 になる
+- `Limit` で切り詰めた範囲は、要求より短くなってよい。ブラウザは返った `Content-Range` を見て続きを取りに来る
+
+### 再生用の URL (#153)
+
+`<video>` や `<audio>` の要求には `Authorization` を付けられないので、そのままではプラグインのルートの認証を通れない。`plugin.MediaURL` で、ログイン中の利用者の要求から、自分の GET のルートの再生用の URL を出す。
+
+```go
+u, err := plugin.MediaURL(req, "/media/video/"+postID+"?noteId="+noteID, time.Hour)
+if err != nil {
+	return nil, err
+}
+return map[string]any{"url": u}, nil // "/api/plugin/<名前>/media/video/...?noteId=...&_mu=..."
+```
+
+- URL は、出した利用者・パス・クエリに結び付く。期限 (最大 `plugin.MaxMediaURLTTL`、6 時間) が切れたとき、パスやクエリを変えたとき、別の利用者で認証しているとき、その利用者が凍結・削除されたとき、GET 以外で来たときは、ハンドラを呼ばずに 403 (`MEDIA_URL_INVALID`) を返す
+- この URL で来た要求では `req.UserID()` がその利用者になり、`IsModerator` などもその利用者で判定される。ルートの中の認可は、ふだんの要求と同じように書く
+- 未認証の要求、この URL で来た要求、本体が対応していないときは `plugin.ErrMediaURLUnavailable` を返す。この URL から新しい URL を出せないのは、期限を延ばし続けられないようにするため
+- パスはエスケープ (`%`) と `.` / `..` の区間を受けない。クエリの `_mu` (`plugin.MediaURLQueryKey`) は本体の予約
+- URL を知っていれば期限まで誰でも開けるので、ノートなどに貼らず、その場で再生に使うだけにする。アクセスログでは `_mu` の値を伏せる
+
+フロントエンドでは、この URL を `host.openMedia` に `url` で渡す ([API 呼び出し](#api-呼び出し))。テストでは `plugintest.Request` の `UserID` を入れて呼ぶと、`plugintest.MediaURLPrefix` で始まる URL が返る。この URL で来た要求として呼ぶときは `ViaMediaURL` を真にする。
+
 ## ストレージ
 
 自分専用の PostgreSQL schema が渡される。
@@ -1163,6 +1209,16 @@ await host.openMedia([{ id, type: 'image', blob, alt: 'Preview' }], id);
 メディアビューアへ渡す。表示用URLはビューアを閉じたときに解放される。
 `PluginMediaItem`の`isSensitive`を真にすると、ビューアの中では利用者の設定どおりに隠す。
 
+動画と音声は、`blob` の代わりに、バックエンドが `plugin.MediaURL` で出した再生用の URL を
+`url` で渡せる ([再生用の URL](#再生用の-url-153))。一括で読まずに、ブラウザが Range で
+必要な部分を取りに行くので、長い動画にはこちらを使う。受けるのは
+`/api/plugin/<自分の名前>/...` で、`_mu` が 1 つだけ付いたものに限る。
+
+```ts
+const { url } = await host.api<{ url: string }>(`plugin/${host.name}/media/video-url`, { postId });
+await host.openMedia([{ id, type: 'video', url }], id);
+```
+
 ### センシティブなメディアの表示 (`MkSensitiveMedia`)
 
 カードの中に外部の画像や動画を並べるときは、`MkSensitiveMedia`で包む (#4191)。
@@ -2050,6 +2106,26 @@ const MaxRawBodyBytes
 
 var ErrRawBodyTooLarge error
 
+type MediaURLRequest interface
+  Request
+  MediaURL(string, time.Duration) (string, error)
+
+func MediaURL(Request, string, time.Duration) (string, error)
+
+const MediaURLQueryKey
+
+const MaxMediaURLTTL
+
+var ErrMediaURLUnavailable error
+
+type ByteRange struct { Start int64; End int64 }
+
+func ParseByteRange(string) (ByteRange, bool)
+func (ByteRange) Limit(int64) ByteRange
+func (ByteRange) Header() string
+
+type ContentRange struct { Start int64; Total int64 }
+
 type Storage interface
   DB() *sql.DB
   Migrate(context.Context, []Migration) error
@@ -2147,7 +2223,7 @@ type AbuseReportEvent struct
 type Handler func(Request) (any, error)
 type JobHandler func(context.Context, json.RawMessage) error
 type Migration struct { Version int; SQL string }
-type Blob struct { ContentType string; Body []byte; CacheControl string; WriteTimeout time.Duration }
+type Blob struct { ContentType string; Body []byte; CacheControl string; WriteTimeout time.Duration; ContentRange *ContentRange }
 type StatusError struct { Status int; Message string }
 type APIError struct { Endpoint string; Status int; Body json.RawMessage }
 

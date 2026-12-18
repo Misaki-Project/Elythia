@@ -61,6 +61,19 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 	}
 	goGate := &pluginGoGate{}
 	s.pluginGoGate = goGate
+	// 再生用の URL (#153) の鍵は、全プラグインで1つを共有する。署名にプラグインの
+	// 名前を入れるので、別のプラグインの URL にはならない。読めなければ起動を止める
+	// (mediaProxySecret と同じ。弱い鍵や鍵無しに倒すと、黙って URL が使えなくなる)。
+	// DB を持たない組み立て (テスト) では鍵を持たず、発行も検証も断る。
+	var mediaURLSecret []byte
+	if s.db != nil && s.role.RunsServer() {
+		secret, err := repository.NewInstanceSecretRepository(s.db).GetOrCreate(repository.PluginMediaURLSecretKey)
+		if err != nil {
+			return fmt.Errorf("resolve plugin media URL secret: %w", err)
+		}
+		mediaURLSecret = secret
+	}
+	mediaURLSigner := newPluginMediaURLSigner(mediaURLSecret, s.userRepo)
 	setupSucceeded := false
 	defer func() {
 		if !setupSucceeded {
@@ -234,7 +247,7 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 			// MisakiのXP変更のみ、専用scopeとhandler側の認可を併用する。
 			group := api.Group(pluginRoutePrefix+def.Name, pluginAppTokenPolicy())
 			if needsRoutes {
-				r := &pluginRouter{group: group, roles: s.pluginRoles}
+				r := &pluginRouter{group: group, roles: s.pluginRoles, mediaURLs: &pluginMediaURLs{name: def.Name, signer: mediaURLSigner}}
 				if s.roleService != nil {
 					r.policyResolver = s.roleService
 				}
@@ -886,6 +899,8 @@ type pluginRouter struct {
 	group          *echo.Group
 	roles          middleware.RoleChecker
 	policyResolver pluginCheckedRolePolicyProvider
+	// mediaURLs issues and verifies the plugin's media URLs (#153)。
+	mediaURLs *pluginMediaURLs
 	// err holds the first registration failure (pluginJobs と同じ方針)。
 	err error
 }
@@ -895,7 +910,7 @@ func (r *pluginRouter) GET(path string, h plugin.Handler) {
 		r.err = fmt.Errorf("パス %q は mk-go の予約です (_ で始まるパスは使えません)", path)
 		return
 	}
-	r.group.GET(path, wrapPluginHandler(h, r.roles, r.policyResolver))
+	r.group.GET(path, wrapPluginHandlerWith(h, pluginHandlerDeps{roles: r.roles, policyResolver: r.policyResolver, mediaURLs: r.mediaURLs}))
 }
 
 func (r *pluginRouter) POST(path string, h plugin.Handler) {
@@ -903,7 +918,7 @@ func (r *pluginRouter) POST(path string, h plugin.Handler) {
 		r.err = fmt.Errorf("パス %q は mk-go の予約です (_ で始まるパスは使えません)", path)
 		return
 	}
-	r.group.POST(path, wrapPluginHandler(h, r.roles, r.policyResolver))
+	r.group.POST(path, wrapPluginHandlerWith(h, pluginHandlerDeps{roles: r.roles, policyResolver: r.policyResolver, mediaURLs: r.mediaURLs}))
 }
 
 // reservedPluginPath reports whether mk-go owns this path.
@@ -921,12 +936,38 @@ func reservedPluginPath(path string) bool {
 // 返す。素のerrorを返すとプラグインの内部事情 (DBのエラー文字列など) がそのまま
 // 外に出るため、ログにだけ残して汎用メッセージを返す。
 func wrapPluginHandler(h plugin.Handler, roles middleware.RoleChecker, policyResolvers ...pluginCheckedRolePolicyProvider) echo.HandlerFunc {
-	var policyResolver pluginCheckedRolePolicyProvider
+	deps := pluginHandlerDeps{roles: roles}
 	if len(policyResolvers) > 0 {
-		policyResolver = policyResolvers[0]
+		deps.policyResolver = policyResolvers[0]
 	}
+	return wrapPluginHandlerWith(h, deps)
+}
+
+// pluginHandlerDeps is what a plugin route needs from the host.
+type pluginHandlerDeps struct {
+	roles          middleware.RoleChecker
+	policyResolver pluginCheckedRolePolicyProvider
+	mediaURLs      *pluginMediaURLs
+}
+
+func wrapPluginHandlerWith(h plugin.Handler, deps pluginHandlerDeps) echo.HandlerFunc {
 	return func(c *echo.Context) error {
-		res, err := h(&pluginRequest{c: c, roles: roles, policyResolver: policyResolver})
+		req := &pluginRequest{c: c, roles: deps.roles, policyResolver: deps.policyResolver, mediaURLs: deps.mediaURLs}
+		// 再生用の URL (#153) で来た要求は、署名した利用者として扱う。署名が
+		// 正しくなければ、ハンドラを呼ばずに 403 を返す。未認証として通すと、
+		// 公開のルートでは壊れた URL が黙って別の応答になる。
+		if userID, signed, err := deps.mediaURLs.authenticate(c); signed {
+			if err != nil {
+				if !errors.Is(err, errPluginMediaURLInvalid) {
+					slog.Error("plugin media URL の検証に失敗しました", "path", c.Path(), "err", err)
+				}
+				return c.JSON(http.StatusForbidden, map[string]any{
+					"error": map[string]any{"message": "The media URL is invalid or expired.", "code": "MEDIA_URL_INVALID"},
+				})
+			}
+			req.signedUserID = userID
+		}
+		res, err := h(req)
 		if err != nil {
 			se, code := plugin.ExtractStatusError(err)
 			if se != nil {
@@ -997,6 +1038,18 @@ func writePluginBlob(c *echo.Context, b plugin.Blob) error {
 		// /api 配下には既定の Cache-Control が付くので上書きする。
 		c.Response().Header().Set("Cache-Control", b.CacheControl)
 	}
+	if r := b.ContentRange; r != nil {
+		// 一部だけを返す (#153)。範囲が全体からはみ出す・空のときはプラグインの
+		// 誤りなので、そのまま 206 にせず 500 にする。壊れた Content-Range を
+		// 返すと、ブラウザの再生が分かりにくい形で止まる。
+		n := int64(len(b.Body))
+		if n == 0 || r.Start < 0 || r.Total <= 0 || r.Start > r.Total-n {
+			return errors.New("plugin blob content range is out of bounds")
+		}
+		c.Response().Header().Set("Accept-Ranges", "bytes")
+		c.Response().Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", r.Start, r.Start+n-1, r.Total))
+		return c.Blob(http.StatusPartialContent, ct, b.Body)
+	}
 	return c.Blob(http.StatusOK, ct, b.Body)
 }
 
@@ -1008,6 +1061,10 @@ type pluginRequest struct {
 	// roles は権限判定に使う。未配線なら常に false を返す (画面は出ても
 	// API は通らない、という安全側に倒す)。
 	roles middleware.RoleChecker
+	// mediaURLs issues media URLs (#153)。signedUserID は、要求が再生用の
+	// URL で来たときの署名した利用者。
+	mediaURLs    *pluginMediaURLs
+	signedUserID string
 }
 
 func (r *pluginRequest) Context() context.Context { return r.c.Request().Context() }
@@ -1047,8 +1104,24 @@ func (r *pluginRequest) UserID() string {
 	if u := middleware.GetUser(r.c); u != nil {
 		return u.ID
 	}
-	return ""
+	return r.signedUserID
 }
+
+// MediaURL issues a media URL of the plugin's own route (plugin.MediaURL)。
+// 再生用の URL で来た要求からは出さない。出せると、期限が切れる前に新しい
+// URL を出し直して、いつまでも使い続けられる。
+func (r *pluginRequest) MediaURL(path string, ttl time.Duration) (string, error) {
+	if r.signedUserID != "" || r.mediaURLs == nil || r.mediaURLs.signer == nil {
+		return "", plugin.ErrMediaURLUnavailable
+	}
+	u := middleware.GetUser(r.c)
+	if u == nil {
+		return "", plugin.ErrMediaURLUnavailable
+	}
+	return r.mediaURLs.signer.sign(r.mediaURLs.name, u.ID, path, ttl)
+}
+
+var _ plugin.MediaURLRequest = (*pluginRequest)(nil)
 
 // IsModerator reports whether the caller is a moderator.
 //

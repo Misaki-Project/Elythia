@@ -35,11 +35,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/core/pluginsecret"
 	"github.com/elythia-network/elythia/internal/effectivepolicy"
@@ -549,6 +552,9 @@ type Request struct {
 	// Headers are what plugin.RawRequest.Header returns. 名前の大文字と小文字は
 	// 区別しない。
 	Headers map[string]string
+	// ViaMediaURL marks the request as one that came with a media URL
+	// (plugin.MediaURL)。本体と同じく、この要求からは新しい URL を出せない。
+	ViaMediaURL bool
 }
 
 func (r Request) build() plugin.Request {
@@ -563,6 +569,7 @@ func (r Request) build() plugin.Request {
 		checkedRolePolicies: r.CheckedRolePolicies, checkedRolePolicyError: r.CheckedRolePolicyError,
 		internalCaller: r.InternalCaller,
 		headers:        r.Headers,
+		viaMediaURL:    r.ViaMediaURL,
 	}
 }
 
@@ -769,7 +776,40 @@ type fakeRequest struct {
 	administrator          bool
 	internalCaller         string
 	headers                map[string]string
+	viaMediaURL            bool
 }
+
+// MediaURLPrefix is the path every media URL of plugintest starts with,
+// in place of "/api/plugin/<名前>".
+const MediaURLPrefix = "/api/plugin/plugintest"
+
+// MediaURL mimics plugin.MediaURL (#153)。本体と同じ条件で断り、出す URL は
+// MediaURLPrefix + path に、利用者と期限の秒数を入れた署名の代わりを付けたもの。
+func (r *fakeRequest) MediaURL(path string, ttl time.Duration) (string, error) {
+	if r.userID == "" || r.viaMediaURL {
+		return "", plugin.ErrMediaURLUnavailable
+	}
+	if ttl <= 0 || ttl > plugin.MaxMediaURLTTL {
+		return "", errors.New("plugintest: media URL ttl must be positive and at most MaxMediaURLTTL")
+	}
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.HasPrefix(path, "/_") || strings.ContainsAny(path, "#\\\n") {
+		return "", errors.New("plugintest: media URL path must be a path of the plugin's own routes")
+	}
+	if pathPart, _, _ := strings.Cut(path, "?"); strings.Contains(pathPart, "%") {
+		return "", errors.New("plugintest: media URL path must not be escaped")
+	}
+	u, err := url.Parse(path)
+	if err != nil || u.Query().Has(plugin.MediaURLQueryKey) {
+		return "", errors.New("plugintest: media URL path must not use the reserved query key")
+	}
+	sep := "?"
+	if u.RawQuery != "" {
+		sep = "&"
+	}
+	return MediaURLPrefix + path + sep + plugin.MediaURLQueryKey + "=" + url.QueryEscape(r.userID+"."+strconv.FormatInt(int64(ttl/time.Second), 10)), nil
+}
+
+var _ plugin.MediaURLRequest = (*fakeRequest)(nil)
 
 // Header returns a header of the request (plugin.RawRequest)。
 func (r *fakeRequest) Header(name string) string {

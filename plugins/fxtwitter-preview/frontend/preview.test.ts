@@ -627,7 +627,7 @@ test('safe authenticated Blob opens with separate filename, accurate alt and sen
 	await waitFor(() => expect(view.queryByRole('button', { name: 'image description' })).toBeTruthy());
 	await fireEvent.click(view.getByRole('button', { name: 'image description' }));
 	expect(viewer).toHaveBeenCalledWith([expect.objectContaining({ type: 'image', filename: 'x-1234567890-1', alt: 'image description', isSensitive: true, initiallyRevealed: true, width: 600, height: 400 })], '1234567890:0');
-	expect(viewer.mock.calls[0][0][0].blob.type).toBe('image/png');
+	expect(viewer.mock.calls[0][0][0].blob?.type).toBe('image/png');
 	expect(prepareCalls('image')[0][1]).toMatchObject({ noteId: 'note-1', postId: '1234567890', kind: 'image', index: 0 });
 	expect(publicFetchCalls()[0][1]).toMatchObject({ method: 'GET', credentials: 'omit', mode: 'same-origin', cache: 'default', signal: expect.any(AbortSignal) });
 });
