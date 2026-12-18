@@ -143,7 +143,7 @@ type TabKey = 'quotes' | 'renotes' | 'reactions' | 'xReplies' | 'xQuotes';
 const side = ref<Side>('elythia');
 const tab = ref<TabKey>('quotes');
 const sides: { key: Side; label: string; icon: string }[] = [
-	{ key: 'elythia', label: 'Elythiaでの反応', icon: 'ti ti-messages' },
+	{ key: 'elythia', label: 'サーバーでの反応', icon: 'ti ti-messages' },
 	{ key: 'x', label: 'Xでの反応', icon: 'ti ti-brand-x' },
 ];
 const firstTab: Record<Side, TabKey> = { elythia: 'quotes', x: 'xReplies' };

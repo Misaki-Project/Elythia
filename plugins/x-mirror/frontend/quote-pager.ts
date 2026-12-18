@@ -8,7 +8,7 @@ import type { Ref } from 'vue';
 /** One page of `/local-quotes`. */
 export type QuotePage<N> = { notes: N[]; untilId: string; more: boolean };
 
-// 「Elythiaでの反応」の一覧は、最初に5件、続きは10件ずつ読む (#102)。
+// 「サーバーでの反応」の一覧は、最初に5件、続きは10件ずつ読む (#102)。
 export const firstPageSize = 5;
 export const nextPageSize = 10;
 
