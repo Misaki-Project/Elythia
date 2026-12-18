@@ -151,6 +151,7 @@ func (srv *server) adminAccount(req plugin.Request) (any, error) {
 		if stored.Profile != nil {
 			out["profile"] = profileDTO(*stored.Profile)
 		}
+		out["protected"] = stored.Protected
 	}
 	posts, err := srv.store.PostCounts(ctx, body.XUserID)
 	if err != nil {

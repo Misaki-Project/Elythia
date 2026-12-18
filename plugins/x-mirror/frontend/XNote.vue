@@ -5,7 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <template>
 <article v-if="state !== 'visible' && post.text === '' && !isModerator" :class="[$style.root, $style.gone, { [$style.inner]: inner }]">
-	<template v-if="state === 'hidden'"><i class="ti ti-eye-off"></i> このポストはモデレーターによって非表示にされています</template>
+	<template v-if="state === 'hidden' && post.hiddenReason === 'protected'"><i class="ti ti-lock"></i> 鍵アカウントのため表示していません</template>
+	<template v-else-if="state === 'hidden'"><i class="ti ti-eye-off"></i> このポストはモデレーターによって非表示にされています</template>
 	<template v-else><i class="ti ti-trash"></i> このポストは削除されました</template>
 </article>
 <article v-else :class="[$style.root, { [$style.inner]: inner, [$style.sub]: sub }]" :data-x-post="post.id">
@@ -14,7 +15,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<div v-if="state === 'deleted'" :class="$style.modNote"><i class="ti ti-shield"></i> 削除済み(モデレーターにだけ表示)</div>
 	<div v-else-if="state === 'hidden'" :class="$style.modNote">
 		<!-- 改行が空白にならないよう、注記は同じ行に続ける。 -->
-		<i class="ti ti-shield"></i> 非表示(モデレーターにだけ表示)<template v-if="post.contentPurged">。取得を止めたときに中身を消しました。表示に戻すと、Xから取り直します</template>
+		<i class="ti ti-shield"></i> 非表示(モデレーターにだけ表示)<template v-if="post.hiddenReason === 'protected'">。鍵アカウントのため隠しています。公開に戻ったと分かったら表示に戻ります</template><template v-if="post.contentPurged">。取得を止めたときに中身を消しました。表示に戻すと、Xから取り直します</template>
 	</div>
 	<!-- リポストは、本体のノートのリノートと同じ見出しにする (#94)。 -->
 	<div v-if="post.repostedBy && !compact" :class="$style.repostedBy" data-testid="x-post-reposted-by">
@@ -351,7 +352,8 @@ function openMenu(ev: MouseEvent): void {
 	// 本体のノートのメニューと同じく、リンクの後に「翻訳」を置く。
 	if (canTranslate.value) items.push({ text: '翻訳', icon: 'ti ti-language-hiragana', action: () => { void translate(); } });
 	if (canTranslateNote.value) items.push({ text: 'コミュニティノートを翻訳', icon: 'ti ti-language-hiragana', action: () => { void translateNote(); } });
-	if (isModerator.value && state.value !== 'deleted') {
+	// 鍵アカウントのため隠したポストは、公開に戻ったと分かったときに戻るので、ここからは戻さない (#158)。
+	if (isModerator.value && state.value !== 'deleted' && !(state.value === 'hidden' && props.post.hiddenReason === 'protected')) {
 		items.push({ type: 'divider' });
 		items.push(state.value === 'visible'
 			? { text: '非表示にする(モデレーター)', icon: 'ti ti-eye-off', danger: true, action: () => { void setHidden(true); } }

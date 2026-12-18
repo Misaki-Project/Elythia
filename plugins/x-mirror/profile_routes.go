@@ -140,6 +140,8 @@ func (srv *server) profile(req plugin.Request) (any, error) {
 	if stored != nil {
 		out["fetchedAt"] = stored.FetchedAt
 		out["stale"] = out["stale"] == true || stored.LastError != ""
+		// 最後に分かった鍵の状態 (#158)。アカウントが見つからなくなっても残る。
+		out["protected"] = stored.Protected
 		if stored.State == "not_found" {
 			out["state"] = "not_found"
 		} else if stored.Profile != nil {
@@ -219,6 +221,16 @@ func (srv *server) profilePosts(req plugin.Request) (any, error) {
 		}
 		if blocked != nil {
 			return map[string]any{"posts": []*postDTO{}, "complete": true, "blocked": true}, nil
+		}
+		// 鍵アカウントは、一覧ごと出さない (#158)。ポストは隠してあるが、ほかの人の
+		// ポストのリポストも、この人の活動なので出さない。Xから取りにも行かない
+		// (鍵アカウントの一覧は取れない)。
+		profile, err := srv.store.Profile(ctx, xUserID)
+		if err != nil {
+			return nil, err
+		}
+		if profile != nil && profile.Protected {
+			return map[string]any{"posts": []*postDTO{}, "complete": true, "protected": true}, nil
 		}
 	}
 	if body.UntilID == "" {

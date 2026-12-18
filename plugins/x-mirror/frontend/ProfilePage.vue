@@ -84,6 +84,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 						<div v-if="(data.subscriberCount ?? 0) > 0" :class="$style.counts" data-testid="x-profile-subscribers">
 							<span><b>{{ formatCount(data.subscriberCount ?? 0) }}</b> 人がこのサーバーで購読中</span>
 						</div>
+						<div v-if="isModerator && data.protected" :class="$style.notice" data-testid="x-profile-protected-mod">
+							<i class="ti ti-shield"></i> 鍵アカウントのため、ポストをモデレーター以外に隠しています。公開に戻ったと分かったら表示に戻ります
+						</div>
 						<div v-if="isModerator && data.blocked" :class="$style.notice" data-testid="x-profile-blocked-mod">
 							<i class="ti ti-shield"></i> 取得を止めています(<MkTime :time="data.blocked.blockedAt"/>)<template v-if="data.blocked.reason">。理由: {{ data.blocked.reason }}</template>
 						</div>
@@ -106,7 +109,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 						<div v-if="!complete" :class="[$style.notice, $style.listNotice]">
 							Xから一覧を取得できなかったため、Elythiaに取り込み済みのポストだけを表示しています。
 						</div>
-						<div v-if="posts.length === 0" :class="$style.empty">表示できるポストはありません。</div>
+						<div v-if="protectedHidden" :class="$style.empty" data-testid="x-profile-protected"><i class="ti ti-lock"></i> 鍵アカウントのため表示していません</div>
+						<div v-else-if="posts.length === 0" :class="$style.empty">表示できるポストはありません。</div>
 						<XNote v-for="post in posts" :key="post.entryId ?? post.id" :post="post" :class="$style.post"/>
 						<div v-if="more" :class="$style.more">
 							<!-- 本体のタイムラインと同じく、設定に従って下まで来たら続きを自動で読む (#94)。 -->
@@ -144,6 +148,8 @@ type ProfileResponse = {
 	poll?: { failing: boolean; lastPolledAt?: string };
 	subscription?: Subscription;
 	subscriberCount?: number;
+	// 最後に分かった鍵の状態 (#158)。アカウントが見つからなくなっても残る。
+	protected?: boolean;
 };
 type Feed = 'posts' | 'replies' | 'media';
 
@@ -289,6 +295,8 @@ const tabs: { key: Feed; label: string }[] = [
 const feed = ref<Feed>('posts');
 const posts = ref<XPost[] | null>(null);
 const complete = ref(true);
+// 鍵アカウントのため、一覧を出さないとき (モデレーター以外。#158)。
+const protectedHidden = ref(false);
 const more = ref(false);
 const loadingMore = ref(false);
 const pageSize = 20;
@@ -297,15 +305,19 @@ let seq = 0;
 async function loadPosts(handle: string, which: Feed, untilId = ''): Promise<void> {
 	const mine = ++seq;
 	try {
-		const res = await api<{ posts: XPost[]; complete: boolean }>('profile/posts', { handle, feed: which, untilId });
+		const res = await api<{ posts: XPost[]; complete: boolean; protected?: boolean }>('profile/posts', { handle, feed: which, untilId });
 		if (mine !== seq) return;
 		posts.value = untilId === '' ? res.posts : [...(posts.value ?? []), ...res.posts];
-		if (untilId === '') complete.value = res.complete;
+		if (untilId === '') {
+			complete.value = res.complete;
+			protectedHidden.value = res.protected === true;
+		}
 		more.value = res.posts.length === pageSize;
 	} catch {
 		if (mine !== seq) return;
 		posts.value ??= [];
 		complete.value = false;
+		if (untilId === '') protectedHidden.value = false;
 		more.value = false;
 	}
 }

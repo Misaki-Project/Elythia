@@ -39,6 +39,9 @@ export type XPost = {
 	communityNote?: { text: string; entities?: PublicTextEntity[] };
 	sensitive: boolean;
 	state: 'visible' | 'deleted' | 'hidden';
+	// 隠した理由 (#158)。moderator はモデレーターの非表示、block は取得の停止、
+	// protected は鍵アカウント。表示中なら無い。
+	hiddenReason?: 'moderator' | 'block' | 'protected';
 	quote?: XPost;
 	reactions?: LocalReactions;
 	// 一覧でだけ付く。entryId は一覧の中で一意な値で、続きを読むときに渡す

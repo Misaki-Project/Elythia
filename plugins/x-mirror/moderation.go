@@ -141,8 +141,17 @@ func (s *store) Unblock(ctx context.Context, xUserID, handle string) error {
 		return errNotFound
 	}
 	if xUserID != "" {
+		// 止めているあいだに鍵アカウントになっていたら、表示には戻さず、鍵アカウントの
+		// 理由で隠したままにする (#158。公開に戻ったと分かったときに戻る)。
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE xm_post SET state = 'visible', hidden_at = NULL, hidden_by = NULL, hidden_reason = NULL
+			UPDATE xm_post SET
+				state = CASE WHEN pr.protected THEN 'hidden' ELSE 'visible' END,
+				hidden_at = CASE WHEN pr.protected THEN xm_post.hidden_at END,
+				hidden_by = NULL,
+				hidden_reason = CASE WHEN pr.protected THEN 'protected' END
+			FROM (SELECT EXISTS (
+				SELECT 1 FROM xm_profile WHERE x_user_id = $1 AND protected
+			) AS protected) pr
 			WHERE owner_id = $1 AND state = 'hidden' AND hidden_reason = 'block'
 		`, xUserID); err != nil {
 			return err
