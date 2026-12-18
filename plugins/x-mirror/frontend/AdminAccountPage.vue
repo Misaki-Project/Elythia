@@ -51,7 +51,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<div v-if="data.account.gapDetectedAt" :class="$style.warn">取りこぼしがあります(<MkTime :time="data.account.gapDetectedAt"/>に検出)</div>
 				</template>
 				<div>保存済みのポスト: <b>{{ data.posts.total }}</b> 件(非表示 {{ data.posts.hidden }} 件、Xで削除済み {{ data.posts.deleted }} 件)</div>
-				<div v-if="data.profile?.protected" :class="$style.warn" data-testid="x-admin-protected">
+				<div v-if="data.protected" :class="$style.warn" data-testid="x-admin-protected">
 					<i class="ti ti-lock"></i> 鍵アカウントのため、ポストをモデレーター以外に隠しています。公開に戻ったと分かったら表示に戻ります
 				</div>
 				<div v-if="data.blocked" :class="$style.err">
@@ -119,6 +119,8 @@ type AccountResponse = {
 	handle: string;
 	account?: AccountDetail;
 	profile?: XProfile;
+	// 最後に分かった鍵の状態 (#158)。アカウントが見つからなくなっても残る。
+	protected?: boolean;
 	blocked?: Block;
 	posts: { total: number; hidden: number; deleted: number };
 };

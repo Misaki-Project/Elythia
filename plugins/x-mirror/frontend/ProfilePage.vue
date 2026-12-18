@@ -84,7 +84,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 						<div v-if="(data.subscriberCount ?? 0) > 0" :class="$style.counts" data-testid="x-profile-subscribers">
 							<span><b>{{ formatCount(data.subscriberCount ?? 0) }}</b> 人がこのサーバーで購読中</span>
 						</div>
-						<div v-if="isModerator && p?.protected" :class="$style.notice" data-testid="x-profile-protected-mod">
+						<div v-if="isModerator && data.protected" :class="$style.notice" data-testid="x-profile-protected-mod">
 							<i class="ti ti-shield"></i> 鍵アカウントのため、ポストをモデレーター以外に隠しています。公開に戻ったと分かったら表示に戻ります
 						</div>
 						<div v-if="isModerator && data.blocked" :class="$style.notice" data-testid="x-profile-blocked-mod">
@@ -148,6 +148,8 @@ type ProfileResponse = {
 	poll?: { failing: boolean; lastPolledAt?: string };
 	subscription?: Subscription;
 	subscriberCount?: number;
+	// 最後に分かった鍵の状態 (#158)。アカウントが見つからなくなっても残る。
+	protected?: boolean;
 };
 type Feed = 'posts' | 'replies' | 'media';
 

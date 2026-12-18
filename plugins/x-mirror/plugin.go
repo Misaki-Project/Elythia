@@ -316,8 +316,13 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	-- protected にして、モデレーターの非表示 (moderator) と取得の停止 (block) と分ける。
 	ALTER TABLE xm_post DROP CONSTRAINT xm_post_hidden_reason_check;
 	ALTER TABLE xm_post ADD CONSTRAINT xm_post_hidden_reason_check CHECK (hidden_reason IN ('moderator', 'block', 'protected'));
+	-- 最後に分かった鍵の状態。プロフィールの中身 (payload) は、アカウントが
+	-- 見つからなくなったときに消えるので、鍵の状態は別に持ち、公開のプロフィールが
+	-- 取れたときにだけ false に戻す。
+	ALTER TABLE xm_profile ADD COLUMN protected boolean NOT NULL DEFAULT false;
+	UPDATE xm_profile SET protected = true WHERE payload->'protected' = 'true'::jsonb;
 	-- いま鍵アカウントだと分かっている人の、表示中のポストを隠す。
 	UPDATE xm_post p SET state = 'hidden', hidden_at = now(), hidden_by = NULL, hidden_reason = 'protected'
 	FROM xm_profile pr
-	WHERE pr.x_user_id = p.owner_id AND pr.payload->'protected' = 'true'::jsonb AND p.state = 'visible';
+	WHERE pr.x_user_id = p.owner_id AND pr.protected AND p.state = 'visible';
 `}}

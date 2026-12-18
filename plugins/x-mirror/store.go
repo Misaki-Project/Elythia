@@ -514,7 +514,7 @@ func (s *store) SavePost(ctx context.Context, ownerID string, p post, inTimeline
 			CASE WHEN pr.protected THEN $5::timestamptz END,
 			CASE WHEN pr.protected THEN 'protected' END
 		FROM (SELECT EXISTS (
-			SELECT 1 FROM xm_profile WHERE x_user_id = $2 AND payload->'protected' = 'true'::jsonb
+			SELECT 1 FROM xm_profile WHERE x_user_id = $2 AND protected
 		) AS protected) pr
 		-- 取得を止めたアカウントのポストは、一覧の持ち主でも作者でも保存しない
 		-- (取りに行った後で作者が分かる経路のため)。
@@ -636,7 +636,7 @@ func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]storedPost, er
 		  -- 鍵アカウントの人のリポストも出さない (#158)。誰のポストをリポストしたかも、
 		  -- その人の活動なので。元のポストが別の人のもので表示中でも落とす。
 		  AND NOT EXISTS (
-			SELECT 1 FROM xm_profile pr WHERE pr.x_user_id = r.reposter_id AND pr.payload->'protected' = 'true'::jsonb
+			SELECT 1 FROM xm_profile pr WHERE pr.x_user_id = r.reposter_id AND pr.protected
 		  )
 		  AND (NOT $2 OR EXISTS (SELECT 1 FROM xm_subscription s WHERE s.user_id = $1 AND s.x_user_id = r.reposter_id))
 		  AND NOT $3

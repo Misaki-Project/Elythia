@@ -150,7 +150,7 @@ func (s *store) Unblock(ctx context.Context, xUserID, handle string) error {
 				hidden_by = NULL,
 				hidden_reason = CASE WHEN pr.protected THEN 'protected' END
 			FROM (SELECT EXISTS (
-				SELECT 1 FROM xm_profile WHERE x_user_id = $1 AND payload->'protected' = 'true'::jsonb
+				SELECT 1 FROM xm_profile WHERE x_user_id = $1 AND protected
 			) AS protected) pr
 			WHERE owner_id = $1 AND state = 'hidden' AND hidden_reason = 'block'
 		`, xUserID); err != nil {

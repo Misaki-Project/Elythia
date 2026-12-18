@@ -323,6 +323,8 @@ type storedProfile struct {
 	State     string // ok / not_found
 	FetchedAt time.Time
 	LastError string
+	// Protected is the last known protected state (#158)。中身が消えても残る。
+	Protected bool
 }
 
 // ProfileIDByHandle returns the account whose stored profile last used handle,
@@ -344,8 +346,8 @@ func (s *store) Profile(ctx context.Context, xUserID string) (*storedProfile, er
 	var raw []byte
 	var out storedProfile
 	var lastError sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT payload, handle, state, fetched_at, last_error FROM xm_profile WHERE x_user_id = $1`, xUserID).
-		Scan(&raw, &out.Handle, &out.State, &out.FetchedAt, &lastError)
+	err := s.db.QueryRowContext(ctx, `SELECT payload, handle, state, fetched_at, last_error, protected FROM xm_profile WHERE x_user_id = $1`, xUserID).
+		Scan(&raw, &out.Handle, &out.State, &out.FetchedAt, &lastError, &out.Protected)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -379,15 +381,18 @@ func (s *store) SaveProfile(ctx context.Context, xUserID, handle string, p *prof
 	}
 	defer tx.Rollback() //nolint:errcheck // Commit で確定しなかった分だけを戻す
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO xm_profile (x_user_id, handle, payload, state, fetched_at, last_error)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))
+		INSERT INTO xm_profile (x_user_id, handle, payload, state, fetched_at, last_error, protected)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7)
 		ON CONFLICT (x_user_id) DO UPDATE SET
 			handle = EXCLUDED.handle,
 			payload = CASE WHEN EXCLUDED.payload IS NOT NULL OR EXCLUDED.state = 'not_found' THEN EXCLUDED.payload ELSE xm_profile.payload END,
+			-- 鍵の状態は、中身が取れたときにだけ書き換える (#158)。アカウントが
+			-- 見つからなくなって中身を消しても、最後に分かった状態を残す。
+			protected = CASE WHEN EXCLUDED.payload IS NOT NULL THEN EXCLUDED.protected ELSE xm_profile.protected END,
 			state = EXCLUDED.state,
 			fetched_at = EXCLUDED.fetched_at,
 			last_error = EXCLUDED.last_error
-	`, xUserID, handle, payload, state, now.UTC(), errClass)
+	`, xUserID, handle, payload, state, now.UTC(), errClass, p != nil && p.Protected)
 	if err != nil {
 		return err
 	}

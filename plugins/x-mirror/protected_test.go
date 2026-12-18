@@ -135,6 +135,34 @@ func TestProtectionKeepsStateWithoutProfile(t *testing.T) {
 		if state, reason := postState(t, e, "1001"); state != "hidden" || reason != "protected" {
 			t.Fatalf("1001 after %s = %s/%s", st.state, state, reason)
 		}
+		// 中身を消しても、最後に分かった鍵の状態は残る。
+		if stored, err := e.store.Profile(ctx, xid("alice")); err != nil || stored == nil || !stored.Protected {
+			t.Fatalf("profile after %s = %+v, %v", st.state, stored, err)
+		}
+	}
+	// 見つからなくなったあとも、一覧は出さず、画面には鍵の状態を出す。
+	user := plugintest.Request{UserID: "u1", Body: `{"handle":"alice","feed":"posts"}`}
+	if l := e.call(t, "POST /profile/posts", user); l["protected"] != true {
+		t.Fatalf("list after not_found = %v", l)
+	}
+	if p := e.call(t, "POST /profile", plugintest.Request{UserID: "u1", Body: `{"handle":"alice"}`}); p["state"] != "not_found" || p["protected"] != true {
+		t.Fatalf("profile after not_found = %v", p)
+	}
+	mod := plugintest.Request{UserID: "mod", Moderator: true, Body: `{"xUserId":"` + xid("alice") + `"}`}
+	if a := e.call(t, "POST /admin/account", mod); a["protected"] != true {
+		t.Fatalf("admin account after not_found = %v", a)
+	}
+	// 公開のプロフィールが取れたら戻る。
+	var open profile
+	open.ID, open.ScreenName = xid("alice"), "alice"
+	if err := e.store.SaveProfile(ctx, xid("alice"), "alice", &open, "ok", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if state, reason := postState(t, e, "1001"); state != "visible" || reason != "" {
+		t.Fatalf("1001 after a public profile = %s/%s", state, reason)
+	}
+	if l := e.call(t, "POST /profile/posts", user); l["protected"] != nil {
+		t.Fatalf("list after a public profile = %v", l)
 	}
 }
 
@@ -220,6 +248,15 @@ func TestMigrationHidesProtectedAccounts(t *testing.T) {
 	if err := storage.Migrate(ctx, migrations); err != nil {
 		t.Fatal(err)
 	}
+	for id, want := range map[string]bool{"11": true, "12": false} {
+		var protected bool
+		if err := db.QueryRowContext(ctx, `SELECT protected FROM xm_profile WHERE x_user_id = $1`, id).Scan(&protected); err != nil {
+			t.Fatal(err)
+		}
+		if protected != want {
+			t.Fatalf("profile %s protected = %v, want %v", id, protected, want)
+		}
+	}
 	for id, want := range map[string]string{"101": "hidden/protected", "102": "hidden/moderator", "103": "deleted/", "201": "visible/"} {
 		var state, reason string
 		if err := db.QueryRowContext(ctx, `SELECT state, COALESCE(hidden_reason, '') FROM xm_post WHERE post_id = $1`, id).Scan(&state, &reason); err != nil {
@@ -263,6 +300,13 @@ func TestProtectedAccountRepostsLeaveTheTimeline(t *testing.T) {
 	setProtected(true)
 	if got := timelineEntries(t, s, "u1", "", 10); len(got) != 0 {
 		t.Fatalf("while protected = %v", got)
+	}
+	// アカウントが見つからなくなっても、最後に分かった鍵の状態で出さないままにする。
+	if err := s.SaveProfile(ctx, xid("alice"), "alice", nil, "not_found", "not_found", now); err != nil {
+		t.Fatal(err)
+	}
+	if got := timelineEntries(t, s, "u1", "", 10); len(got) != 0 {
+		t.Fatalf("after not_found = %v", got)
 	}
 	// 元のポスト (bob のもの) は隠していない。
 	if got, err := s.Post(ctx, "5001"); err != nil || got == nil || got.State != "visible" {
