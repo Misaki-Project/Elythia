@@ -56,7 +56,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 							開き直すよう案内する (#96)。
 						-->
 						<div v-else-if="data.state === 'not_found' || data.state === 'unavailable'" :class="$style.notice" data-testid="x-profile-unavailable">
-							いまはこのアカウントのプロフィールをXから取得できません。Xが一時的に答えないこともあるので、しばらくしてから開き直してください。Elythiaに取り込み済みのポストだけを表示しています。
+							いまはこのアカウントのプロフィールをXから取得できません。Xが一時的に答えないこともあるので、しばらくしてから開き直してください。このサーバーに取り込み済みのポストだけを表示しています。
 							<button class="_button" :class="$style.retry" @click="loadProfile(data.handle)">もう一度読み込む</button>
 						</div>
 						<div v-else-if="data.stale && data.fetchedAt" :class="$style.notice">
@@ -107,7 +107,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<MkLoading v-if="posts == null"/>
 					<template v-else>
 						<div v-if="!complete" :class="[$style.notice, $style.listNotice]">
-							Xから一覧を取得できなかったため、Elythiaに取り込み済みのポストだけを表示しています。
+							Xから一覧を取得できなかったため、このサーバーに取り込み済みのポストだけを表示しています。
 						</div>
 						<div v-if="protectedHidden" :class="$style.empty" data-testid="x-profile-protected"><i class="ti ti-lock"></i> 鍵アカウントのため表示していません</div>
 						<div v-else-if="posts.length === 0" :class="$style.empty">表示できるポストはありません。</div>

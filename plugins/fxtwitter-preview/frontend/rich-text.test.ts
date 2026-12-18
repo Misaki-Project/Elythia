@@ -17,8 +17,8 @@ function view(props: { text: string; entities?: PublicTextEntity[]; truncate?: b
 	return render(FxRichText, { props, global: globals });
 }
 
-// ハッシュタグは X ではなく Elythia のハッシュタグへつなぐ (#91)。
-test('hashtags link to the Elythia hashtag page', async () => {
+// ハッシュタグは X ではなく本体のハッシュタグへつなぐ (#91)。
+test('hashtags link to the host hashtag page', async () => {
 	const v = view({ text: 'a #無限大ANANTA b', entities: [{ kind: 'hashtag', start: 2, end: 12, display: '#無限大ANANTA', tag: '無限大ANANTA' }] });
 	const link = await v.findByText('#無限大ANANTA');
 	expect(link.closest('a')?.getAttribute('href')).toBe(`/tags/${encodeURIComponent('無限大ANANTA')}`);

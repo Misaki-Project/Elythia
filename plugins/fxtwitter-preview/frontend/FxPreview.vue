@@ -108,7 +108,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<span aria-label="返信"><i class="ti ti-arrow-back-up"></i> {{ formatCount(data.post.replies) }}</span>
 		<span aria-label="リポストと引用"><i class="ti ti-repeat"></i> {{ formatCount(repostCount) }}</span>
 		<span aria-label="いいね"><i class="ti ti-heart"></i> {{ formatCount(data.post.likes) }}</span>
-		<button v-if="localReactions != null" ref="reactButton" type="button" class="_button" :class="$style.reactButton" title="リアクション(Elythia内だけ)" data-fx-react @click.stop="toggleReact()">
+		<button v-if="localReactions != null" ref="reactButton" type="button" class="_button" :class="$style.reactButton" title="リアクション(このサーバー内だけ)" data-fx-react @click.stop="toggleReact()">
 			<i v-if="localReactions.mine != null" class="ti ti-minus" style="color: var(--MI_THEME-accent);"></i>
 			<i v-else class="ti ti-plus"></i>
 			<span v-if="localReactionTotal > 0">{{ localReactionTotal }}</span>

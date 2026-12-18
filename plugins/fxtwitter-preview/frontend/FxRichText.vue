@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <!--
 	Xのポストの本文。fxtwitter-preview のカードと x-mirror のポストで同じものを使う (#91)。
 	リンクはサーバーが組み立てた textEntities だけから作り、本文の文字列からは作らない。
-	ハッシュタグは X ではなく Elythia のハッシュタグへつなぐ。
+	ハッシュタグは X ではなく本体のハッシュタグへつなぐ。
 -->
 <template>
 <p :class="textClass"><template v-for="segment in segments" :key="segment.key"><MkUrl v-if="segment.kind === 'url' && segment.href" :url="segment.href" :aria-label="segment.text" @click.stop/><MkA v-else-if="segment.kind === 'hashtag' && segment.href" class="_link" :to="segment.href" data-fx-hashtag @click.stop>{{ segment.text }}</MkA><MkA v-else-if="segment.kind === 'mention' && mentionPath(segment.text)" class="_link" :to="mentionPath(segment.text)!" data-fx-mention @click.stop>{{ segment.text }}</MkA><a v-else-if="segment.kind === 'mention' && segment.href" class="_link" :href="segment.href" target="_blank" rel="nofollow noopener noreferrer" @click.stop>{{ segment.text }}</a><span v-else>{{ segment.text }}</span></template><span v-if="summary.truncated">…</span></p>

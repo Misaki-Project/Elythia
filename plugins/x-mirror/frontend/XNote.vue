@@ -118,7 +118,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				>
 					<i class="ti ti-repeat"></i><p v-if="reactions.quotes > 0" :class="$style.footerCount">{{ reactions.quotes }}</p>
 				</button>
-				<button ref="reactButton" class="_button" :class="$style.footerButton" title="リアクション(Elythia内だけ)" data-testid="x-post-react" @click="toggleReact()">
+				<button ref="reactButton" class="_button" :class="$style.footerButton" title="リアクション(このサーバー内だけ)" data-testid="x-post-react" @click="toggleReact()">
 					<i v-if="reactions.mine != null" class="ti ti-minus" style="color: var(--MI_THEME-accent);"></i>
 					<i v-else class="ti ti-plus"></i>
 					<p v-if="reactionTotal > 0" :class="$style.footerCount">{{ reactionTotal }}</p>

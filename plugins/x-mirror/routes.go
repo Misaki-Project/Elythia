@@ -792,7 +792,7 @@ func (srv *server) reactions(req plugin.Request) (any, error) {
 
 const maxRelatedPosts = 40
 
-// noteIDPattern is the shape of an Elythia note ID. 設定の id によって、aid / aidx /
+// noteIDPattern is the shape of a note ID of this server. 設定の id によって、aid / aidx /
 // meid / objectid は小文字、ulid は大文字の英数字になる。
 var noteIDPattern = regexp.MustCompile(`^[0-9A-Za-z]{1,32}$`)
 
@@ -800,7 +800,7 @@ var noteIDPattern = regexp.MustCompile(`^[0-9A-Za-z]{1,32}$`)
 // 見えないノートが続いても、1回で読む数はここまでにし、続きは次の呼び出しに回す。
 const maxQuoteScan = 100
 
-// localQuotes lists the Elythia notes reacting to a post, newest first, one
+// localQuotes lists the notes of this server reacting to a post, newest first, one
 // page at a time (#102)。記録したノートを見ている人として本体から読み、見られる
 // ものだけを返す (ログインしていなければ匿名で)。本体の notes/show は、見られない
 // 公開範囲のノートも伏せて (isHidden) 返すので、それは出さない。消えたノート
