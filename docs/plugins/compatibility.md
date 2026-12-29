@@ -46,6 +46,8 @@ Elythia 本体を変更する人向け。**公開面を広げてよい条件**�
 
 `NoteDeliveryRegistration.Inherit`と`NoteDeliveryInheritRequest`の追加 (#160) も同じ扱い。省略でき、省略したプラグインの挙動は変わらない。`Prepare`の約束 (指定があるときだけ呼ぶ、`Option`はnullにならない) も変えていない。**`NoteDeliveryRegistration`をpositional / unkeyed literalで組み立てているコードは、フィールドが増えたのでコンパイルが通らなくなる** (#4202と同じ)。
 
+`plugin.PublishClientEvent`と`ClientEventContext` / `EncodeClientEvent`、`host.events`の追加 (#167) も同じ扱い。使わないプラグインの挙動は変わらない。`PluginHost`を手で組み立てているプラグイン (テストなど) は、`events`を足すまで`vue-tsc`が落ちる。
+
 `plugin.ErrBadPeerPayload`の追加も同じ扱い。`PeerHandler`がこれを包んだエラーを返したときだけ受信側が`400`を返す (送信側は再送しない)。包まないエラーの扱い (`500` + ERROR、送信側が再送) は変えていないので、既存のプラグインの挙動は変わらない。
 
 `Context`はElythiaが実装してプラグインは受け取るだけなので、メソッドが増えてもプラグインは壊れない（プラグイン側が`Context`を自前で実装している場合はこの限りではないが、それはサポート対象外）。

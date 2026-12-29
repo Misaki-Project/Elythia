@@ -130,6 +130,7 @@ type streamChannelDeps struct {
 	bubbleVersus *corebubbleversus.Service
 	chatRoom     *channels.ChatRoomFactory
 	chat         *corechat.Service
+	plugins      map[string]bool // the plugins that run (enabledPluginNames)
 }
 
 // streamChannel pairs a channel name, as clients send it in
@@ -189,6 +190,8 @@ func builtinStreamChannels(d streamChannelDeps) []streamChannel {
 		// 起動時の検査 (streamChannels.chatRoom.service) が見るのと同じ factory を登録する。
 		{"chatRoom", d.chatRoom.New, credentialed},
 		{"chatUser", channels.NewChatUserFactory(d.chat).New, credentialed},
+		// 動いているプラグインの知らせだけを流す (#167)。無効なものは購読できない。
+		{"plugin", channels.NewPluginFactory(d.plugins).New, credentialed},
 	}
 }
 

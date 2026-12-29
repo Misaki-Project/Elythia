@@ -44,6 +44,7 @@ import (
 // TestSetupRoutesSectionsReceiveSameNamedVariables checks that no field is
 // left out or filled from a different variable.
 type streamingDeps struct {
+	pluginStreamNames            map[string]bool
 	idGen                        id.Generator
 	streamPubSub                 *event.PubSubService
 	mainStreamPublisher          *stream.MainStreamPublisher
@@ -121,6 +122,7 @@ type streamingDeps struct {
 // returns under the same names. It binds every field of d to the name
 // setupRoutes uses, so the moved statements read the same as before (#3901).
 func (s *Server) wireStreaming(d streamingDeps) (*coreabuse.CreatedNotifier, *corereversi.Service, *stream.BubbleVersusPublisher, *corebubbleversus.Service, *corechat.Service, *channels.ChatRoomFactory) {
+	pluginStreamNames := d.pluginStreamNames
 	idGen := d.idGen
 	streamPubSub := d.streamPubSub
 	mainStreamPublisher := d.mainStreamPublisher
@@ -392,6 +394,7 @@ func (s *Server) wireStreaming(d streamingDeps) (*coreabuse.CreatedNotifier, *co
 		bubbleVersus: bubbleVersusService,
 		chatRoom:     chatRoomFactory,
 		chat:         chatService,
+		plugins:      pluginStreamNames,
 	}))
 	// Phase 9.7: federation processor / reversi handler に reversi 依存を注入。
 	federationProcessor.SetReversi(reversiService, reversiRepo, idGen, reversiFedCache)

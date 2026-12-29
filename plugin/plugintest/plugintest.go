@@ -77,6 +77,9 @@ type Harness struct {
 	// 不正なエントリは記録せずに error を返す。
 	moderationLogs []plugin.ModerationLogEntry
 
+	// 画面への知らせ (plugin.PublishClientEvent) の記録。
+	clientEvents []ClientEvent
+
 	// キュー (#2818) の記録。**実際には積まない**ので、テストが Redis を
 	// 要求しない。ハンドラは JobSet.Run から直接叩く。
 	enqueued []Enqueued
@@ -143,6 +146,19 @@ func (h *Harness) WithAPI(api plugin.API) *Harness {
 func (h *Harness) WithCheckedUserRolePolicies(values map[string]any, err error) *Harness {
 	h.checkedUserPolicies, h.checkedUserPolicyErr = values, err
 	return h
+}
+
+// ClientEvent is one event the plugin sent with [plugin.PublishClientEvent].
+type ClientEvent struct {
+	Type string
+	Body json.RawMessage
+}
+
+// ClientEvents returns the events the plugin sent to its frontend, in order (#167).
+func (h *Harness) ClientEvents() []ClientEvent {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]ClientEvent(nil), h.clientEvents...)
 }
 
 // WithTranslator sets what [plugin.TranslatorContext.Translate] does. 未設定なら
@@ -589,6 +605,21 @@ func (c *fakeContext) Translate(ctx context.Context, text, targetLang string) (p
 }
 
 var _ plugin.TranslatorContext = (*fakeContext)(nil)
+
+// PublishClientEvent records the event for [Harness.ClientEvents]. 本体と同じ
+// 条件で断る。
+func (c *fakeContext) PublishClientEvent(_ context.Context, eventType string, body any) error {
+	raw, err := plugin.EncodeClientEvent(eventType, body)
+	if err != nil {
+		return err
+	}
+	c.h.mu.Lock()
+	defer c.h.mu.Unlock()
+	c.h.clientEvents = append(c.h.clientEvents, ClientEvent{Type: eventType, Body: raw})
+	return nil
+}
+
+var _ plugin.ClientEventContext = (*fakeContext)(nil)
 
 func (c *fakeContext) CheckedUserRolePolicies(userID string, keys ...string) (map[string]any, error) {
 	if userID == "" {
