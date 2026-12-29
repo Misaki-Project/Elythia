@@ -121,7 +121,7 @@ export { useTimelineScroll } from '@/composables/use-timeline-scroll.js';
 export const MkReactionsViewer = defineAsyncComponent(() => import('@/components/MkReactionsViewer.vue'));
 
 /** Draws one reaction, a Unicode emoji or a custom emoji (`:name@.:`), like the tabs of a note's details. */
-export { default as MkReactionIcon } from '@/components/MkReactionIcon.vue';
+export const MkReactionIcon = defineAsyncComponent(() => import('@/components/MkReactionIcon.vue'));
 
 export type { MenuItem, ReactionTarget };
 

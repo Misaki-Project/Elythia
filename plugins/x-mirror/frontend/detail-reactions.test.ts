@@ -41,6 +41,7 @@ test('the reaction tabs draw custom emojis instead of their names', async () => 
 		expect(found).toHaveLength(2);
 		return found;
 	});
+	await waitFor(() => expect(tabs[0].querySelector('img')).not.toBeNull());
 	expect(tabs[0].querySelector('img')?.getAttribute('src')).toContain('misaki');
 	expect(tabs[0].textContent?.trim()).toBe('2');
 	expect(tabs[1].querySelector('img')).not.toBeNull();
