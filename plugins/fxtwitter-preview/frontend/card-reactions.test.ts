@@ -96,6 +96,15 @@ test('a failed summary is treated as no reactions', async () => {
 	expect(window.document.body.textContent).not.toContain('リアクションできませんでした');
 });
 
+// 種類が多いときは本体のタイムラインと同じ数まで出し、残りは x-mirror の詳細へつなぐ。
+test('the card limits the kinds of reactions and links to x-mirror', async () => {
+	const emojis = [...'😀😁😂😃😄😅😆😇😈😉😊😋😌😍😎😏😐😑😒😓'];
+	summary = { 1234567890: { counts: Object.fromEntries(emojis.map(e => [e, 1])) } };
+	const v = render(FxPreview, { props: { input, data: data(), context }, global: globals });
+	await waitFor(() => expect(v.container.querySelectorAll('[data-testid="note-reaction"]')).toHaveLength(16));
+	expect(v.container.querySelector('[data-fx-more-reactions]')?.getAttribute('href')).toBe('/plugin/x-mirror/post/1234567890');
+});
+
 test('the card shows the x-mirror reactions and a react button', async () => {
 	summary = { 1234567890: { counts: { '🎉': 3 } } };
 	const v = render(FxPreview, { props: { input, data: data(), context }, global: globals });

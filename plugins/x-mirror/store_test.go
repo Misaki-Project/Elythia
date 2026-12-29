@@ -2,6 +2,7 @@ package xmirror
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -467,5 +468,31 @@ func TestSubscriptionsCarryTheStoredAvatar(t *testing.T) {
 		if err := s.Unblock(ctx, b[0], b[1]); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// 同じ数の種類は、応答の JSON でも先に付いた順に並ぶ (画面が表示する種類を絞るため)。
+func TestReactionsAreWrittenInTheOrderTheyWereAdded(t *testing.T) {
+	s := newStore(migratedDB(t))
+	ctx := context.Background()
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	if err := s.SavePost(ctx, xid("alice"), testPost("alice", "1001", now), true, now); err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range []string{"🎉", ":zebra@.:", "👍", ":ant@.:", "🎉"} {
+		if err := s.React(ctx, "u"+string(rune('1'+i)), "1001", r, now.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Reactions(ctx, "u3", []string{"1001", "1002"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(got["1001"])
+	if want := `{"counts":{"🎉":2,":zebra@.:":1,"👍":1,":ant@.:":1},"mine":"👍","quotes":0}`; err != nil || string(raw) != want {
+		t.Fatalf("json = %s (%v), want %s", raw, err, want)
+	}
+	if raw, err := json.Marshal(got["1002"]); err != nil || string(raw) != `{"counts":{},"quotes":0}` {
+		t.Fatalf("no reactions = %s, %v", raw, err)
 	}
 }
