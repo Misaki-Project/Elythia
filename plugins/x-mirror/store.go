@@ -668,22 +668,27 @@ func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]storedPost, er
 	`, q.UntilID, q.Limit, q.UserID, q.Subscribed, q.HideReposts, q.HideReplies, q.Account, badges)
 }
 
-// TimelineSize counts the entries of an account that its timeline shows, posts
-// and reposts. 隠したもの・鍵アカウントのもの・取得を止めたアカウントのものは
-// 数えないので、見られないポストを保存しても増えない (#168)。
-func (s *store) TimelineSize(ctx context.Context, xUserID string) (int, error) {
+// ShownEntries counts the entries behind the feed IDs ids that the timeline of
+// an account shows, posts and reposts. 隠したもの・鍵アカウントのもの・取得を
+// 止めたアカウントのものは数えないので、見られないポストを保存しても増えない (#168)。
+// ids の分だけを索引で引くので、保存済みのポストが増えても重くならない。
+func (s *store) ShownEntries(ctx context.Context, xUserID string, ids []string) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
 	var n int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT (
 			SELECT count(*) FROM xm_post p
-			WHERE p.owner_id = $1 AND p.in_timeline AND p.state = 'visible' AND NOT p.content_purged
+			WHERE p.post_id = ANY($2) AND p.owner_id = $1 AND p.in_timeline AND p.state = 'visible' AND NOT p.content_purged
 		) + (
 			SELECT count(*) FROM xm_repost r JOIN xm_post p ON p.post_id = r.post_id
-			WHERE r.reposter_id = $1 AND p.state = 'visible' AND NOT p.content_purged
+			WHERE (r.post_id = ANY($2) OR r.repost_id = ANY($2))
+			  AND r.reposter_id = $1 AND p.state = 'visible' AND NOT p.content_purged
 			  AND NOT EXISTS (SELECT 1 FROM xm_block b WHERE b.x_user_id = r.reposter_id)
 			  AND NOT EXISTS (SELECT 1 FROM xm_profile pr WHERE pr.x_user_id = r.reposter_id AND pr.protected)
 		)
-	`, xUserID).Scan(&n)
+	`, xUserID, ids).Scan(&n)
 	return n, err
 }
 

@@ -38,28 +38,15 @@ type poller struct {
 // 読み直して知る (見られるものだけが返る)。
 const timelineEvent = "timeline"
 
-// pollAndNotify polls an account and, when that put something new in its
-// timeline, tells the open screens. 途中で止まっても、そこまでに保存した分は
-// 知らせる。知らせられなくても、画面が開き直すか間隔で読み直すので失敗にしない。
-func (p *poller) pollAndNotify(ctx context.Context, account dueAccount, now time.Time) error {
+// tellScreens tells the open screens that a timeline has something new.
+// 知らせられなくても、画面が開き直すか間隔で読み直すので失敗にしない。
+func (p *poller) tellScreens(ctx context.Context) {
 	if p.notify == nil {
-		return p.pollAccount(ctx, account, now)
+		return
 	}
-	before, err := p.store.TimelineSize(ctx, account.XUserID)
-	if err != nil {
-		return err
+	if err := p.notify(ctx); err != nil && !errors.Is(err, plugin.ErrClientEventsUnavailable) {
+		p.log.Warn("x-mirror could not tell the screens about new posts", "error", err)
 	}
-	pollErr := p.pollAccount(ctx, account, now)
-	after, err := p.store.TimelineSize(ctx, account.XUserID)
-	if err != nil {
-		return errors.Join(pollErr, err)
-	}
-	if after > before {
-		if err := p.notify(ctx); err != nil && !errors.Is(err, plugin.ErrClientEventsUnavailable) {
-			p.log.Warn("x-mirror could not tell the screens about new posts", "error", err)
-		}
-	}
-	return pollErr
 }
 
 // newerID compares two status IDs as numbers without parsing them.
@@ -84,7 +71,7 @@ func (p *poller) RunDue(ctx context.Context, now time.Time) error {
 		return err
 	}
 	for _, account := range due {
-		err := p.pollAndNotify(ctx, account, now)
+		err := p.pollAccount(ctx, account, now)
 		if errors.Is(err, errPaused) || errors.Is(err, errBudgetExceeded) || errors.Is(err, errLenderUnavailable) {
 			// 残りは次の回に回す。止まっている間に叩き続けない。
 			p.log.Info("x-mirror update stopped", "reason", err.Error())
@@ -199,6 +186,21 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 	if err != nil {
 		return err
 	}
+	// 今回の一覧のうち、もうタイムラインに出ている数。終わりにもう1度数えて、
+	// 増えていれば画面へ知らせる (#168)。途中で失敗しても、そこまでに保存した
+	// 分は知らせる (次の回には、もう出ている分になる)。
+	shownBefore, err := p.store.ShownEntries(ctx, account.XUserID, ids)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		shown, err := p.store.ShownEntries(ctx, account.XUserID, ids)
+		if err != nil {
+			p.log.Warn("x-mirror could not count new posts", "error", err)
+		} else if shown > shownBefore {
+			p.tellScreens(ctx)
+		}
+	}()
 	// items は一覧の順 (新しい順) に、リポストの時刻を見積もるための手掛かりを持つ。
 	items := make([]listItem, len(ids))
 	var ownStored, seen []string
