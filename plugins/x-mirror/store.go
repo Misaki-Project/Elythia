@@ -645,6 +645,25 @@ func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]storedPost, er
 	`, q.UntilID, q.Limit, q.UserID, q.Subscribed, q.HideReposts, q.HideReplies, q.Account)
 }
 
+// TimelineSize counts the entries of an account that its timeline shows, posts
+// and reposts. 隠したもの・鍵アカウントのもの・取得を止めたアカウントのものは
+// 数えないので、見られないポストを保存しても増えない (#168)。
+func (s *store) TimelineSize(ctx context.Context, xUserID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT (
+			SELECT count(*) FROM xm_post p
+			WHERE p.owner_id = $1 AND p.in_timeline AND p.state = 'visible' AND NOT p.content_purged
+		) + (
+			SELECT count(*) FROM xm_repost r JOIN xm_post p ON p.post_id = r.post_id
+			WHERE r.reposter_id = $1 AND p.state = 'visible' AND NOT p.content_purged
+			  AND NOT EXISTS (SELECT 1 FROM xm_block b WHERE b.x_user_id = r.reposter_id)
+			  AND NOT EXISTS (SELECT 1 FROM xm_profile pr WHERE pr.x_user_id = r.reposter_id AND pr.protected)
+		)
+	`, xUserID).Scan(&n)
+	return n, err
+}
+
 // repostKeySQL is the list key of a repost (xm_repost r).
 const repostKeySQL = `'r' || r.reposter_id || '_' || r.post_id`
 

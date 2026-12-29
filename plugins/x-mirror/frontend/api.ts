@@ -96,10 +96,12 @@ export type Settings = {
 let rawFetch: PluginHost['fetch'] | null = null;
 let openMediaImpl: PluginHost['openMedia'] | null = null;
 let coreApi: PluginHost['api'] | null = null;
+let hostEvents: PluginHost['events'] | null = null;
 
-export function initApi(host: Pick<PluginHost, 'fetch' | 'openMedia' | 'api'>): void {
+export function initApi(host: Pick<PluginHost, 'fetch' | 'openMedia' | 'api' | 'events'>): void {
 	rawFetch = host.fetch;
 	coreApi = host.api;
+	hostEvents = host.events;
 	openMediaImpl = host.openMedia;
 }
 
@@ -163,6 +165,16 @@ export async function fetchMediaURL(path: string, signal?: AbortSignal): Promise
 	} catch {
 		return null;
 	}
+}
+
+// サーバーが新しいポストを保存したら呼ぶ (#168)。戻り値は聞くのをやめる関数。
+export function onTimelineUpdated(listener: () => void): () => void {
+	return hostEvents?.on('timeline', listener) ?? (() => {});
+}
+
+// リアルタイムモードを切っている人には知らせが届かない。
+export function timelineEventsAvailable(): boolean {
+	return hostEvents?.available === true;
 }
 
 const countFormatter = new Intl.NumberFormat();
