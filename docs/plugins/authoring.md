@@ -1278,7 +1278,8 @@ await host.canRevealSensitiveMedia(isSensitive);   // 表示してよいか (確
 
 メニュー、リアクションのピッカー、リアクションの表示は、本体のノートと同じものを
 `@/plugin-api.js`から使う。プラグインの中で吹き出しを自作しない (開いているかを
-部品ごとに持つと、別の場所のメニューと同時に開いてしまう)。
+部品ごとに持つと、別の場所のメニューと同時に開いてしまう)。リアクションを1つだけ描くときは
+`MkReactionIcon` (`reaction`) を使う (文字列のまま出すと、カスタム絵文字が`:name@.:`と見える)。
 
 ```ts
 import { MkReactionsViewer, popupMenu, provideReactionTarget, showReactionPicker } from '@/plugin-api.js';
