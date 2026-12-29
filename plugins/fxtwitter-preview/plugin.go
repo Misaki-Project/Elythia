@@ -189,4 +189,11 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 		reported_by text NOT NULL,
 		updated_at timestamptz NOT NULL
 	);
+`}, {Version: 8, SQL: `
+	-- 鍵アカウントだと知らされた X のアカウント (#159)。
+	CREATE TABLE protected_account (
+		x_user_id text PRIMARY KEY CHECK (x_user_id ~ '^[0-9]{1,20}$'),
+		reported_by text NOT NULL,
+		updated_at timestamptz NOT NULL
+	);
 `}}

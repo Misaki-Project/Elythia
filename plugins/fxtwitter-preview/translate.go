@@ -99,7 +99,7 @@ func registerTranslateRoute(ctx plugin.Context, r plugin.Router, s *store) {
 			return nil, errTranslatorUnavailable
 		}
 		// カードと同じく、そのノートを見られて、ノートにそのポストのリンクがあるときだけ。
-		if err := verifyVisibleNote(req.Context(), ctx.API(), req.UserID(), body.NoteID, body.PostID); err != nil {
+		if err := verifyVisibleCard(req.Context(), req, ctx.API(), s, body.NoteID, body.PostID, cardMain); err != nil {
 			return nil, plugin.NewCodedStatusError(http.StatusNotFound, "note is unavailable", "NOTE_UNAVAILABLE")
 		}
 		entry, err := s.ReadPublic(req.Context(), body.PostID)

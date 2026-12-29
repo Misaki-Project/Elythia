@@ -70,7 +70,7 @@ function optionalBoolean(value: unknown): boolean | undefined | null {
 }
 
 function unavailableReason(value: unknown): UnavailableReason | undefined {
-	return ['deleted', 'suspended', 'private', 'blocked', 'unavailable', 'unknown', 'fetch_failed'].includes(String(value)) ? value as UnavailableReason : undefined;
+	return ['deleted', 'suspended', 'private', 'blocked', 'unavailable', 'unknown', 'fetch_failed', 'protected'].includes(String(value)) ? value as UnavailableReason : undefined;
 }
 
 function normalizedImages(value: unknown): PublicPost['images'] | null {

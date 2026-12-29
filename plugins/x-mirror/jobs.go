@@ -19,6 +19,8 @@ func jobs(ctx plugin.Context, j plugin.Jobs) error {
 			return plugin.PublishClientEvent(ctx, notifyCtx, timelineEvent, nil)
 		}}
 	j.Handle("poll", func(jobCtx context.Context, _ json.RawMessage) error {
+		// 前に届かなかった分を送り直す。取得を止めている設定でも送る。
+		p.reportProtection(jobCtx)
 		return p.RunDue(jobCtx, time.Now())
 	})
 	// 毎分見に行くが、実際に取得するのは段の間隔が来たアカウントだけ。

@@ -133,7 +133,7 @@ func registerVideoStreamRoutes(ctx plugin.Context, r plugin.Router, s *store, cf
 		if !ok {
 			return nil, plugin.ErrNotFound("video unavailable")
 		}
-		if !checkedPreviewAllowed(req) || verifyVisibleNote(req.Context(), ctx.API(), req.UserID(), body.NoteID, body.PostID) != nil {
+		if !checkedPreviewAllowed(req) || verifyVisibleCard(req.Context(), req, ctx.API(), s, body.NoteID, body.PostID, cardPart(body.Target)) != nil {
 			return nil, plugin.ErrNotFound("video unavailable")
 		}
 		now := time.Now().UTC()
@@ -190,7 +190,7 @@ func registerVideoStreamRoutes(ctx plugin.Context, r plugin.Router, s *store, cf
 		}
 		// ノートが消えた・見られなくなった・プレビューを使えなくなったら、再生の
 		// 途中でも止める。
-		if !checkedPreviewAllowed(req) || verifyVisibleNote(req.Context(), ctx.API(), req.UserID(), noteID, postID) != nil {
+		if !checkedPreviewAllowed(req) || verifyVisibleCard(req.Context(), req, ctx.API(), s, noteID, postID, cardPart(target)) != nil {
 			return nil, plugin.ErrNotFound("video unavailable")
 		}
 		if !processNativeVideoChunkLimiter.Allow(req.UserID(), time.Now().UTC()) {
