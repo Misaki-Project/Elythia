@@ -29,11 +29,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 	</div>
 
 	<div v-else ref="rootEl">
-		<div v-if="paginator.queuedAheadItemsCount.value > 0" :class="$style.new">
-			<div :class="$style.newBg1"></div>
-			<div :class="$style.newBg2"></div>
-			<button class="_button" :class="$style.newButton" @click="releaseQueue()"><i class="ti ti-circle-arrow-up"></i> {{ i18n.ts.newNote }}</button>
-		</div>
+		<MkTimelineNewNotes v-if="paginator.queuedAheadItemsCount.value > 0" @click="releaseQueue()"/>
 		<!--
 			Elythia: 古いものを読み足したら、遷移を切る (#3939)。読み足した項目はたいてい画面の下に
 			足されて見えないのに、出現の遷移の終わりを知るために Vue が項目ごとに getComputedStyle を
@@ -99,6 +95,7 @@ import type { SoundStore } from '@/preferences/def.js';
 import type { IPaginator, MisskeyEntity } from '@/utility/paginator.js';
 import MkPullToRefresh from '@/components/MkPullToRefresh.vue';
 import MkRateLimitedNotice from '@/components/MkRateLimitedNotice.vue';
+import MkTimelineNewNotes from '@/components/MkTimelineNewNotes.vue';
 import { useStream } from '@/stream.js';
 import * as sound from '@/utility/sound.js';
 import { $i } from '@/i.js';
@@ -557,80 +554,6 @@ defineExpose({
 // div のときも線を出さない (#3937)
 .note:not(:empty):not(:has(> :only-child:empty)) {
 	border-bottom: solid 0.5px var(--MI_THEME-divider);
-}
-
-.new {
-	--gapFill: 0.5px; // 上位ヘッダーの高さにフォントの関係などで少数が含まれると、レンダリングエンジンによっては隙間が表示されてしまうため、隙間を隠すために少しずらす
-
-	position: sticky;
-	top: calc(var(--MI-stickyTop, 0px) - var(--gapFill));
-	z-index: 1000;
-	width: 100%;
-	box-sizing: border-box;
-	padding: calc(10px + var(--gapFill)) 0 10px 0;
-}
-
-/* 疑似progressive blur */
-.newBg1, .newBg2 {
-	position: absolute;
-	top: 0;
-	left: 0;
-	right: 0;
-	bottom: 0;
-}
-
-.newBg1 {
-	height: 100%;
-	-webkit-backdrop-filter: var(--MI-blur, blur(2px));
-	backdrop-filter: var(--MI-blur, blur(2px));
-	mask-image: linear-gradient( /* 疑似Easing Linear Gradients */
-		to top,
-		rgb(0 0 0 / 0%) 0%,
-		rgb(0 0 0 / 4.9%) 7.75%,
-		rgb(0 0 0 / 10.4%) 11.25%,
-		rgb(0 0 0 / 45%) 23.55%,
-		rgb(0 0 0 / 55%) 26.45%,
-		rgb(0 0 0 / 89.6%) 38.75%,
-		rgb(0 0 0 / 95.1%) 42.25%,
-		rgb(0 0 0 / 100%) 50%
-	);
-}
-
-.newBg2 {
-	height: 75%;
-	-webkit-backdrop-filter: var(--MI-blur, blur(4px));
-	backdrop-filter: var(--MI-blur, blur(4px));
-	mask-image: linear-gradient( /* 疑似Easing Linear Gradients */
-		to top,
-		rgb(0 0 0 / 0%) 0%,
-		rgb(0 0 0 / 4.9%) 15.5%,
-		rgb(0 0 0 / 10.4%) 22.5%,
-		rgb(0 0 0 / 45%) 47.1%,
-		rgb(0 0 0 / 55%) 52.9%,
-		rgb(0 0 0 / 89.6%) 77.5%,
-		rgb(0 0 0 / 95.1%) 91.9%,
-		rgb(0 0 0 / 100%) 100%
-	);
-}
-
-.newButton {
-	position: relative;
-	display: block;
-	padding: 6px 12px;
-	border-radius: 999px;
-	width: max-content;
-	margin: auto;
-	background: var(--MI_THEME-accent);
-	color: var(--MI_THEME-fgOnAccent);
-	font-size: 90%;
-
-	&:hover {
-		background: hsl(from var(--MI_THEME-accent) h s calc(l + 5));
-	}
-
-	&:active {
-		background: hsl(from var(--MI_THEME-accent) h s calc(l - 5));
-	}
 }
 
 .date {

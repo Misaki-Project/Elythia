@@ -102,6 +102,15 @@ export const MkPluginSecrets = defineAsyncComponent(() => import('@/components/M
  */
 export const MkSensitiveMedia = defineAsyncComponent(() => import('@/components/MkSensitiveMedia.vue'));
 export { useMkSelect } from '@/composables/use-mkselect.js';
+/**
+ * The "new notes" pill at the top of the host timelines (#168).
+ *
+ * 読んでいる位置を動かさずに新着を知らせる。一覧の頭に、読み足す分があるときだけ置く。
+ * emits: click (足して先頭へ戻る)
+ */
+export { default as MkTimelineNewNotes } from '@/components/MkTimelineNewNotes.vue';
+/** Whether the reader is at the top of a list, and whether the screen is in sight (#168). */
+export { useTimelineScroll } from '@/composables/use-timeline-scroll.js';
 
 /**
  * The reactions row of a note (#92).
