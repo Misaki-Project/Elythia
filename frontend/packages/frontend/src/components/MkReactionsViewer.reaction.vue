@@ -131,6 +131,12 @@ async function sendReaction(reaction: string, ownChip: boolean) {
 	const me = $i;
 
 	const oldReaction = props.myReaction;
+	// Elythia: ノートではないものでは、自分のリアクションを押したら確かめずに取り消す。
+	// 連合しないので付け直せば元に戻り、下のリアクションのボタンの取り消しとも揃う。
+	if (target != null && oldReaction === reaction) {
+		void target.delete();
+		return;
+	}
 	if (oldReaction) {
 		const confirm = await os.confirm({
 			type: 'warning',

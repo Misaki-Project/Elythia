@@ -283,34 +283,39 @@ async function openPhoto(index: number): Promise<void> {
 	void openMedia(items, String(index));
 }
 
-// 自分のリアクションを reaction にする (null なら取り消す)。表示を先に変え、失敗したら戻す。
-async function setReaction(reaction: string | null): Promise<void> {
-	const before = { ...reactions.value, counts: { ...reactions.value.counts } };
-	const next = { ...before, counts: { ...before.counts } };
-	if (before.mine != null) {
-		next.counts[before.mine] = (next.counts[before.mine] ?? 1) - 1;
-		if (next.counts[before.mine] <= 0) delete next.counts[before.mine];
+// 続けて押したときに、サーバーへ押した順に届くよう1つずつ送る。
+let sending: Promise<unknown> = Promise.resolve();
+let sendSeq = 0;
+// サーバーにあると分かっている自分のリアクション。失敗したら、表示をここへ戻す。
+let confirmed: string | null = reactions.value.mine ?? null;
+
+// state の自分のリアクションを reaction に替えたもの。
+function withMine(state: LocalReactions, reaction: string | null): LocalReactions {
+	const next = { ...state, counts: { ...state.counts }, mine: reaction ?? undefined };
+	if (state.mine != null) {
+		next.counts[state.mine] = (next.counts[state.mine] ?? 1) - 1;
+		if (next.counts[state.mine] <= 0) delete next.counts[state.mine];
 	}
 	if (reaction != null) next.counts[reaction] = (next.counts[reaction] ?? 0) + 1;
-	next.mine = reaction ?? undefined;
-	reactions.value = next;
+	return next;
+}
+
+// 自分のリアクションを chosen にする (null なら取り消す)。表示を先に変え、失敗したら戻す。
+async function setReaction(chosen: string | null): Promise<void> {
+	// ピッカーは `:name:` を返すが、サーバーは `:name@.:` で持つ。送り終わる前にもう1度
+	// 押しても同じリアクションと分かるよう、表示も最初からサーバーの形にする。
+	const reaction = chosen?.replace(/^:([^@:]+):$/, ':$1@.:') ?? null;
+	reactions.value = withMine(reactions.value, reaction);
+	const seq = ++sendSeq;
+	const postId = props.post.id;
+	const sent = sending.then(() => reaction == null ? api('unreact', { postId }) : api('react', { postId, reaction }));
+	sending = sent.catch(() => {});
 	try {
-		if (reaction == null) {
-			await api('unreact', { postId: props.post.id });
-		} else {
-			await api('react', { postId: props.post.id, reaction });
-			// サーバーは `:name:` を `:name@.:` で持つ。表示のキーも揃える。
-			const stored = /^:[^@:]+:$/.test(reaction) ? `${reaction.slice(0, -1)}@.:` : reaction;
-			if (stored !== reaction) {
-				const fixed = { ...reactions.value, counts: { ...reactions.value.counts } };
-				fixed.counts[stored] = (fixed.counts[stored] ?? 0) + (fixed.counts[reaction] ?? 0);
-				delete fixed.counts[reaction];
-				fixed.mine = stored;
-				reactions.value = fixed;
-			}
-		}
+		await sent;
+		confirmed = reaction;
 	} catch {
-		reactions.value = before;
+		// 後からまた押していたら、表示は新しい方に任せる。
+		if (seq === sendSeq) reactions.value = withMine(reactions.value, confirmed);
 		void alert({ type: 'error', text: 'リアクションできませんでした' });
 	}
 }
