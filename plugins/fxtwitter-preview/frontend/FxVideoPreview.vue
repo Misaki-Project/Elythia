@@ -137,6 +137,15 @@ async function loadSourcePoster(source: FxVideoSource): Promise<void> {
 	}
 }
 
+// failPlayback shows why the playback could not start, and whether retrying helps.
+function failPlayback(error: unknown): void {
+	const code = (error as { code?: unknown } | null)?.code;
+	errorCode.value = typeof code === 'string' ? code : null;
+	const known = errorCode.value != null ? sourceErrors[errorCode.value] as { terminal: boolean } | undefined : undefined;
+	terminalError.value = isHttpForbidden(error) || known?.terminal === true;
+	state.value = 'error';
+}
+
 async function playSource(source: FxVideoSource): Promise<void> {
 	if (!canPlay.value || source.video == null || state.value === 'loading' || terminalError.value) return;
 	errorCode.value = null;
@@ -145,16 +154,13 @@ async function playSource(source: FxVideoSource): Promise<void> {
 	playbackController = controller;
 	state.value = 'loading';
 	try {
-		const blob = await source.video(controller.signal);
+		const url = await source.video(controller.signal);
 		if (controller.signal.aborted || current !== generation || !canPlay.value) return;
-		const item: PluginMediaItem = { id: `${props.contentPostId}:video:${props.index}`, type: 'video', blob, filename: `x-${props.contentPostId}-${props.index + 1}.mp4`, isSensitive: props.isSensitive === true, initiallyRevealed: true };
+		const item: PluginMediaItem = { id: `${props.contentPostId}:video:${props.index}`, type: 'video', url, filename: `x-${props.contentPostId}-${props.index + 1}.mp4`, isSensitive: props.isSensitive === true, initiallyRevealed: true };
 		await source.openViewer(item);
 		if (current === generation) state.value = 'idle';
 	} catch (error) {
-		if (current === generation && !controller.signal.aborted) {
-			terminalError.value = isHttpForbidden(error);
-			state.value = 'error';
-		}
+		if (current === generation && !controller.signal.aborted) failPlayback(error);
 	} finally {
 		if (playbackController === controller) playbackController = null;
 	}
@@ -261,13 +267,7 @@ async function play(): Promise<void> {
 		await openPluginMedia([item], item.id);
 		if (current === generation) state.value = 'idle';
 	} catch (error) {
-		if (current === generation && !controller.signal.aborted) {
-			const code = (error as { code?: unknown } | null)?.code;
-			errorCode.value = typeof code === 'string' ? code : null;
-			const known = errorCode.value != null ? sourceErrors[errorCode.value] as { terminal: boolean } | undefined : undefined;
-			terminalError.value = isHttpForbidden(error) || known?.terminal === true;
-			state.value = 'error';
-		}
+		if (current === generation && !controller.signal.aborted) failPlayback(error);
 	} finally {
 		if (playbackController === controller) playbackController = null;
 	}

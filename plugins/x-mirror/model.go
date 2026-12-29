@@ -119,7 +119,10 @@ type video struct {
 
 // mediaVersionCurrent marks rows whose media (複数の動画と中継先) were read by
 // this version. 上げると、古い行は開いたときに取り直す。
-const mediaVersionCurrent = 1
+//
+// 2 から、中継先を長さで絞らずに選ぶ (#155)。1 までの行は、長い動画ほど低い画質の
+// ものを持つか、中継先を持たない。
+const mediaVersionCurrent = 2
 
 // videos returns the videos of p, also of rows saved before Videos.
 func (p post) videos() []video {

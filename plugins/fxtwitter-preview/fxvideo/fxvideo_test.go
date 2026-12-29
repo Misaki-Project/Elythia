@@ -6,9 +6,9 @@ import (
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
-// 中継するのは video.example の H.264 の MP4 だけで、上限に収まるもののうち
-// ビットレートが一番高いもの。
-func TestSourcePicksTheBestRenditionThatFits(t *testing.T) {
+// 中継するのは video.example の H.264 の MP4 だけで、ビットレートの上限の中で
+// 一番高いもの。Range で少しずつ中継するので、長さでは絞らない (#152)。
+func TestStreamSourcePicksTheBestRendition(t *testing.T) {
 	video := Video{
 		URL:      "https://video.example/a/fallback.mp4",
 		Duration: 60,
@@ -21,13 +21,8 @@ func TestSourcePicksTheBestRenditionThatFits(t *testing.T) {
 			{URL: "https://evil.example/a/other.mp4", Container: "mp4", Bitrate: 2_200_000},
 		},
 	}
-	if got := Source(video, testHosts); got != "https://video.example/a/high.mp4" {
+	if got := StreamSource(video, testHosts); got != "https://video.example/a/high.mp4" {
 		t.Fatalf("source = %q", got)
-	}
-	// 長い動画で上限を超えるものは選ばない。
-	video.Duration = 200
-	if got := Source(video, testHosts); got != "https://video.example/a/low.mp4" {
-		t.Fatalf("source of a long video = %q", got)
 	}
 	// 少しずつ中継するときは長さで絞らない。ビットレートの上限と、型・ホストの
 	// 制限はそのまま (#154)。
@@ -35,13 +30,10 @@ func TestSourcePicksTheBestRenditionThatFits(t *testing.T) {
 	if got := StreamSource(video, testHosts); got != "https://video.example/a/high.mp4" {
 		t.Fatalf("stream source of a long video = %q", got)
 	}
-	if got := StreamSource(Video{URL: "http://video.example/a/only.mp4"}, testHosts); got != "" {
-		t.Fatalf("an unsafe stream source was chosen: %q", got)
-	}
-	if got := Source(Video{URL: "https://video.example/a/only.mp4"}, testHosts); got != "https://video.example/a/only.mp4" {
+	if got := StreamSource(Video{URL: "https://video.example/a/only.mp4"}, testHosts); got != "https://video.example/a/only.mp4" {
 		t.Fatalf("fallback source = %q", got)
 	}
-	if got := Source(Video{URL: "http://video.example/a/only.mp4"}, testHosts); got != "" {
+	if got := StreamSource(Video{URL: "http://video.example/a/only.mp4"}, testHosts); got != "" {
 		t.Fatalf("an unsafe source was chosen: %q", got)
 	}
 	for _, bad := range []string{"", "https://video.example:443/a.mp4", "https://u@video.example/a.mp4", "https://video.example/a.mp4#x", "https://video.example/a.m3u8", "https://video.example.evil.example/a.mp4"} {

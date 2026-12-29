@@ -21,7 +21,6 @@ import (
 	"github.com/elythia-network/elythia/plugin"
 
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxtext"
-	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxvideo"
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
@@ -233,7 +232,8 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/renote", srv.renote)
 	r.POST("/local-quotes", srv.localQuotes)
 	r.GET("/media/:postId/:kind/:index", srv.media)
-	r.GET("/video/:postId", srv.video)
+	r.POST("/video/stream", srv.videoStream)
+	r.GET("/video/range", srv.videoRange)
 	r.POST("/admin/settings", srv.adminSettings)
 	r.POST("/admin/settings/update", srv.adminUpdateSettings)
 	r.POST("/admin/accounts", srv.adminAccounts)
@@ -1091,96 +1091,6 @@ func (srv *server) currentVideoMode(ctx context.Context) string {
 	}
 	srv.videoMode, srv.videoModeAt = mode, time.Now()
 	return mode
-}
-
-// videoRelay bounds the videos relayed at once, and per user per minute.
-// fxtwitter-preview と同じく、1本32MiBまでをメモリに持つので、同時に運ぶ数を絞る。
-var videoRelay = newRelayGate(2, 4)
-
-// video relays the post's MP4 from the video host (#95)。fxtwitter-preview が
-// nativeProxy のときだけ。中継先は保存したときに選んだもので、画面からは指せない。
-func (srv *server) video(req plugin.Request) (any, error) {
-	if _, err := allow(req, canPost, "X post details"); err != nil {
-		return nil, err
-	}
-	id := req.Param("postId")
-	// 何本目か (?index=、省くと1本目)。
-	index := 0
-	if raw := req.Query("index"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 0 || n >= maxVideos {
-			return nil, badRequest("invalid video")
-		}
-		index = n
-	}
-	if !statusIDPattern.MatchString(id) {
-		return nil, badRequest("invalid video")
-	}
-	ctx := req.Context()
-	notFound := plugin.NewCodedStatusError(http.StatusNotFound, "video not found", "NO_SUCH_MEDIA")
-	if srv.currentVideoMode(ctx) != "nativeProxy" || !srv.cfg.ExternalFetchEnabled {
-		return nil, notFound
-	}
-	stored, err := srv.store.Post(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if stored == nil || (stored.State != "visible" && !req.IsModerator()) || index >= len(stored.Post.videos()) {
-		return nil, notFound
-	}
-	release, ok := videoRelay.acquire(req.UserID(), time.Now())
-	if !ok {
-		return nil, plugin.NewCodedStatusError(http.StatusTooManyRequests, "too many videos", "RATE_LIMIT_EXCEEDED")
-	}
-	// 枠は、取ってきた動画を書き終えるまで (リクエストが終わるまで) 持つ。返した
-	// 時点で放すと、読むのが遅い相手に書いているあいだのメモリが数に入らない。
-	keep := false
-	defer func() {
-		if !keep {
-			release()
-		}
-	}()
-	// 古い版で保存した行は中継先を持たないことがあるので、取り直してから選ぶ。
-	stored = srv.refreshStale(ctx, stored)
-	videos := stored.Post.videos()
-	if index >= len(videos) {
-		return nil, notFound
-	}
-	target, ok := fxvideo.SafeURL(videos[index].Source, srv.cfg.Media)
-	if !ok {
-		return nil, notFound
-	}
-	reqCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, srv.cfg.RequestTimeout)
-	defer cancel()
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-	client := *srv.http
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	res, err := client.Do(httpReq)
-	if err != nil {
-		return nil, plugin.NewCodedStatusError(http.StatusBadGateway, "video unavailable", "MEDIA_UNAVAILABLE")
-	}
-	defer res.Body.Close() //nolint:errcheck // 応答を読み終えたら閉じるだけ
-	mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if res.StatusCode != http.StatusOK || mediaType != "video/mp4" || res.ContentLength > fxvideo.MaxBytes {
-		return nil, plugin.NewCodedStatusError(http.StatusBadGateway, "video unavailable", "MEDIA_UNAVAILABLE")
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, fxvideo.MaxBytes+1))
-	if err != nil || len(data) > fxvideo.MaxBytes || !fxvideo.ValidMP4(data) {
-		return nil, plugin.NewCodedStatusError(http.StatusBadGateway, "video unavailable", "MEDIA_UNAVAILABLE")
-	}
-	keep = true
-	if reqCtx.Done() == nil {
-		release()
-	} else {
-		context.AfterFunc(reqCtx, release)
-	}
-	// 書き込みにも上限を置く (fxtwitter-preview と同じ)。無いと、読まない相手が
-	// 動画をメモリに持たせたまま、いつまでも枠を塞げる。
-	return plugin.Blob{ContentType: "video/mp4", Body: data, CacheControl: "private, no-store", WriteTimeout: fxvideo.WriteTimeout}, nil
 }
 
 // proxyImage fetches one image from the image host and returns it as is.

@@ -9,18 +9,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxvideo"
-	"github.com/elythia-network/elythia/plugin"
 
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
@@ -237,68 +231,16 @@ var processNativeVideoAdmission = newMediaAdmission(2, 8, (64<<20)+2)
 var processNativeVideoRequestGate = newMediaRequestGate(8, 0, 0, (64<<20)+2)
 var processNativeVideoLimiter = newVideoProxyLimiter(nativeVideoUserPerMinute, nativeVideoGlobalPerMinute)
 
-// mediaSourceError は、動画と画像のホストから動画や画像を取れなかった原因を表す
-// (#57、#62)。利用者に見せる文言と、再試行しても直らないかどうかを、原因ごとに分けるために使う。
-type mediaSourceError struct {
-	Reason string // dmca / forbidden / gone / timeout / failed
-	Status int    // 取得先の状態コード。応答が無かったときは 0
-	cause  error  // 応答が無かったときの元のエラー (context.Canceled など)
-}
-
-func (e *mediaSourceError) Unwrap() error { return e.cause }
-
-func (e *mediaSourceError) Error() string {
-	return fmt.Sprintf("media source %s (status %d)", e.Reason, e.Status)
-}
-
-const sourceErrorBodyLimit = 4 << 10
-
-func classifySourceStatus(res *http.Response) error {
-	switch res.StatusCode {
-	case http.StatusForbidden:
-		// 著作権の申し立てで削除された動画は 403 {"error_code":2,"error_response":"Dmcaed"} を返す。
-		var body struct {
-			ErrorResponse string `json:"error_response"`
-		}
-		raw, _ := io.ReadAll(io.LimitReader(res.Body, sourceErrorBodyLimit))
-		if json.Unmarshal(raw, &body) == nil && strings.EqualFold(body.ErrorResponse, "Dmcaed") {
-			return &mediaSourceError{Reason: "dmca", Status: res.StatusCode}
-		}
-		return &mediaSourceError{Reason: "forbidden", Status: res.StatusCode}
-	case http.StatusNotFound, http.StatusGone:
-		return &mediaSourceError{Reason: "gone", Status: res.StatusCode}
-	default:
-		return &mediaSourceError{Reason: "failed", Status: res.StatusCode}
-	}
-}
-
-func classifySourceTransportError(err error) error {
-	var netErr net.Error
-	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return &mediaSourceError{Reason: "timeout", cause: err}
-	}
-	return &mediaSourceError{Reason: "failed", cause: err}
-}
+// 取れなかった原因の分け方は x-mirror と共有する (fxvideo.SourceError、#155)。
+type mediaSourceError = fxvideo.SourceError
 
 // nativeVideoUnavailable は、動画を取れなかった原因を、利用者に返すエラーに変えて記録する。
-// 状態コードはどの原因でも、これまでどおり 404 にし、原因はエラーコードで分ける。
 func nativeVideoUnavailable(logger *slog.Logger, postID string, err error) error {
 	var source *mediaSourceError
-	if !errors.As(err, &source) {
+	if errors.As(err, &source) {
+		logger.Warn("Fx video unavailable", "postId", postID, "reason", source.Reason, "status", source.Status)
+	} else {
 		logger.Warn("Fx video unavailable", "postId", postID, "reason", "invalid", "err", err)
-		return plugin.ErrNotFound("video unavailable")
 	}
-	logger.Warn("Fx video unavailable", "postId", postID, "reason", source.Reason, "status", source.Status)
-	switch source.Reason {
-	case "dmca":
-		return plugin.NewCodedStatusError(http.StatusNotFound, "video was removed on X in response to a copyright claim", "VIDEO_REMOVED_DMCA")
-	case "forbidden":
-		return plugin.NewCodedStatusError(http.StatusNotFound, "X refused to serve the video", "VIDEO_SOURCE_FORBIDDEN")
-	case "gone":
-		return plugin.NewCodedStatusError(http.StatusNotFound, "video was deleted on X", "VIDEO_SOURCE_GONE")
-	case "timeout":
-		return plugin.NewCodedStatusError(http.StatusNotFound, "X did not answer in time", "VIDEO_SOURCE_TIMEOUT")
-	default:
-		return plugin.NewCodedStatusError(http.StatusNotFound, "video could not be fetched from X", "VIDEO_SOURCE_FAILED")
-	}
+	return fxvideo.Unavailable(err)
 }

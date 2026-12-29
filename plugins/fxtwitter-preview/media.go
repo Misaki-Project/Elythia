@@ -22,6 +22,7 @@ import (
 	"github.com/elythia-network/elythia/plugin/imagedecode"
 	"golang.org/x/sync/semaphore"
 
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxvideo"
 	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/xmedia"
 )
 
@@ -289,11 +290,11 @@ func fetchMediaWithReservationDecoder(ctx context.Context, base *http.Client, u 
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return plugin.Blob{}, nil, classifySourceTransportError(err)
+		return plugin.Blob{}, nil, fxvideo.ClassifyTransport(err)
 	}
 	defer res.Body.Close() //nolint:errcheck
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return plugin.Blob{}, nil, classifySourceStatus(res)
+		return plugin.Blob{}, nil, fxvideo.ClassifyStatus(res)
 	}
 	declared, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
 	if err != nil || !allowedImageMIME(declared) {
@@ -307,10 +308,10 @@ func fetchMediaWithReservationDecoder(ctx context.Context, base *http.Client, u 
 		return plugin.Blob{}, nil, &mediaProcessingError{err}
 	}
 	if err != nil {
-		return plugin.Blob{}, nil, classifySourceTransportError(err)
+		return plugin.Blob{}, nil, fxvideo.ClassifyTransport(err)
 	}
 	if err := ctx.Err(); err != nil {
-		return plugin.Blob{}, nil, classifySourceTransportError(err)
+		return plugin.Blob{}, nil, fxvideo.ClassifyTransport(err)
 	}
 	detected, _, _ := mime.ParseMediaType(http.DetectContentType(body))
 	if !allowedImageMIME(detected) || detected != declared {
