@@ -24,12 +24,6 @@ const opaqueQueryKeys = new Set([
 ]);
 
 const siteTrackingKeys = new Map<string, ReadonlySet<string>>([
-	['x.com', new Set(['s', 't', 'a', 'ref_src', 'ref_url'])],
-	['www.x.com', new Set(['s', 't', 'a', 'ref_src', 'ref_url'])],
-	['mobile.x.com', new Set(['s', 't', 'a', 'ref_src', 'ref_url'])],
-	['twitter.com', new Set(['s', 't', 'a', 'ref_src', 'ref_url'])],
-	['www.twitter.com', new Set(['s', 't', 'a', 'ref_src', 'ref_url'])],
-	['mobile.twitter.com', new Set(['s', 't', 'a', 'ref_src', 'ref_url'])],
 	['youtube.com', new Set(['si'])],
 	['www.youtube.com', new Set(['si'])],
 	['m.youtube.com', new Set(['si'])],
@@ -67,7 +61,10 @@ const openingDelimiters = new Map([...closingDelimiters].map(([closing, opening]
 type Span = { start: number; end: number };
 type BacktickRun = { start: number; end: number };
 
-/** Clean only a small, documented set of tracking keys on supported social hosts. */
+/**
+ * Clean only a small, documented set of tracking keys on supported social hosts,
+ * and the whole query of links to X posts.
+ */
 export function cleanTrackingParameters(text: string): string {
 	if (!/(?:https?):\/\//i.test(text)) return text;
 
@@ -320,6 +317,10 @@ function cleanUrl(rawUrl: string): string | undefined {
 		return undefined;
 	}
 
+	// X は共有のパラメータのキーをランダムにしたので、名前では見分けられない。ポストの
+	// リンクはパスだけで決まるので、「?」以降をすべて落とす。
+	if (xTwitterHosts.has(host) && xStatusPath.test(decodedPath)) return rawUrl.slice(0, queryStart) + rawUrl.slice(queryEnd);
+
 	const rawParts = query.split('&');
 	const decodedKeys: string[] = [];
 	for (const part of rawParts) {
@@ -336,12 +337,11 @@ function cleanUrl(rawUrl: string): string | undefined {
 	if (decodedKeys.some(key => signatureKey.test(key) || opaqueQueryKeys.has(key.toLowerCase()))) return undefined;
 
 	const siteKeys = siteTrackingKeys.get(host) ?? new Set<string>();
-	const effectiveSiteKeys = xTwitterHosts.has(host) && !xStatusPath.test(decodedPath) ? new Set<string>() : siteKeys;
 	const kept: string[] = [];
 	let removed = false;
 	for (let i = 0; i < rawParts.length; i++) {
 		const key = decodedKeys[i];
-		if (commonTrackingKeys.has(key) || effectiveSiteKeys.has(key)) {
+		if (commonTrackingKeys.has(key) || siteKeys.has(key)) {
 			removed = true;
 		} else {
 			kept.push(rawParts[i]);
