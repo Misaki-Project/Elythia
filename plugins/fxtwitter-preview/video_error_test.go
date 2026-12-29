@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -52,7 +51,7 @@ func TestNativeVideoFetchClassifiesSourceFailures(t *testing.T) {
 			})}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_, release, err := fetchVideoWithAdmission(ctx, client, testHosts, source, nativeVideoMaxBytes, newMediaAdmission(1, 1, nativeVideoMaxBytes+2))
+			_, release, err := fetchVideoRange(ctx, client, testConfig(), source, plugin.ByteRange{Start: 0, End: nativeVideoProbeBytes - 1}, newMediaAdmission(1, 1, nativeVideoChunkBytes+2))
 			if release != nil {
 				release()
 			}
@@ -86,15 +85,5 @@ func TestNativeVideoUnavailableKeepsGenericErrorForOtherFailures(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "reason=invalid") {
 		t.Fatalf("log = %q", logs.String())
-	}
-}
-
-// /media/prepare の経路でも、大きさの上限超えは VIDEO_TOO_LARGE になること。
-func TestNativeVideoUnavailableKeepsSizeLimitCode(t *testing.T) {
-	var logs bytes.Buffer
-	mapped := nativeVideoUnavailable(slog.New(slog.NewTextHandler(&logs, nil)), "1234567890", fmt.Errorf("fetch: %w", errNativeVideoTooLarge))
-	status, code := plugin.ExtractStatusError(mapped)
-	if status == nil || status.Status != http.StatusRequestEntityTooLarge || code != "VIDEO_TOO_LARGE" {
-		t.Fatalf("mapped = %v (%v, %q)", mapped, status, code)
 	}
 }

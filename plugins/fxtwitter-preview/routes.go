@@ -24,6 +24,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 	}
 	s := newStore(ctx.Storage().DB(), cfg)
 	registerPublishedMediaRoutes(ctx, r, s, cfg)
+	registerVideoStreamRoutes(ctx, r, s, cfg)
 	registerLendRoutes(r, s, cfg)
 	registerTranslateRoute(ctx, r, s)
 
@@ -216,64 +217,6 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 			return nil, plugin.ErrNotFound("media unavailable")
 		}
 		releaseMediaWhenRequestEnds(req.Context(), releaseMedia, releaseUser)
-		return blob, nil
-	})
-
-	r.GET("/media/video/:postId/:target/:index", func(req plugin.Request) (any, error) {
-		if err := requireUser(req); err != nil {
-			return nil, err
-		}
-		if !cfg.ExternalFetchEnabled || cfg.VideoPlaybackMode != "nativeProxy" {
-			return nil, plugin.ErrNotFound("video unavailable")
-		}
-		if !checkedPreviewAllowed(req) {
-			return nil, plugin.ErrNotFound("video unavailable")
-		}
-		postID, noteID, target, token := req.Param("postId"), req.Query("noteId"), req.Param("target"), req.Query("token")
-		index, parseErr := strconv.Atoi(req.Param("index"))
-		if noteID == "" || parseErr != nil || index < 0 || index >= maxFxVideoItems {
-			return nil, plugin.ErrNotFound("video unavailable")
-		}
-		if verifyVisibleNote(req.Context(), ctx.API(), req.UserID(), noteID, postID) != nil {
-			return nil, plugin.ErrNotFound("video unavailable")
-		}
-		if !processNativeVideoLimiter.Allow(req.UserID(), time.Now().UTC()) {
-			return nil, plugin.NewCodedStatusError(http.StatusTooManyRequests, "video playback request limit exceeded; try again in a minute", "VIDEO_RATE_LIMITED")
-		}
-		waitCtx, cancelWait := context.WithTimeout(req.Context(), mediaQueueWaitBudget(mediaRequestCapacity, mediaBufferCapacity, mediaUserActiveLimit, nativeVideoMaxBytes, cfg.RequestTimeout, mediaQueueWaitTimeout))
-		defer cancelWait()
-		releaseUser, err := processNativeVideoRequestGate.acquire(waitCtx, req.UserID(), nativeVideoMaxBytes)
-		if err != nil {
-			return nil, plugin.NewCodedStatusError(http.StatusServiceUnavailable, "video playback capacity is busy; retry shortly", "VIDEO_BUSY")
-		}
-		if waitCtx.Err() != nil || !checkedPreviewAllowed(req) || verifyVisibleNote(waitCtx, ctx.API(), req.UserID(), noteID, postID) != nil {
-			releaseUser()
-			return nil, plugin.ErrNotFound("video unavailable")
-		}
-		rawURL, err := s.ResolveNativeVideoSource(waitCtx, postID, token, target, index, time.Now().UTC())
-		if err != nil || waitCtx.Err() != nil {
-			releaseUser()
-			return nil, plugin.ErrNotFound("video unavailable")
-		}
-		fetchCtx, cancelFetch := context.WithTimeout(req.Context(), cfg.RequestTimeout)
-		defer cancelFetch()
-		blob, releaseVideo, err := fetchVideoWithAdmission(fetchCtx, cfg.mediaHTTP(ctx), cfg.Media, rawURL, nativeVideoMaxBytes, processNativeVideoAdmission)
-		if err != nil {
-			releaseUser()
-			return nil, nativeVideoUnavailable(ctx.Logger(), postID, err)
-		}
-		if req.Context().Err() != nil || !checkedPreviewAllowed(req) || verifyVisibleNote(req.Context(), ctx.API(), req.UserID(), noteID, postID) != nil {
-			releaseVideo()
-			releaseUser()
-			return nil, plugin.ErrNotFound("video unavailable")
-		}
-		currentURL, resolveErr := s.ResolveNativeVideoSource(req.Context(), postID, token, target, index, time.Now().UTC())
-		if resolveErr != nil || currentURL != rawURL {
-			releaseVideo()
-			releaseUser()
-			return nil, plugin.ErrNotFound("video unavailable")
-		}
-		releaseMediaWhenRequestEnds(req.Context(), releaseVideo, releaseUser)
 		return blob, nil
 	})
 

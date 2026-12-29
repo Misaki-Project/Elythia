@@ -29,6 +29,15 @@ func TestSourcePicksTheBestRenditionThatFits(t *testing.T) {
 	if got := Source(video, testHosts); got != "https://video.example/a/low.mp4" {
 		t.Fatalf("source of a long video = %q", got)
 	}
+	// 少しずつ中継するときは長さで絞らない。ビットレートの上限と、型・ホストの
+	// 制限はそのまま (#154)。
+	video.Duration = 1500
+	if got := StreamSource(video, testHosts); got != "https://video.example/a/high.mp4" {
+		t.Fatalf("stream source of a long video = %q", got)
+	}
+	if got := StreamSource(Video{URL: "http://video.example/a/only.mp4"}, testHosts); got != "" {
+		t.Fatalf("an unsafe stream source was chosen: %q", got)
+	}
 	if got := Source(Video{URL: "https://video.example/a/only.mp4"}, testHosts); got != "https://video.example/a/only.mp4" {
 		t.Fatalf("fallback source = %q", got)
 	}

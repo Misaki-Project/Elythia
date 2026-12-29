@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -27,7 +26,6 @@ import (
 )
 
 const (
-	nativeVideoMaxBytes        = fxvideo.MaxBytes
 	nativeVideoMaxBitrate      = fxvideo.MaxBitrate
 	nativeVideoUserPerMinute   = 4
 	nativeVideoGlobalPerMinute = 12
@@ -63,8 +61,10 @@ func selectVideoSources(videos []fxVideo, hosts xmedia.Hosts) []privateVideoSour
 	return sources
 }
 
+// selectVideoSource picks the rendition to stream with Range (#154)。少しずつ
+// 中継するので、長さでは画質を絞らない。
 func selectVideoSource(video fxVideo, hosts xmedia.Hosts) privateVideoSource {
-	return privateVideoSource{URL: fxvideo.Source(video, hosts)}
+	return privateVideoSource{URL: fxvideo.StreamSource(video, hosts)}
 }
 
 func safeNativeVideoURL(raw string, hosts xmedia.Hosts) (*url.URL, bool) {
@@ -182,56 +182,6 @@ func (s *store) ResolveNativeVideoSource(ctx context.Context, postID, token, tar
 	return u.String(), nil
 }
 
-func fetchVideoWithAdmission(ctx context.Context, base *http.Client, hosts xmedia.Hosts, rawURL string, maxBytes int, admission *mediaAdmission) (plugin.Blob, func(), error) {
-	u, ok := safeNativeVideoURL(rawURL, hosts)
-	if !ok || maxBytes < 12 || maxBytes > nativeVideoMaxBytes {
-		return plugin.Blob{}, nil, errors.New("video source is not allowlisted")
-	}
-	release, err := admission.admit(ctx, maxBytes)
-	if err != nil {
-		return plugin.Blob{}, nil, err
-	}
-	keepReservation := false
-	defer func() {
-		if !keepReservation {
-			release()
-		}
-	}()
-	client := *base
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return plugin.Blob{}, nil, err
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		return plugin.Blob{}, nil, classifySourceTransportError(err)
-	}
-	defer res.Body.Close() //nolint:errcheck
-	if res.StatusCode != http.StatusOK {
-		return plugin.Blob{}, nil, classifySourceStatus(res)
-	}
-	contentType, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if err != nil || contentType != "video/mp4" {
-		return plugin.Blob{}, nil, errors.New("video content type is not allowed")
-	}
-	if res.ContentLength > int64(maxBytes) {
-		return plugin.Blob{}, nil, errNativeVideoTooLarge
-	}
-	body, err := readBoundedMediaBody(res.Body, maxBytes)
-	if err != nil {
-		if errors.Is(err, errMediaBodyTooLarge) {
-			return plugin.Blob{}, nil, errNativeVideoTooLarge
-		}
-		return plugin.Blob{}, nil, err
-	}
-	if !validMP4FTYP(body) {
-		return plugin.Blob{}, nil, errors.New("video content is not a supported MP4")
-	}
-	keepReservation = true
-	return plugin.Blob{ContentType: "video/mp4", Body: body, CacheControl: "private, no-store", WriteTimeout: mediaResponseWriteTimeout}, release, nil
-}
-
 func validMP4FTYP(body []byte) bool {
 	return fxvideo.ValidMP4(body)
 }
@@ -286,7 +236,6 @@ func (l *videoProxyLimiter) Allow(userID string, now time.Time) bool {
 var processNativeVideoAdmission = newMediaAdmission(2, 8, (64<<20)+2)
 var processNativeVideoRequestGate = newMediaRequestGate(8, 0, 0, (64<<20)+2)
 var processNativeVideoLimiter = newVideoProxyLimiter(nativeVideoUserPerMinute, nativeVideoGlobalPerMinute)
-var errNativeVideoTooLarge = errors.New("video response exceeds the 32 MiB playback limit")
 
 // mediaSourceError は、動画と画像のホストから動画や画像を取れなかった原因を表す
 // (#57、#62)。利用者に見せる文言と、再試行しても直らないかどうかを、原因ごとに分けるために使う。
@@ -334,10 +283,6 @@ func classifySourceTransportError(err error) error {
 // nativeVideoUnavailable は、動画を取れなかった原因を、利用者に返すエラーに変えて記録する。
 // 状態コードはどの原因でも、これまでどおり 404 にし、原因はエラーコードで分ける。
 func nativeVideoUnavailable(logger *slog.Logger, postID string, err error) error {
-	// 大きさの上限超えは、どの経路でも同じコードで返す。画面はこれを見て再試行のボタンを出さない。
-	if errors.Is(err, errNativeVideoTooLarge) {
-		return plugin.NewCodedStatusError(http.StatusRequestEntityTooLarge, "video exceeds the in-app playback limit", "VIDEO_TOO_LARGE")
-	}
 	var source *mediaSourceError
 	if !errors.As(err, &source) {
 		logger.Warn("Fx video unavailable", "postId", postID, "reason", "invalid", "err", err)
