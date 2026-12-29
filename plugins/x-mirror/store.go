@@ -615,19 +615,35 @@ type timelineQuery struct {
 // リポスト。リポストはリポストした時刻で並べる。削除済み・非表示・中身を消した
 // ポストのリポストと、取得を止めたアカウント・鍵アカウントのリポストは出さない
 // (モデレーターは詳細画面で見られる)。
+//
+// 「すべて」では、設定のバッジの条件とアカウントごとの指定で、出すアカウントを絞る
+// (#169)。リポストは、リポストした人のアカウントで決める。
 func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]storedPost, error) {
+	badges := []string{}
+	if !q.Subscribed {
+		cfg, err := s.Settings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range cfg.AllTimelineBadges {
+			badges = append(badges, string(b))
+		}
+	}
 	return s.listEntries(ctx, `
 		SELECT p.post_id AS key, p.post_id, p.posted_at AS sort_at, NULL::text AS reposter_id
 		FROM xm_post p
 		JOIN xm_account a ON a.x_user_id = p.owner_id AND a.status = 'approved'
+		LEFT JOIN xm_profile pr ON pr.x_user_id = a.x_user_id
 		WHERE p.in_timeline AND p.state = 'visible' AND NOT p.content_purged
 		  AND (NOT $2 OR EXISTS (SELECT 1 FROM xm_subscription s WHERE s.user_id = $1 AND s.x_user_id = p.owner_id))
+		  AND ($2 OR `+allTimelineSQL("$6")+`)
 		  AND (NOT $4 OR p.reply_to_post_id IS NULL)
 		  AND ($5 = '' OR p.owner_id = $5)
 		UNION ALL
 		SELECT `+repostKeySQL+`, r.post_id, r.reposted_at, r.reposter_id
 		FROM xm_repost r
 		JOIN xm_account a ON a.x_user_id = r.reposter_id AND a.status = 'approved'
+		LEFT JOIN xm_profile pr ON pr.x_user_id = a.x_user_id
 		JOIN xm_post p ON p.post_id = r.post_id
 		WHERE p.state = 'visible' AND NOT p.content_purged
 		  -- 止めたアカウントのリポストは出さない (止めたアカウントのポストは、止めた
@@ -635,14 +651,13 @@ func (s *store) Timeline(ctx context.Context, q timelineQuery) ([]storedPost, er
 		  AND NOT EXISTS (SELECT 1 FROM xm_block b WHERE b.x_user_id = r.reposter_id)
 		  -- 鍵アカウントの人のリポストも出さない (#158)。誰のポストをリポストしたかも、
 		  -- その人の活動なので。元のポストが別の人のもので表示中でも落とす。
-		  AND NOT EXISTS (
-			SELECT 1 FROM xm_profile pr WHERE pr.x_user_id = r.reposter_id AND pr.protected
-		  )
+		  AND NOT COALESCE(pr.protected, false)
 		  AND (NOT $2 OR EXISTS (SELECT 1 FROM xm_subscription s WHERE s.user_id = $1 AND s.x_user_id = r.reposter_id))
+		  AND ($2 OR `+allTimelineSQL("$6")+`)
 		  AND NOT $3
 		  AND (NOT $4 OR p.reply_to_post_id IS NULL)
 		  AND ($5 = '' OR r.reposter_id = $5)
-	`, q.UntilID, q.Limit, q.UserID, q.Subscribed, q.HideReposts, q.HideReplies, q.Account)
+	`, q.UntilID, q.Limit, q.UserID, q.Subscribed, q.HideReposts, q.HideReplies, q.Account, badges)
 }
 
 // repostKeySQL is the list key of a repost (xm_repost r).
