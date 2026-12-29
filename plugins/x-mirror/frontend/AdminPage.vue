@@ -33,6 +33,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</div>
 		</MkFolder>
 
+		<MkA :to="adminFetchPath" class="_panel" :class="$style.pageLink" data-testid="x-admin-fetches-link">
+			<span>取得の記録とエラー</span>
+			<i class="ti ti-chevron-right"></i>
+		</MkA>
+
 		<!-- 承認待ちは大量に溜まることがあるので、並べ替えとスクロールのできる別のページに置く。 -->
 		<MkA :to="adminPendingPath" class="_panel" :class="$style.pageLink" data-testid="x-admin-pending-link">
 			<span>承認待ちのアカウント</span>
@@ -144,7 +149,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { onMounted, ref } from 'vue';
 import { api } from './api.js';
-import { adminAccountsPath, adminPendingPath, badgeItems } from './moderation.js';
+import { adminAccountsPath, adminFetchPath, adminPendingPath, badgeItems } from './moderation.js';
 import type { Badge, Block, Settings } from './api.js';
 import { MkA, MkButton, MkFolder, MkInput, MkSelect, MkSwitch, MkTime } from '@/plugin-api.js';
 

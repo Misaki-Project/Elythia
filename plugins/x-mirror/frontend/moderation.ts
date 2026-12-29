@@ -12,6 +12,7 @@ import { alert, confirm, form } from '@/plugin-api.js';
 
 export const adminAccountsPath = '/admin/plugin/x-mirror/accounts';
 export const adminPendingPath = '/admin/plugin/x-mirror/pending';
+export const adminFetchPath = '/admin/plugin/x-mirror/fetches';
 
 export function adminAccountPath(xUserId: string): string {
 	return `/admin/plugin/x-mirror/account/${encodeURIComponent(xUserId)}`;
