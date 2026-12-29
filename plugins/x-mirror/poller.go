@@ -187,11 +187,20 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 		return err
 	}
 	// 今回の一覧のうち、もうタイムラインに出ている数。終わりにもう1度数えて、
-	// 増えていれば画面へ知らせる (#168)。
+	// 増えていれば画面へ知らせる (#168)。途中で失敗しても、そこまでに保存した
+	// 分は知らせる (次の回には、もう出ている分になる)。
 	shownBefore, err := p.store.ShownEntries(ctx, account.XUserID, ids)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		shown, err := p.store.ShownEntries(ctx, account.XUserID, ids)
+		if err != nil {
+			p.log.Warn("x-mirror could not count new posts", "error", err)
+		} else if shown > shownBefore {
+			p.tellScreens(ctx)
+		}
+	}()
 	// items は一覧の順 (新しい順) に、リポストの時刻を見積もるための手掛かりを持つ。
 	items := make([]listItem, len(ids))
 	var ownStored, seen []string
@@ -304,14 +313,6 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 	}
 	if err := p.recordReposts(ctx, account.XUserID, items, now); err != nil {
 		return err
-	}
-	// 途中で止まっていても、そこまでに保存した分は知らせる。
-	shown, err := p.store.ShownEntries(ctx, account.XUserID, ids)
-	if err != nil {
-		return err
-	}
-	if shown > shownBefore {
-		p.tellScreens(ctx)
 	}
 	// 全部を取り切れなかったときは最新の印を進めない(次の回に同じフィードから続きを取る)。
 	if stopReason != nil {

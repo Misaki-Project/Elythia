@@ -91,6 +91,28 @@ func TestPollingTellsTheScreensOnlyAboutNewEntries(t *testing.T) {
 	}
 }
 
+func TestPollingTellsWhatWasSavedBeforeAFailure(t *testing.T) {
+	x := newFakeX()
+	p, s := newTestPoller(t, x, &fakeAPI{grants: -1})
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	notified := 0
+	p.notify = func(context.Context) error { notified++; return nil }
+	approvedAccount(t, s, "alice", nil, "u1")
+	x.feeds["alice"] = []string{"1002", "1001"}
+	x.statuses["1001"] = statusJSON(t, statusMap("alice", "1001", "a"))
+	x.statuses["1002"] = statusJSON(t, statusMap("bob", "1002", "b"))
+	// ポストを保存した後の、リポストの記録で失敗させる。
+	if _, err := s.db.Exec(`ALTER TABLE xm_repost ADD CONSTRAINT always_fails CHECK (false)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.pollAccount(context.Background(), dueFor("alice"), now); err == nil {
+		t.Fatal("the poll did not fail")
+	}
+	if notified != 1 {
+		t.Fatalf("notified %d times", notified)
+	}
+}
+
 func TestThePollJobPublishesTheTimelineEvent(t *testing.T) {
 	e := newRouteEnv(t, map[string]any{"externalFetchEnabled": true})
 	approvedAccount(t, e.store, "alice", nil, "u1")
