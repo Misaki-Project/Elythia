@@ -80,7 +80,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 								data-testid="x-detail-reaction-tab"
 								@click="reactionType = emoji"
 							>
-								{{ emoji }}<span :class="$style.reactionTabCount">{{ count }}</span>
+								<MkReactionIcon :reaction="emoji"/><span :class="$style.reactionTabCount">{{ count }}</span>
 							</button>
 						</div>
 						<MkError v-if="reactorsFailed" @retry="retryReactors"/>
@@ -124,7 +124,7 @@ import { api, callCore, deniedByRole, formatCount, XMirrorApiError } from './api
 import { createQuotePager, groupRenoters } from './quote-pager.js';
 import type { QuotePage } from './quote-pager.js';
 import type { XPost } from './api.js';
-import { MkA, MkAvatar, MkError, MkLoading, MkNote, MkResult, MkTime, MkUserName, PageWithHeader, definePage, timelinePreferences } from '@/plugin-api.js';
+import { MkA, MkAvatar, MkError, MkLoading, MkNote, MkReactionIcon, MkResult, MkTime, MkUserName, PageWithHeader, definePage, timelinePreferences } from '@/plugin-api.js';
 
 const props = defineProps<{ postId: string }>();
 

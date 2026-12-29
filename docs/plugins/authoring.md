@@ -1297,7 +1297,8 @@ provideReactionTarget({ create: async reaction => {}, delete: async () => {}, us
 
 `MkReactionsViewer`には、ノートと同じく`noteId` (対象のID)、`reactions`、`reactionEmojis`、
 `myReaction`を渡す。ローカルのカスタム絵文字は、本体のリアクションと同じく`:name@.:`の形で
-渡すと絵文字の画像で出る。
+渡すと絵文字の画像で出る。リアクションを1つだけ描くときは`MkReactionIcon` (`reaction`) を使う
+(文字列のまま出すと、カスタム絵文字が`:name@.:`と見える)。
 
 本体の投稿フォームは`openPostForm({ initialText })`で開く (#93)。フォームを閉じると、
 開いているあいだに投稿したノート (`PostedNote`: `id` / `text` / `visibility` / `localOnly`)
