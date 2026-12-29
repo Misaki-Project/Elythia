@@ -331,4 +331,9 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	ALTER TABLE xm_settings ADD COLUMN all_timeline_badges jsonb NOT NULL DEFAULT '["government","organization","individual","none"]';
 	ALTER TABLE xm_account ADD COLUMN all_timeline text NOT NULL DEFAULT 'default'
 		CHECK (all_timeline IN ('default', 'always', 'never'));
+`}, {Version: 14, SQL: `
+	-- fxtwitter-preview に最後に知らせた鍵の状態 (#159)。まだ知らせていなければ NULL。
+	-- 今までに鍵アカウントと分かっていた人も、上げた後の最初のジョブで知らせる。
+	ALTER TABLE xm_profile ADD COLUMN protected_reported boolean;
+	CREATE INDEX xm_profile_unreported_idx ON xm_profile (x_user_id) WHERE protected IS DISTINCT FROM protected_reported;
 `}}

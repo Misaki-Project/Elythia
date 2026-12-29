@@ -528,7 +528,11 @@ func (p *poller) saveFetchedProfile(ctx context.Context, got profile, now time.T
 	if b, err := p.store.BlockedFor(ctx, got.ID, handle); err != nil || b != nil {
 		return err
 	}
-	return p.store.SaveProfile(ctx, got.ID, handle, &got, "ok", "", now)
+	if err := p.store.SaveProfile(ctx, got.ID, handle, &got, "ok", "", now); err != nil {
+		return err
+	}
+	p.reportProtection(ctx)
+	return nil
 }
 
 // FetchProfile fetches a profile for the profile page when the stored one is old.

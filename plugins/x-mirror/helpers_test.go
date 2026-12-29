@@ -31,6 +31,8 @@ type fakeAPI struct {
 	lendErr   error
 	// videoMode is what fxtwitter-preview answers for videoPlaybackMode (空なら linkOnly)。
 	videoMode string
+	// protection is what fxtwitter-preview was told about accounts (#159)。
+	protection []map[string]any
 }
 
 func (a *fakeAPI) Anonymous() plugin.Caller           { return &fakeCaller{api: a} }
@@ -69,6 +71,14 @@ func (c *fakeCaller) Call(_ context.Context, endpoint string, params any) (json.
 			a.grants--
 		}
 		return json.Marshal(lendDecision{Granted: true, Reason: "ok"})
+	case "plugin/fxtwitter-preview/internal/protected-accounts":
+		if a.lendErr != nil {
+			return nil, a.lendErr
+		}
+		for _, account := range p["accounts"].([]any) {
+			a.protection = append(a.protection, account.(map[string]any))
+		}
+		return json.Marshal(map[string]any{"updated": len(p["accounts"].([]any))})
 	case "plugin/fxtwitter-preview/internal/usage":
 		if a.lendErr != nil {
 			return nil, a.lendErr
