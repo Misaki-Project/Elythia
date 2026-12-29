@@ -30,7 +30,7 @@ func TestPollingTellsTheScreensOnlyAboutNewEntries(t *testing.T) {
 	x.statuses["1001"] = statusJSON(t, statusMap("alice", "1001", "a"))
 	x.statuses["1002"] = statusJSON(t, statusMap("alice", "1002", "b"))
 	run(now)
-	if n, err := s.TimelineSize(ctx, xid("alice")); err != nil || n != 2 {
+	if n, err := s.ShownEntries(ctx, xid("alice"), []string{"1001", "1002", "9999"}); err != nil || n != 2 {
 		t.Fatalf("size = %d, %v", n, err)
 	}
 	// 1回の巡回で何件増えても、知らせは1回。
@@ -49,11 +49,22 @@ func TestPollingTellsTheScreensOnlyAboutNewEntries(t *testing.T) {
 	if notified != 2 {
 		t.Fatalf("a repost: notified %d times", notified)
 	}
+	// フィードに「RT @…」の形で載ったリポストも、新しい項目。次の回は増えない。
+	// 前の項目がフィードから押し出されて減った分とは相殺しない。
+	const original, rtID = "2131000000000000000", "2131396244924948609"
+	x.feeds["alice"] = []string{rtID, "1003"}
+	x.statuses[rtID] = statusJSON(t, statusMap("bob", original, "d"))
+	run(now.Add(5 * time.Hour))
+	run(now.Add(5*time.Hour + 90*time.Minute))
+	if notified != 3 {
+		t.Fatalf("a repost by its own ID: notified %d times", notified)
+	}
+	notified = 2
 	// 知らせられなくても、巡回は失敗にしない。
 	p.notify = func(context.Context) error { notified++; return errors.New("redis is down") }
 	x.feeds["alice"] = []string{"1004", "1003", "1002", "1001"}
 	x.statuses["1004"] = statusJSON(t, statusMap("alice", "1004", "d"))
-	run(now.Add(6 * time.Hour))
+	run(now.Add(7*time.Hour + 50*time.Minute))
 	if notified != 3 {
 		t.Fatalf("notified %d times", notified)
 	}
@@ -71,7 +82,7 @@ func TestPollingTellsTheScreensOnlyAboutNewEntries(t *testing.T) {
 	x.feeds["alice"] = []string{"1006", "1005", "1004"}
 	x.statuses["1005"] = statusJSON(t, statusMap("alice", "1005", "e"))
 	x.statuses["1006"] = statusJSON(t, statusMap("bob", "1006", "f"))
-	run(now.Add(8 * time.Hour))
+	run(now.Add(9 * time.Hour))
 	if heads, err := s.PostHeads(ctx, []string{"1005", "1006"}); err != nil || len(heads) != 2 {
 		t.Fatalf("the posts of a protected account were not stored: %v, %v", heads, err)
 	}

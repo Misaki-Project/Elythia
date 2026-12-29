@@ -366,4 +366,8 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	CREATE INDEX xm_post_check_idx ON xm_post (next_check_at)
 		WHERE (state = 'visible' AND NOT content_purged) OR (state = 'deleted' AND check_misses = 0);
 	CREATE INDEX xm_post_deleted_idx ON xm_post (deleted_at) WHERE state = 'deleted' AND NOT content_purged;
+`}, {Version: 17, SQL: `
+	-- 巡回のたびに、フィードのIDをリポスト自体のIDとしても引く (PostHeads と
+	-- ShownEntries)。索引が無く、リポストの表を全部読んでいた。
+	CREATE INDEX xm_repost_repost_id_idx ON xm_repost (repost_id) WHERE repost_id IS NOT NULL;
 `}}
