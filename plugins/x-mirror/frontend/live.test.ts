@@ -16,6 +16,7 @@ function post(id: string, minute: number, repostMinute?: number): XPost {
 		...(repostMinute != null ? { entryId: `r${id}`, repostedBy: { xUserId: '2', handle: 'b', name: 'b', at: at(repostMinute) } } : { entryId: id }),
 	};
 }
+
 const ids = (posts: XPost[]): string[] => posts.map(p => p.entryId ?? p.id);
 
 describe('mergeNewest', () => {
