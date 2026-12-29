@@ -363,6 +363,7 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	ALTER TABLE xm_post ADD COLUMN next_check_at timestamptz;
 	ALTER TABLE xm_post ADD COLUMN check_misses integer NOT NULL DEFAULT 0;
 	UPDATE xm_post SET next_check_at = now() + random() * interval '7 days';
-	CREATE INDEX xm_post_check_idx ON xm_post (next_check_at) WHERE state = 'visible' AND NOT content_purged;
+	CREATE INDEX xm_post_check_idx ON xm_post (next_check_at)
+		WHERE (state = 'visible' AND NOT content_purged) OR (state = 'deleted' AND check_misses = 0);
 	CREATE INDEX xm_post_deleted_idx ON xm_post (deleted_at) WHERE state = 'deleted' AND NOT content_purged;
 `}}

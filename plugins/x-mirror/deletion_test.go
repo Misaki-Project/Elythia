@@ -216,6 +216,12 @@ func TestDeletionChecksDistrustAnOutage(t *testing.T) {
 }
 
 func TestDeletedContentIsEmptiedEvenWhenItCannotBeChecked(t *testing.T) {
+	t.Run("no budget", func(t *testing.T) { testOverdue(t, false) })
+	t.Run("fetching is disabled", func(t *testing.T) { testOverdue(t, true) })
+}
+
+func testOverdue(t *testing.T, disabled bool) {
+	t.Helper()
 	x := newFakeX()
 	p, s := newTestPoller(t, x, &fakeAPI{grants: 0})
 	p.cfg.DeletedRetention = 24 * time.Hour
@@ -229,6 +235,7 @@ func TestDeletedContentIsEmptiedEvenWhenItCannotBeChecked(t *testing.T) {
 		after time.Duration
 		want  string
 	}{{8*24*time.Hour - time.Minute, "deleted 0"}, {8 * 24 * time.Hour, "deleted purged"}} {
+		p.cfg.ExternalFetchEnabled = !disabled
 		if err := p.CheckDeletions(ctx, now.Add(step.after)); err != nil {
 			t.Fatal(err)
 		}
@@ -250,6 +257,41 @@ func TestPollingConfirmsThePostsInTheFeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if due, err := s.PostsToCheck(ctx, now, 10); err != nil || len(due) != 1 || due[0].ID != "1001" {
+		t.Fatalf("due = %+v, %v", due, err)
+	}
+}
+
+func TestDeletedPostsInAFeedAreCheckedAgain(t *testing.T) {
+	x := newFakeX()
+	p, s := newTestPoller(t, x, &fakeAPI{grants: -1})
+	p.cfg.DeletedRetention = 7 * 24 * time.Hour
+	ctx := context.Background()
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	approvedAccount(t, s, "alice", nil, "u1")
+	savePosts(t, s, now, map[string]string{"1001": "alice", "1002": "alice"})
+	if _, err := s.db.Exec(`UPDATE xm_post SET state = 'deleted', deleted_at = $1, check_misses = 3`, now); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := s.PostsToCheck(ctx, now.Add(24*time.Hour), 10); err != nil || len(due) != 0 {
+		t.Fatalf("deleted posts are due = %+v, %v", due, err)
+	}
+	// 一覧にはどちらも載ったが、Xに本当にあるのは片方だけ。
+	x.feeds["alice"] = []string{"1002", "1001"}
+	x.statuses["1001"] = statusJSON(t, statusMap("alice", "1001", "back"))
+	if err := p.pollAccount(ctx, dueFor("alice"), now); err != nil {
+		t.Fatal(err)
+	}
+	if got := checkedState(t, s, "1001"); got != "deleted 0" {
+		t.Fatalf("restored without checking = %s", got)
+	}
+	if err := p.CheckDeletions(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := checkedState(t, s, "1001") + ", " + checkedState(t, s, "1002"); got != "visible 0, deleted 1" {
+		t.Fatalf("after the check = %s", got)
+	}
+	// 無かった方は、番に残らない。
+	if due, err := s.PostsToCheck(ctx, now.Add(time.Hour), 10); err != nil || len(due) != 0 {
 		t.Fatalf("due = %+v, %v", due, err)
 	}
 }

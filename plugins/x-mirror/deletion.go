@@ -56,6 +56,9 @@ func postIDs(posts []checkedPost) []string {
 }
 
 // MarkAlive records that posts were seen on X without fetching each of them.
+//
+// 削除されたとみなしていたものは、一覧が古いだけかもしれないので、すぐには戻さず、
+// 次の回に1件ずつ確かめる番にする (check_misses = 0 がその印)。
 func (s *store) MarkAlive(ctx context.Context, ids []string, now time.Time) error {
 	if len(ids) == 0 {
 		return nil
@@ -67,7 +70,11 @@ func (s *store) MarkAlive(ctx context.Context, ids []string, now time.Time) erro
 	if _, err := s.db.ExecContext(ctx, `UPDATE xm_post SET check_misses = 0 WHERE post_id = ANY($1) AND check_misses > 0 AND state = 'visible'`, postIDs(posts)); err != nil {
 		return err
 	}
-	return s.ScheduleChecks(ctx, posts, now)
+	if err := s.ScheduleChecks(ctx, posts, now); err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE xm_post SET check_misses = 0, next_check_at = $2 WHERE post_id = ANY($1) AND state = 'deleted'`, ids, now.UTC())
+	return err
 }
 
 // ScheduleChecks sets when posts are checked next, by their age.
@@ -103,9 +110,9 @@ func (s *store) checkedPosts(ctx context.Context, query string, args ...any) ([]
 }
 
 // PostsToCheck lists the posts whose turn has come. 見つからなかったことのある
-// ものを先にする (削除されたものを早く隠す)。
+// ものを先にする (削除されたものを早く隠す)。条件は索引 xm_post_check_idx と揃える。
 func (s *store) PostsToCheck(ctx context.Context, now time.Time, limit int) ([]checkedPost, error) {
-	return s.checkedPosts(ctx, `state = 'visible' AND NOT content_purged AND next_check_at <= $1
+	return s.checkedPosts(ctx, `((state = 'visible' AND NOT content_purged) OR (state = 'deleted' AND check_misses = 0)) AND next_check_at <= $1
 		ORDER BY (check_misses > 0) DESC, next_check_at LIMIT $2`, now.UTC(), limit)
 }
 
@@ -126,7 +133,7 @@ func (s *store) PostponeChecks(ctx context.Context, posts []checkedPost, now tim
 func (s *store) MarkMissing(ctx context.Context, posts []checkedPost, now time.Time) (int64, error) {
 	ids := postIDs(posts)
 	if _, err := s.db.ExecContext(ctx, `
-		UPDATE xm_post SET check_misses = check_misses + 1, next_check_at = $2 WHERE post_id = ANY($1) AND state = 'visible'
+		UPDATE xm_post SET check_misses = check_misses + 1, next_check_at = $2 WHERE post_id = ANY($1) AND state IN ('visible', 'deleted')
 	`, ids, now.Add(deletionMissRetry).UTC()); err != nil {
 		return 0, err
 	}
@@ -183,6 +190,10 @@ func fetchStopped(err error) bool {
 // CheckDeletions checks the posts whose turn has come, and empties the deleted
 // ones whose time is over.
 func (p *poller) CheckDeletions(ctx context.Context, now time.Time) error {
+	// 期限をとうに過ぎた中身は、取得を止めている設定でも消す。
+	if err := p.store.PurgeOverdue(ctx, now.Add(-p.cfg.DeletedRetention-purgeGrace)); err != nil {
+		return err
+	}
 	if !p.cfg.ExternalFetchEnabled {
 		return nil
 	}
@@ -234,9 +245,6 @@ func (p *poller) CheckDeletions(ctx context.Context, now time.Time) error {
 // purgeDeleted empties the deleted posts whose time is over. 中身を消すと戻せない
 // ので、その前にもう1度だけ確かめ、Xにあれば表示に戻す (SavePost が戻す)。
 func (p *poller) purgeDeleted(ctx context.Context, now time.Time) error {
-	if err := p.store.PurgeOverdue(ctx, now.Add(-p.cfg.DeletedRetention-purgeGrace)); err != nil {
-		return err
-	}
 	due, err := p.store.PostsToPurge(ctx, now, p.cfg.DeletedRetention, checksPerRun)
 	if err != nil {
 		return err
