@@ -88,3 +88,21 @@ test('a failed reaction goes back', async () => {
 	finish[0](false);
 	await waitFor(() => expect(chips(v.container)).toHaveLength(0));
 });
+
+// 付ける・取り消すを続けて送り、どちらも失敗したら、サーバーにある状態 (無し) に戻す。
+test('two failures in a row go back to what the server has', async () => {
+	const v = open();
+	await waitFor(() => expect(v.container.querySelector('[data-fx-react]')).toBeTruthy());
+	await fireEvent.click(v.container.querySelector('[data-fx-react]')!);
+	await waitFor(() => expect(picker.choose).not.toBeNull());
+	picker.choose!(':misaki:');
+	await waitFor(() => expect(chips(v.container)).toHaveLength(1));
+	await fireEvent.click(chips(v.container)[0]);
+	await waitFor(() => expect(chips(v.container)).toHaveLength(0));
+	await waitFor(() => expect(sent).toHaveLength(1));
+	finish[0](false);
+	await waitFor(() => expect(sent).toHaveLength(2));
+	finish[1](false);
+	await new Promise(r => window.setTimeout(r, 30));
+	expect(chips(v.container)).toHaveLength(0);
+});
