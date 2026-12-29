@@ -38,8 +38,9 @@
 | `notifications` | **Elythia 独自**。upstream の 19 チャンネルに無い (upstream は `main` に通知を流す)。通知だけを購読したいクライアント向け。**これに依存するクライアントは Misskey TS では動かない**ので、Misskey TS でも動かしたいクライアントは `main` を使うこと |
 | `bubbleVersus` | **Elythia 独自** (#3230)。バブルゲームの対戦の招待と、その返事 (受けた・断った・取り消した) を本人へ届ける。`read:account` |
 | `bubbleVersusMatch` | **Elythia 独自** (#3230)。対戦 1 つ分 (`matchId` を渡す)。**参加者しかつなげない** (観戦は無い)。準備・攻撃・盤面の要約・切断の申告を受け、開始・攻撃・終局を流す。終局の報告は記録が大きいので API (`bubble-game/versus/report`) で送る。`read:account` |
+| `plugin` | **Misaki 独自** (#167)。動いているプラグイン 1 つ分 (`name` を渡す) の、バックエンドから画面への知らせ (`plugin.PublishClientEvent`)。見る権限が要る中身は流さない約束。`read:account` |
 
-Elythia 独自の 3 つを足して Elythia は 22 チャンネル。
+独自の 4 つを足して Elythia は 23 チャンネル。
 
 upstream の 19 チャンネルは**すべて実装済み**で、名前も upstream に揃えてある (`clip` は 2026.10.1 で増えた、#3809)。
 以下は wire 上のチャンネル名 (`connect` の `channel` に渡す値 = upstream の `chName`)。

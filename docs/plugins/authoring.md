@@ -1513,6 +1513,39 @@ frontend では、`translatorAvailable()` (ロールとサーバーの設定の�
 `translationTargetLang()` (本体のノートの翻訳と同じ訳す先の言語) で翻訳のボタンを出すかを決め、
 訳は本体のノートと同じ見た目の `MkTranslation` (props: `translating`、`translation`) で出す。
 
+### バックエンドから画面へ知らせる
+
+ジョブで新しいものを取り込んだときなど、開いている画面に「何かが変わった」ことを伝えたいときは、
+`plugin.PublishClientEvent`で知らせを送る (#167)。`Routes`からも`Jobs`からも送れる。
+
+```go
+if err := plugin.PublishClientEvent(ctx, context.Background(), "newItems", map[string]any{"kind": "post"}); err != nil {
+	ctx.Logger().Warn("could not notify the clients", "err", err)
+}
+```
+
+frontendでは、`setup`で受け取った`host`の`events.on`で聞く。返る関数で聞くのをやめる。
+
+```ts
+const stop = host.events.on('newItems', () => void reload());
+onBeforeUnmount(stop);
+```
+
+- **ログインしている利用者なら誰にでも届く。見る権限が要る中身を入れない。** ロールや公開範囲では
+  分けていない。非公開のものがあること自体が分かるような値も入れず、中身は画面がプラグインのAPIで
+  取り直す。権限はそのAPIで確かめる
+- 種類は英字で始まる英数字64文字まで、中身はJSONで1024バイトまで。超えるとエラーになる
+- 届くことは保証しない。つながっていないあいだの知らせは後から届かないので、画面は開いたときに自分で
+  読む。短いあいだに続けて届くことがあるので、読み直しは少し待って1回にまとめる
+- 未ログインのときと、利用者がリアルタイムモードを切っているときは届かない
+  (`host.events.available`が`false`)。画面が見えているあいだに、ときどき読み直すとよい
+- プラグインを無効にすると、画面は知らせの口につなげなくなる
+
+テストでは、`plugintest`の`Harness.ClientEvents()`で、送った知らせを順に取り出せる。
+
+`events`も`PluginHost`の必須のプロパティとして足したので、`PluginHost`を手で組み立てている
+プラグインは`events: { on: () => () => {}, available: false }`を足さないと`vue-tsc`が落ちる。
+
 ### 時系列のグラフを描く
 
 取得の回数やエラーの数のような時系列は、`MkPluginChart` で描く。本体の管理画面のグラフと
@@ -2064,6 +2097,15 @@ type Translation struct
 
 var ErrTranslatorUnavailable error
 
+type ClientEventContext interface
+  Context
+  PublishClientEvent(context.Context, string, any) error
+
+func PublishClientEvent(Context, context.Context, string, any) error
+func EncodeClientEvent(string, any) (json.RawMessage, error)
+const MaxClientEventBytes
+var ErrClientEventsUnavailable error
+
 type Peer interface
   Send(context.Context, string, any) (string, error)
   Handle(PeerHandler)
@@ -2271,6 +2313,7 @@ host.canRevealSensitiveMedia(isSensitive)
 host.postForm.registerPasteTransform(id, transform, options?)
 host.postForm.registerNoteOption(option)
 host.note.registerHeaderBadge(badge)
+host.events.on(type, listener) / host.events.available
 
 PluginPage: { path, component, navTitle?, navIcon?, explore?, loginRequired?, admin? }
 

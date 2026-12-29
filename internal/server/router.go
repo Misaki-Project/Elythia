@@ -2372,7 +2372,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// ストリーミングの接続の管理と publisher、reversi・バブルゲームの対戦・chat の service
 	// とチャンネル、/streaming の登録 (#3901 で関数へ移した。呼ぶ位置と中の文の順は元のまま。
 	// 購読を始める位置も変わらない。作った service は同じ名前で受ける)。
+	pluginStreamNames := enabledPluginNames(plugins, s.config.Plugins)
 	abuseCreatedNotifier, reversiService, bubbleVersusPublisher, bubbleVersusService, chatService, chatRoomFactory := s.wireStreaming(streamingDeps{
+		pluginStreamNames:            pluginStreamNames,
 		idGen:                        idGen,
 		streamPubSub:                 streamPubSub,
 		mainStreamPublisher:          mainStreamPublisher,

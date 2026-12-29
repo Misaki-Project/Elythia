@@ -35,6 +35,8 @@ import { $i } from '@/i.js';
 import { instance } from '@/instance.js';
 import { DI } from '@/di.js';
 import { prefer } from '@/preferences.js';
+import { store } from '@/store.js';
+import { useStream } from '@/stream.js';
 import { miLocalStorage } from '@/local-storage.js';
 import type { MenuItem } from '@/types/menu.js';
 import type { ReactionTarget } from '@/utility/reaction-target.js';
@@ -776,6 +778,24 @@ export type PluginHost = {
 		registerHeaderBadge(badge: NoteHeaderBadgeDefinition): void;
 	};
 
+	/** Events this plugin's backend sends with `plugin.PublishClientEvent` (#167). */
+	readonly events: {
+		/**
+		 * Listens to one type of event, and returns the function that stops it.
+		 *
+		 * `available` が false のときと、プラグインが無効のときは、何も届かない。つながっていないあいだの知らせは後から届かないので、画面は
+		 * 開いたときに自分で読む。中身 (body) は「何かが変わった」ことの手掛かりで、
+		 * 見せるものは API で取り直す。画面を閉じるときは、必ず返した関数を呼ぶ。
+		 */
+		on(type: string, listener: (body: unknown) => void): () => void;
+		/**
+		 * Whether events are delivered. 未ログインのときと、利用者がリアルタイム
+		 * モードを切っているときは false (本体のタイムラインと同じく、接続を張らない)。
+		 * そのときは、画面が見えているあいだにときどき読み直すとよい。
+		 */
+		readonly available: boolean;
+	};
+
 	/**
 	 * Calls an mk-go API endpoint.
 	 *
@@ -1312,6 +1332,50 @@ function isOwnPluginMediaURL(value: unknown, prefix: string): value is string {
 		url.searchParams.getAll('_mu').length === 1 && url.searchParams.get('_mu') !== '' && !url.searchParams.has('i');
 }
 
+type PluginStreamConnection = {
+	on(event: string, listener: (body: unknown) => void): void;
+	off(event: string, listener: (body: unknown) => void): void;
+	dispose(): void;
+};
+
+// プラグインごとに1つの接続を、聞いている人がいるあいだだけ持つ。
+const pluginConnections = new Map<string, { connection: PluginStreamConnection; listeners: number }>();
+
+function pluginEventsAvailable(): boolean {
+	return $i != null && store.s.realtimeMode;
+}
+
+function listenPluginEvent(name: string, type: string, listener: (body: unknown) => void): () => void {
+	// 未ログインではサーバーが断る。リアルタイムモードを切っている人には接続を張らない。
+	if (!pluginEventsAvailable()) return () => {};
+	let entry = pluginConnections.get(name);
+	if (entry == null) {
+		// misskey-js の Channels に無いチャンネルなので型を当て直す。
+		entry = { connection: useStream().useChannel('plugin' as never, { name } as never) as unknown as PluginStreamConnection, listeners: 0 };
+		pluginConnections.set(name, entry);
+	}
+	const current = entry;
+	// 同じ関数を2度渡しても、片方を止めたときにもう片方が残るよう包む。
+	const handler = (body: unknown): void => {
+		try {
+			listener(body);
+		} catch (err) {
+			console.error(`[plugin:${name}] event listener failed`, err);
+		}
+	};
+	current.connection.on(type, handler);
+	current.listeners++;
+	let stopped = false;
+	return () => {
+		if (stopped) return;
+		stopped = true;
+		current.connection.off(type, handler);
+		if (--current.listeners > 0) return;
+		current.connection.dispose();
+		pluginConnections.delete(name);
+	};
+}
+
 function buildHost(name: string, sensitive: SensitiveMediaJudge): PluginHost {
 	const pluginAPIPrefix = `/api/plugin/${name}/`;
 	return {
@@ -1333,6 +1397,14 @@ function buildHost(name: string, sensitive: SensitiveMediaJudge): PluginHost {
 		note: {
 			registerHeaderBadge(badge) {
 				registerNoteHeaderBadge(name, badge);
+			},
+		},
+		events: {
+			on(type, listener) {
+				return listenPluginEvent(name, type, listener);
+			},
+			get available() {
+				return pluginEventsAvailable();
 			},
 		},
 		slot(slotName, renderer) {

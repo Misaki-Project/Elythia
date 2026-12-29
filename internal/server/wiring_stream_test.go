@@ -72,6 +72,7 @@ var wantStreamChannels = map[string]bool{
 	"bubbleVersusMatch": true,
 	"chatRoom":          true,
 	"chatUser":          true,
+	"plugin":            true,
 }
 
 // **組み込みのチャンネルは、すべて 1 回ずつ一覧に載り、credentialed が決まった
@@ -150,6 +151,7 @@ func TestBuiltinStreamChannelsBindTheExpectedFactories(t *testing.T) {
 		"bubbleVersusMatch": "(*BubbleVersusMatchFactory).New",
 		"chatRoom":          "(*ChatRoomFactory).New",
 		"chatUser":          "(*ChatUserFactory).New",
+		"plugin":            "(*PluginFactory).New",
 	}
 	names := func(d streamChannelDeps) map[string]string {
 		got := map[string]string{}

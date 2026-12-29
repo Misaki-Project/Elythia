@@ -36,6 +36,7 @@ func TestChannels_RequiredPermission(t *testing.T) {
 		{"reversi", &ReversiChannel{}, "read:account"},
 		{"bubbleVersus", &BubbleVersusChannel{}, "read:account"},
 		{"bubbleVersusMatch", &BubbleVersusMatchChannel{}, "read:account"},
+		{"plugin", &PluginChannel{}, "read:account"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -46,5 +47,5 @@ func TestChannels_RequiredPermission(t *testing.T) {
 
 	// 表の件数も固定する。credentialed なチャンネルを足したときに
 	// ここへ追記し忘れると、その 1 本だけ無検査で通ってしまう。
-	assert.Len(t, cases, 12, "credentialed channel を増減したら表も更新すること")
+	assert.Len(t, cases, 13, "credentialed channel を増減したら表も更新すること")
 }

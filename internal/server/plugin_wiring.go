@@ -31,6 +31,7 @@ import (
 	"github.com/elythia-network/elythia/internal/queue/driver"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/server/middleware"
+	"github.com/elythia-network/elythia/internal/stream"
 	"github.com/elythia-network/elythia/plugin"
 )
 
@@ -126,6 +127,11 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 			translator: func() coretranslate.Translator {
 				return s.pluginTranslator
 			},
+		}
+		// ストリーミングを持たない組み立て (テスト) では nil のまま渡し、送ると
+		// ErrClientEventsUnavailable になる。型付きの nil を interface に入れない。
+		if s.streamPubSub != nil {
+			pctx.clientEvents = stream.NewPluginEventPublisher(s.streamPubSub)
 		}
 		if s.roleService != nil {
 			pctx.policyResolver = s.roleService
@@ -467,6 +473,8 @@ type pluginContext struct {
 	modLog         *coremodlog.Service
 	// translator は本体の翻訳器を返す。プラグインより後に作られるので、呼ぶたびに引く。
 	translator func() coretranslate.Translator
+	// clientEvents は画面への知らせの送り口 (plugin.PublishClientEvent)。
+	clientEvents *stream.PluginEventPublisher
 }
 
 func (c *pluginContext) Name() string            { return c.name }
@@ -509,6 +517,27 @@ func (c *pluginContext) Translate(ctx context.Context, text, targetLang string) 
 }
 
 var _ plugin.TranslatorContext = (*pluginContext)(nil)
+
+// PublishClientEvent sends an event to the plugin's frontend
+// (plugin.ClientEventContext、#167)。
+//
+// **プラグインの名前は本体が入れる。** 渡された値から取ると、別のプラグインの
+// 画面へ送れてしまう。
+func (c *pluginContext) PublishClientEvent(ctx context.Context, eventType string, body any) error {
+	raw, err := plugin.EncodeClientEvent(eventType, body)
+	if err != nil {
+		return err
+	}
+	if err := c.clientEvents.Publish(ctx, c.name, eventType, raw); err != nil {
+		if errors.Is(err, stream.ErrNoPubSub) {
+			return plugin.ErrClientEventsUnavailable
+		}
+		return err
+	}
+	return nil
+}
+
+var _ plugin.ClientEventContext = (*pluginContext)(nil)
 
 // LogModeration writes one plugin action to the moderation log.
 //
@@ -753,6 +782,17 @@ func pluginEnabled(settings map[string]any) bool {
 		return true
 	}
 	return b
+}
+
+// enabledPluginNames returns the names of the plugins in defs that run.
+func enabledPluginNames(defs []plugin.Definition, settings map[string]map[string]any) map[string]bool {
+	out := make(map[string]bool, len(defs))
+	for _, def := range defs {
+		if pluginEnabled(settings[def.Name]) {
+			out[def.Name] = true
+		}
+	}
+	return out
 }
 
 // pluginSetting looks a reserved key up without caring about case.

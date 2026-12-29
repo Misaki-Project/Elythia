@@ -17,6 +17,8 @@ plugin/peercache: func Migrations(int) []plugin.Migration
 plugin/peercache: func New(Options) (*Cache, error)
 plugin/peercache: type Cache struct
 plugin/peercache: type Options struct
+plugin/plugintest:   field ClientEvent.Body json.RawMessage
+plugin/plugintest:   field ClientEvent.Type string
 plugin/plugintest:   field Enqueued.Name string
 plugin/plugintest:   field Enqueued.Options plugin.EnqueueOptions
 plugin/plugintest:   field Enqueued.Payload json.RawMessage
@@ -49,6 +51,7 @@ plugin/plugintest:   field Schedule.Name string
 plugin/plugintest:   field Schedule.Payload any
 plugin/plugintest: const MediaURLPrefix
 plugin/plugintest: func (*Harness) AbuseReports(plugin.Definition)
+plugin/plugintest: func (*Harness) ClientEvents() []ClientEvent
 plugin/plugintest: func (*Harness) Context() plugin.Context
 plugin/plugintest: func (*Harness) DeliverPeer(string, any) (any, error)
 plugin/plugintest: func (*Harness) DeliverPeerReply(string, string, any) error
@@ -83,6 +86,7 @@ plugin/plugintest: func (*Harness) WithoutSecretKey() *Harness
 plugin/plugintest: func (*JobSet) Run(*testing.T, string, string) error
 plugin/plugintest: func (Handlers) Call(*testing.T, string, Request) (any, error)
 plugin/plugintest: func New(*testing.T) *Harness
+plugin/plugintest: type ClientEvent struct
 plugin/plugintest: type Enqueued struct
 plugin/plugintest: type Handlers other
 plugin/plugintest: type Harness struct
@@ -210,6 +214,7 @@ plugin:   method Accounts.UpdateProfile(context.Context, string, ProfileUpdate) 
 plugin:   method Caller.Call(context.Context, string, any) (json.RawMessage, error)
 plugin:   method CheckedRolePolicyRequest.CheckedRolePolicies(...string) (map[string]any, error)
 plugin:   method CheckedUserRolePolicyContext.CheckedUserRolePolicies(string, ...string) (map[string]any, error)
+plugin:   method ClientEventContext.PublishClientEvent(context.Context, string, any) error
 plugin:   method Config.Unmarshal(any) error
 plugin:   method Context.API() API
 plugin:   method Context.Accounts() Accounts
@@ -259,6 +264,7 @@ plugin: const AbuseReportCreated
 plugin: const AbuseReportResolved
 plugin: const DeliveryTargetsExclude
 plugin: const DeliveryTargetsInclude
+plugin: const MaxClientEventBytes
 plugin: const MaxMediaURLTTL
 plugin: const MaxModerationLogInfoBytes
 plugin: const MaxModerationLogReason
@@ -292,6 +298,7 @@ plugin: func (EffectivePolicyRegistration) Validate() error
 plugin: func (ModerationLogEntry) Validate() error
 plugin: func (ModerationLogPreview) Shortened() (string, bool)
 plugin: func BindStrict(Request, any) error
+plugin: func EncodeClientEvent(string, any) (json.RawMessage, error)
 plugin: func ErrNotFound(string, ...any) *StatusError
 plugin: func Errorf(int, string, ...any) *StatusError
 plugin: func ExtractStatusError(error) (*StatusError, string)
@@ -301,6 +308,7 @@ plugin: func MediaURL(Request, string, time.Duration) (string, error)
 plugin: func NewCodedStatusError(int, string, string) error
 plugin: func NoRetry(error) error
 plugin: func ParseByteRange(string) (ByteRange, bool)
+plugin: func PublishClientEvent(Context, context.Context, string, any) error
 plugin: func Register(Definition)
 plugin: func Registered() []Definition
 plugin: func WithDedup(time.Duration) EnqueueOption
@@ -320,6 +328,7 @@ plugin: type ByteRange struct
 plugin: type Caller interface
 plugin: type CheckedRolePolicyRequest interface
 plugin: type CheckedUserRolePolicyContext interface
+plugin: type ClientEventContext interface
 plugin: type Config interface
 plugin: type ContentRange struct
 plugin: type Context interface
@@ -370,6 +379,7 @@ plugin: var ErrAccountNotFound
 plugin: var ErrAccountSuspended
 plugin: var ErrBadNoteOption
 plugin: var ErrBadPeerPayload
+plugin: var ErrClientEventsUnavailable
 plugin: var ErrInvalidUsername
 plugin: var ErrMediaURLUnavailable
 plugin: var ErrModerationLogUnavailable
