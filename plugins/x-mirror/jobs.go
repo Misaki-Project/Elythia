@@ -23,6 +23,10 @@ func jobs(ctx plugin.Context, j plugin.Jobs) error {
 		p.reportProtection(jobCtx)
 		return p.RunDue(jobCtx, time.Now())
 	})
+	j.Handle("fetch-retention", func(jobCtx context.Context, _ json.RawMessage) error {
+		return s.ExpireFetchRecords(jobCtx, time.Now())
+	})
+	j.Schedule("23 * * * *", "fetch-retention", nil)
 	// 毎分見に行くが、実際に取得するのは段の間隔が来たアカウントだけ。
 	j.Schedule("* * * * *", "poll", nil)
 	return nil

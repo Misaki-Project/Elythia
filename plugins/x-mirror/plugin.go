@@ -336,4 +336,24 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	-- 今までに鍵アカウントと分かっていた人も、上げた後の最初のジョブで知らせる。
 	ALTER TABLE xm_profile ADD COLUMN protected_reported boolean;
 	CREATE INDEX xm_profile_unreported_idx ON xm_profile (x_user_id) WHERE protected IS DISTINCT FROM protected_reported;
+`}, {Version: 15, SQL: `
+	-- 取得の記録 (#138)。取得先ごとの回数とエラーの数を5分ごとに、エラーは1件ずつ残す。
+	-- 保存の期間は fetch_record.go。
+	CREATE TABLE xm_fetch_count (
+		bucket_start timestamptz NOT NULL,
+		source text NOT NULL,
+		requests integer NOT NULL,
+		errors integer NOT NULL,
+		PRIMARY KEY (bucket_start, source)
+	);
+	CREATE TABLE xm_fetch_error (
+		id bigserial PRIMARY KEY,
+		at timestamptz NOT NULL,
+		source text NOT NULL,
+		kind text NOT NULL,
+		target text NOT NULL,
+		class text NOT NULL,
+		detail text NOT NULL
+	);
+	CREATE INDEX xm_fetch_error_at_idx ON xm_fetch_error (at);
 `}}

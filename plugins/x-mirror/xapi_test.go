@@ -307,6 +307,10 @@ func TestDetailFallsBackToXAPI(t *testing.T) {
 	if _, err := p.FetchForDetail(ctx, "1003", time.Now()); errorClass(err) != "upstream_5xx" {
 		t.Fatalf("both failed = %v", err)
 	}
+	// 聞いた回数とエラーは、取得先ごとに分けて記録する (#138)。
+	if got := recorded(t, s); got != "fxtwitter 4/4, xapi 5/2" {
+		t.Fatalf("records = %q", got)
+	}
 }
 
 func TestPrimaryXAPIPollsWithoutBorrowing(t *testing.T) {

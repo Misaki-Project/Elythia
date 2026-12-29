@@ -12,6 +12,7 @@ import AdminPage from './AdminPage.vue';
 import AdminAccountPage from './AdminAccountPage.vue';
 import AdminAccountsPage from './AdminAccountsPage.vue';
 import AdminPendingPage from './AdminPendingPage.vue';
+import AdminFetchPage from './AdminFetchPage.vue';
 import AdminUserHistoryPage from './AdminUserHistoryPage.vue';
 import AdminUserSubscriptionsPage from './AdminUserSubscriptionsPage.vue';
 import UserSubscriptionsCard from './UserSubscriptionsCard.vue';
@@ -46,6 +47,7 @@ export default definePlugin({
 		{ path: '/account/:xUserId', component: AdminAccountPage, admin: true },
 		{ path: '/accounts', component: AdminAccountsPage, admin: true },
 		{ path: '/pending', component: AdminPendingPage, admin: true },
+		{ path: '/fetches', component: AdminFetchPage, admin: true },
 		{ path: '/user/:userId/subscriptions', component: AdminUserSubscriptionsPage, admin: true },
 		{ path: '/user/:userId/history', component: AdminUserHistoryPage, admin: true },
 	],

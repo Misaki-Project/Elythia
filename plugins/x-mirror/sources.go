@@ -72,8 +72,19 @@ func (p *poller) borrowGate(reason string, denied error) func(context.Context) e
 // 設定があり、休んでおらず、今月の上限に達していないときだけ使う。
 // 両方とも失敗したら FxTwitter の失敗を返す (429 は呼び出し側が報告する)。
 // FxTwitter の 429 の後に X API で取れたときは、ここで 429 を報告する。
-func viaSources[T any](ctx context.Context, p *poller, gate func(context.Context) error, call func(source) (T, error)) (T, error) {
+//
+// 取得先に聞くたびに、結果を op と一緒に記録する (#138)。
+func viaSources[T any](ctx context.Context, p *poller, op fetchOp, gate func(context.Context) error, read func(source) (T, error)) (T, error) {
 	var zero T
+	call := func(s source) (T, error) {
+		name := sourceFxTwitter
+		if _, ok := s.(*xapiClient); ok {
+			name = sourceXAPI
+		}
+		got, err := read(s)
+		p.record(ctx, name, op, err)
+		return got, err
+	}
 	xTried := false
 	if p.cfg.XAPI.Mode == "primary" && p.xReady(ctx) {
 		got, err := call(p.x)
@@ -122,7 +133,7 @@ type triple[A, B, C any] struct {
 }
 
 func (p *poller) sourceFeed(ctx context.Context, handle string) ([]string, error) {
-	return viaSources(ctx, p, p.pausedGate, func(s source) ([]string, error) { return s.Feed(ctx, handle) })
+	return viaSources(ctx, p, fetchOp{"feed", handle}, p.pausedGate, func(s source) ([]string, error) { return s.Feed(ctx, handle) })
 }
 
 // sourceFeedStatus reads a post found in a feed. X API のフィードで読んだ
@@ -133,7 +144,7 @@ func (p *poller) sourceFeedStatus(ctx context.Context, id string) (post, *post, 
 			return got, quote, repostID, nil
 		}
 	}
-	r, err := viaSources(ctx, p, p.borrowGate("poll", errBudgetExceeded), func(s source) (triple[post, *post, string], error) {
+	r, err := viaSources(ctx, p, fetchOp{"post", id}, p.borrowGate("poll", errBudgetExceeded), func(s source) (triple[post, *post, string], error) {
 		a, b, c, err := s.FeedStatus(ctx, id)
 		return triple[post, *post, string]{a, b, c}, err
 	})
@@ -141,7 +152,7 @@ func (p *poller) sourceFeedStatus(ctx context.Context, id string) (post, *post, 
 }
 
 func (p *poller) sourceStatus(ctx context.Context, id string) (post, *post, error) {
-	r, err := viaSources(ctx, p, p.borrowGate("interactive", errFetchUnavailable), func(s source) (pair[post, *post], error) {
+	r, err := viaSources(ctx, p, fetchOp{"post", id}, p.borrowGate("interactive", errFetchUnavailable), func(s source) (pair[post, *post], error) {
 		a, b, err := s.Status(ctx, id)
 		return pair[post, *post]{a, b}, err
 	})
@@ -149,7 +160,7 @@ func (p *poller) sourceStatus(ctx context.Context, id string) (post, *post, erro
 }
 
 func (p *poller) sourceConversation(ctx context.Context, id string) ([]post, []post, error) {
-	r, err := viaSources(ctx, p, p.pausedGate, func(s source) (pair[[]post, []post], error) {
+	r, err := viaSources(ctx, p, fetchOp{"replies", id}, p.pausedGate, func(s source) (pair[[]post, []post], error) {
 		a, b, err := s.Conversation(ctx, id)
 		return pair[[]post, []post]{a, b}, err
 	})
@@ -157,15 +168,15 @@ func (p *poller) sourceConversation(ctx context.Context, id string) ([]post, []p
 }
 
 func (p *poller) sourceProfile(ctx context.Context, handle string) (profile, error) {
-	return viaSources(ctx, p, p.pausedGate, func(s source) (profile, error) { return s.Profile(ctx, handle) })
+	return viaSources(ctx, p, fetchOp{"profile", handle}, p.pausedGate, func(s source) (profile, error) { return s.Profile(ctx, handle) })
 }
 
 func (p *poller) sourceProfileByID(ctx context.Context, xUserID string) (profile, error) {
-	return viaSources(ctx, p, p.pausedGate, func(s source) (profile, error) { return s.ProfileByID(ctx, xUserID) })
+	return viaSources(ctx, p, fetchOp{"profile", xUserID}, p.pausedGate, func(s source) (profile, error) { return s.ProfileByID(ctx, xUserID) })
 }
 
 func (p *poller) sourceProfileFeed(ctx context.Context, xUserID string, feed profileFeed) ([]post, []post, error) {
-	r, err := viaSources(ctx, p, p.pausedGate, func(s source) (pair[[]post, []post], error) {
+	r, err := viaSources(ctx, p, fetchOp{"timeline", xUserID}, p.pausedGate, func(s source) (pair[[]post, []post], error) {
 		a, b, err := s.ProfileFeed(ctx, xUserID, feed)
 		return pair[[]post, []post]{a, b}, err
 	})

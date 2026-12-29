@@ -246,6 +246,8 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/admin/user/subscriptions", srv.adminUserSubscriptions)
 	r.POST("/admin/user/subscription-log", srv.adminUserSubscriptionLog)
 	r.POST("/admin/fetch-status", srv.adminFetchStatus)
+	r.POST("/admin/fetch-counts", srv.adminFetchCounts)
+	r.POST("/admin/fetch-errors", srv.adminFetchErrors)
 	r.POST("/admin/review", srv.adminReview)
 	r.POST("/admin/posts/visibility", srv.adminPostVisibility)
 	r.POST("/admin/blocks", srv.adminBlocks)
