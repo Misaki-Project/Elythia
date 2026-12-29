@@ -66,14 +66,14 @@ describe('MkReactionsViewer with a reaction target', () => {
 		expect(misskeyApi).not.toHaveBeenCalled();
 	});
 
-	test('pressing my own reaction withdraws it through the target', async () => {
+	test('pressing my own reaction withdraws it through the target without asking', async () => {
 		const r = viewer('🎉');
 		await waitFor(() => expect(r.container.querySelectorAll('[data-testid="note-reaction"]').length).toBe(2));
 		const mine = Array.from(r.container.querySelectorAll<HTMLElement>('[data-testid="note-reaction"]')).find(b => /reacted/.test(b.className));
 		if (mine == null) throw new Error('my reaction chip is missing');
 		await fireEvent.click(mine);
 		await waitFor(() => expect(target.delete).toHaveBeenCalledTimes(1));
-		expect(confirm).toHaveBeenCalledTimes(1);
+		expect(confirm).not.toHaveBeenCalled();
 		expect(target.create).not.toHaveBeenCalled();
 		expect(misskeyApi).not.toHaveBeenCalled();
 	});
@@ -88,6 +88,7 @@ describe('MkReactionsViewer with a reaction target', () => {
 		expect(target.delete).toHaveBeenCalledTimes(1);
 		expect(target.delete.mock.invocationCallOrder[0]).toBeLessThan(target.create.mock.invocationCallOrder[0]);
 		expect(target.create).toHaveBeenCalledWith('👍');
+		expect(confirm).toHaveBeenCalledTimes(1);
 		expect(misskeyApi).not.toHaveBeenCalled();
 	});
 });
