@@ -26,6 +26,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 	registerPublishedMediaRoutes(ctx, r, s, cfg)
 	registerVideoStreamRoutes(ctx, r, s, cfg)
 	registerLendRoutes(r, s, cfg)
+	registerProtectionRoute(r, s, cfg)
 	registerTranslateRoute(ctx, r, s)
 
 	requireUser := func(req plugin.Request) error {
@@ -122,6 +123,9 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 				nextPoll := now.Add(2 * time.Second)
 				entry.NextPollAt = &nextPoll
 			}
+			if entry, err = s.hideProtected(req.Context(), req, entry); err != nil {
+				return nil, err
+			}
 			return publicEntryForMode(entry, body.NoteID, cfg.VideoPlaybackMode), nil
 		}
 		won, err := s.AcquireFetchWithBudget(req.Context(), body.PostID, req.UserID(), budget, now)
@@ -142,6 +146,9 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 			if entry.State == "pending" {
 				nextPoll := now.Add(2 * time.Second)
 				entry.NextPollAt = &nextPoll
+			}
+			if entry, err = s.hideProtected(req.Context(), req, entry); err != nil {
+				return nil, err
 			}
 			return publicEntryForMode(entry, body.NoteID, cfg.VideoPlaybackMode), nil
 		}
@@ -164,7 +171,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 		}
 		noteID := req.Query("noteId")
 		postID := req.Param("postId")
-		if noteID == "" || verifyVisibleNote(req.Context(), ctx.API(), req.UserID(), noteID, postID) != nil {
+		if noteID == "" || verifyVisibleCard(req.Context(), req, ctx.API(), s, noteID, postID, mediaPart(req.Param("kind"))) != nil {
 			return nil, plugin.ErrNotFound("media unavailable")
 		}
 		now := time.Now().UTC()
@@ -178,7 +185,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 		if err != nil {
 			return nil, plugin.NewCodedStatusError(http.StatusServiceUnavailable, "media request capacity is busy; retry shortly", "MEDIA_BUSY")
 		}
-		if waitCtx.Err() != nil || !checkedPreviewAllowed(req) || verifyVisibleNote(waitCtx, ctx.API(), req.UserID(), noteID, postID) != nil {
+		if waitCtx.Err() != nil || !checkedPreviewAllowed(req) || verifyVisibleCard(waitCtx, req, ctx.API(), s, noteID, postID, mediaPart(req.Param("kind"))) != nil {
 			releaseUser()
 			return nil, plugin.ErrNotFound("media unavailable")
 		}
@@ -205,7 +212,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 			releaseUser()
 			return nil, mediaUnavailable(ctx.Logger(), req.Param("postId"), req.Param("kind"), err)
 		}
-		if req.Context().Err() != nil || !checkedPreviewAllowed(req) || verifyVisibleNote(req.Context(), ctx.API(), req.UserID(), noteID, postID) != nil {
+		if req.Context().Err() != nil || !checkedPreviewAllowed(req) || verifyVisibleCard(req.Context(), req, ctx.API(), s, noteID, postID, mediaPart(req.Param("kind"))) != nil {
 			releaseMedia()
 			releaseUser()
 			return nil, plugin.ErrNotFound("media unavailable")
@@ -246,7 +253,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 		if body.Target == "" {
 			body.Target = "main"
 		}
-		if err := verifyVisibleNote(req.Context(), ctx.API(), req.UserID(), body.NoteID, body.PostID); err != nil {
+		if err := verifyVisibleCard(req.Context(), req, ctx.API(), s, body.NoteID, body.PostID, cardPart(body.Target)); err != nil {
 			return nil, plugin.ErrNotFound("embed unavailable")
 		}
 		target, err := s.ResolveEmbedTarget(req.Context(), body.PostID, body.Token, body.Target, time.Now().UTC())

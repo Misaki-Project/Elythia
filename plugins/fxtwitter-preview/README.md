@@ -41,9 +41,15 @@ post ごとの再取得間隔は既定 60 分です。これは lease/refetch �
 
 成功した公開 payload は、一時的な network/read/timeout/429/5xx 失敗後にだけ `state: stale` として再利用できます。非一時的な unavailable/schema/disabled 等の完了は `last_success_payload` と時刻を破棄し、その後の network 失敗でも復活させません。新しい authoritative success は公開 cache を再設定できます。media/embed capability も失敗時に無効化します。
 
-`CacheEntry.unavailableReason` は `deleted`, `suspended`, `private`, `blocked`, `unavailable`, `unknown`, `fetch_failed` のいずれかです。既知の理由は、bounded JSON の documented `status.type: tombstone`, `provider: twitter`, `reason` からだけ保持します。HTTP 404/410 は deletion、401/403 は private/suspended の証拠にしません。欠落・未知理由・不正 schema は `unknown`、一時的取得失敗は `fetch_failed` です。terms-withheld detector はありません。内部 error text と upstream message は公開しません。
+`CacheEntry.unavailableReason` は `deleted`, `suspended`, `private`, `blocked`, `unavailable`, `unknown`, `fetch_failed`, `protected` (鍵アカウント。下の「鍵アカウント」) のいずれかです。既知の理由は、bounded JSON の documented `status.type: tombstone`, `provider: twitter`, `reason` からだけ保持します。HTTP 404/410 は deletion、401/403 は private/suspended の証拠にしません。欠落・未知理由・不正 schema は `unknown`、一時的取得失敗は `fetch_failed` です。terms-withheld detector はありません。内部 error text と upstream message は公開しません。
 
 引用 tombstone は本文を公開せず `PublicPost.quoteUnavailableReason` に既知理由または `unknown` を保持します。定義の根拠は [FxEmbed の Get post API](https://docs.fxembed.com/api/twitter/operations/2statusid/) の tombstone schema です。
+
+## 鍵アカウント
+
+鍵アカウントになった人のポストは、カードでもモデレーター以外に出しません (#159)。ポストの作者が鍵アカウントなら、カードの代わりに「鍵アカウントのため表示していません」と出し (`unavailableReason: protected`)、引用先の作者だけなら引用先を隠します (`quoteUnavailableReason: protected`)。画像・動画・翻訳・公式の埋め込みの経路も同じ条件で断り、再生中の動画も次の部分から止まります。保存済みのカードは消さないので、公開に戻ると元に戻ります。
+
+鍵アカウントかどうかは、`lendBorrowers` に書いたプラグイン (x-mirror) が `/internal/protected-accounts` で知らせてきたものだけを使います。知らせるプラグインが無ければ、何も隠しません (取り直したときに X が非公開と答えれば、これまでどおりカードは出なくなります)。`/media/prepare` で出した画像の URL は、隠した後も期限 (10分) までは開けます。
 
 ## 他のプラグインへの取得枠の貸し出し
 

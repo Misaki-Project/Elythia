@@ -156,7 +156,7 @@ export type AuditSnapshot = {
 	observedAt: string;
 };
 
-export type UnavailableReason = 'deleted' | 'suspended' | 'private' | 'blocked' | 'unavailable' | 'unknown' | 'fetch_failed';
+export type UnavailableReason = 'deleted' | 'suspended' | 'private' | 'blocked' | 'unavailable' | 'unknown' | 'fetch_failed' | 'protected';
 
 export function unavailableMessage(reason?: UnavailableReason): string {
 	switch (reason) {
@@ -165,6 +165,8 @@ export function unavailableMessage(reason?: UnavailableReason): string {
 		case 'private': return 'この投稿は非公開です。';
 		case 'blocked': return 'この投稿へのアクセスはブロックされています。';
 		case 'unavailable': return 'この投稿は利用できません。';
+		// 鍵アカウントになった人のポストは、モデレーター以外に出さない (#159)。
+		case 'protected': return '鍵アカウントのため表示していません。';
 		case 'fetch_failed': return '投稿の取得に失敗しました。';
 		default: return '投稿の状態を確認できませんでした。';
 	}

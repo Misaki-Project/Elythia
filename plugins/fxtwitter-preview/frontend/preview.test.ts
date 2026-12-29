@@ -489,7 +489,7 @@ test('timeline plays video after an explicit play action like the note detail', 
 	expect(view.container.querySelector('iframe')).toBeNull();
 });
 
-test.each(['deleted', 'suspended', 'private', 'blocked', 'unavailable', 'unknown', 'fetch_failed'])('backend unavailable reason %s survives normalization without public audit fallback', async reason => {
+test.each(['deleted', 'suspended', 'private', 'blocked', 'unavailable', 'unknown', 'fetch_failed', 'protected'])('backend unavailable reason %s survives normalization without public audit fallback', async reason => {
 	api.mockResolvedValue({ state: 'unavailable', unavailableReason: reason, body: 'private audit text', post: data().post });
 	const response = await loadPreview(input, context, new AbortController().signal);
 	expect(response).toEqual({ state: 'unavailable', unavailableReason: reason });
@@ -497,7 +497,7 @@ test.each(['deleted', 'suspended', 'private', 'blocked', 'unavailable', 'unknown
 	expect(view.container.textContent).not.toContain('private audit text');
 	expect(view.container.querySelector('[data-fx-unavailable-reason]')?.getAttribute('data-fx-unavailable-reason')).toBe(reason);
 });
-test.each(['deleted', 'unknown'])('quoted unavailable %s stays separate from the outer post', async reason => {
+test.each(['deleted', 'unknown', 'protected'])('quoted unavailable %s stays separate from the outer post', async reason => {
 	const response = data(); Object.assign(response.post, { quoteUnavailableReason: reason });
 	api.mockResolvedValueOnce(response);
 	const normalized = await loadPreview(input, context, new AbortController().signal);

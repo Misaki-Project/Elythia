@@ -50,7 +50,7 @@ func registerPublishedMediaRoutes(ctx plugin.Context, r plugin.Router, s *store,
 		if !allowed {
 			return nil, plugin.NewCodedStatusError(http.StatusForbidden, "Fx preview is not permitted", "PREVIEW_FORBIDDEN")
 		}
-		if verifyVisibleNote(req.Context(), ctx.API(), req.UserID(), body.NoteID, body.PostID) != nil {
+		if verifyVisibleCard(req.Context(), req, ctx.API(), s, body.NoteID, body.PostID, mediaPart(body.Kind)) != nil {
 			return nil, plugin.ErrNotFound("media unavailable")
 		}
 
@@ -81,7 +81,7 @@ func registerPublishedMediaRoutes(ctx plugin.Context, r plugin.Router, s *store,
 			return nil, plugin.NewCodedStatusError(http.StatusServiceUnavailable, "media request capacity is busy; retry shortly", "MEDIA_BUSY")
 		}
 		defer releaseUser()
-		if waitCtx.Err() != nil || !checkedPreviewAllowed(req) || verifyVisibleNote(waitCtx, ctx.API(), req.UserID(), body.NoteID, body.PostID) != nil {
+		if waitCtx.Err() != nil || !checkedPreviewAllowed(req) || verifyVisibleCard(waitCtx, req, ctx.API(), s, body.NoteID, body.PostID, mediaPart(body.Kind)) != nil {
 			return nil, plugin.ErrNotFound("media unavailable")
 		}
 		currentEntry, currentURL, currentFetchedAt, err := resolvePublishedStaticSource(waitCtx, s, body, time.Now().UTC())
@@ -95,7 +95,7 @@ func registerPublishedMediaRoutes(ctx plugin.Context, r plugin.Router, s *store,
 			return nil, mediaUnavailable(ctx.Logger(), body.PostID, body.Kind, err)
 		}
 		defer releaseMedia()
-		if req.Context().Err() != nil || !checkedPreviewAllowed(req) || verifyVisibleNote(req.Context(), ctx.API(), req.UserID(), body.NoteID, body.PostID) != nil {
+		if req.Context().Err() != nil || !checkedPreviewAllowed(req) || verifyVisibleCard(req.Context(), req, ctx.API(), s, body.NoteID, body.PostID, mediaPart(body.Kind)) != nil {
 			return nil, plugin.ErrNotFound("media unavailable")
 		}
 		finalEntry, finalURL, finalFetchedAt, err := resolvePublishedStaticSource(req.Context(), s, body, time.Now().UTC())
