@@ -91,14 +91,7 @@ func (s *store) Block(ctx context.Context, xUserID, handle, reason, actor string
 		// visible で入り直し、隠したことが失われる(SavePost は state を変えない)。
 		for _, q := range []string{
 			`DELETE FROM xm_post WHERE owner_id = $1 AND NOT (state = 'hidden' AND hidden_reason = 'moderator')`,
-			`UPDATE xm_post SET payload = jsonb_build_object(
-				'id', post_id,
-				'url', payload->'url',
-				'createdAt', payload->'createdAt',
-				'author', jsonb_build_object('id', COALESCE(payload->'author'->'id', '""'::jsonb), 'name', '', 'screenName', payload->'author'->'screenName'),
-				'text', '', 'photos', '[]'::jsonb, 'hasVideo', false, 'sensitive', false,
-				'counts', jsonb_build_object('likes', 0, 'reposts', 0, 'replies', 0, 'quotes', 0)
-			), content_purged = true WHERE owner_id = $1 AND state = 'hidden' AND hidden_reason = 'moderator'`,
+			`UPDATE xm_post SET ` + purgeContentSQL + ` WHERE owner_id = $1 AND state = 'hidden' AND hidden_reason = 'moderator'`,
 			// この人のリポストの記録も消す (この人のポストへの他人のリポストは、
 			// ポストを消したときに一緒に消える)。
 			`DELETE FROM xm_repost WHERE reposter_id = $1`,
@@ -370,3 +363,13 @@ func (srv *server) adminUnblock(req plugin.Request) (any, error) {
 	srv.modlog(req, "unblockAccount", target, "", map[string]any{"xUserId": xUserID})
 	return nil, nil
 }
+
+// purgeContentSQL empties a post (本文・画像・アイコン・作者名) and keeps its row.
+const purgeContentSQL = `payload = jsonb_build_object(
+	'id', post_id,
+	'url', payload->'url',
+	'createdAt', payload->'createdAt',
+	'author', jsonb_build_object('id', COALESCE(payload->'author'->'id', '""'::jsonb), 'name', '', 'screenName', payload->'author'->'screenName'),
+	'text', '', 'photos', '[]'::jsonb, 'hasVideo', false, 'sensitive', false,
+	'counts', jsonb_build_object('likes', 0, 'reposts', 0, 'replies', 0, 'quotes', 0)
+), content_purged = true`

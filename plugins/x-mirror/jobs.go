@@ -27,6 +27,11 @@ func jobs(ctx plugin.Context, j plugin.Jobs) error {
 		return s.ExpireFetchRecords(jobCtx, time.Now())
 	})
 	j.Schedule("23 * * * *", "fetch-retention", nil)
+	// Xで消えたポストを見つけて隠し、期限が来たら中身を消す (#74)。
+	j.Handle("deletion-check", func(jobCtx context.Context, _ json.RawMessage) error {
+		return p.CheckDeletions(jobCtx, time.Now())
+	})
+	j.Schedule("*/5 * * * *", "deletion-check", nil)
 	// 毎分見に行くが、実際に取得するのは段の間隔が来たアカウントだけ。
 	j.Schedule("* * * * *", "poll", nil)
 	return nil

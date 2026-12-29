@@ -356,4 +356,13 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 		detail text NOT NULL
 	);
 	CREATE INDEX xm_fetch_error_at_idx ON xm_fetch_error (at);
+`}, {Version: 16, SQL: `
+	-- Xで消えたポストを見つけるための確認 (#74)。next_check_at に確かめ、続けて
+	-- 見つからなかった回数を check_misses に数える。今までのポストは、一度に
+	-- 確かめに行かないよう1週間に散らす。
+	ALTER TABLE xm_post ADD COLUMN next_check_at timestamptz;
+	ALTER TABLE xm_post ADD COLUMN check_misses integer NOT NULL DEFAULT 0;
+	UPDATE xm_post SET next_check_at = now() + random() * interval '7 days';
+	CREATE INDEX xm_post_check_idx ON xm_post (next_check_at) WHERE state = 'visible' AND NOT content_purged;
+	CREATE INDEX xm_post_deleted_idx ON xm_post (deleted_at) WHERE state = 'deleted' AND NOT content_purged;
 `}}

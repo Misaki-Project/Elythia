@@ -201,7 +201,7 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 	}
 	// items は一覧の順 (新しい順) に、リポストの時刻を見積もるための手掛かりを持つ。
 	items := make([]listItem, len(ids))
-	var ownStored []string
+	var ownStored, seen []string
 	fetched := 0
 	stopReason := error(nil)
 	var fromFeed []fetchedStatus
@@ -216,6 +216,7 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 				item.repostID, item.exact = h.RepostID, &at
 			}
 			items[i] = item
+			seen = append(seen, h.PostID)
 			// 本人のポストが、ほかの購読先のリポストなどで先に (タイムラインの外として)
 			// 保存されていたら、本人の一覧に出てきたのでタイムラインに入れる。
 			if !item.repost {
@@ -302,6 +303,10 @@ func (p *poller) pollAccount(ctx context.Context, account dueAccount, now time.T
 		items[f.index] = item
 	}
 	if err := p.store.MarkInTimeline(ctx, account.XUserID, ownStored); err != nil {
+		return err
+	}
+	// 一覧に載っているポストは、Xにある。1件ずつ確かめに行かずに済ませる (#74)。
+	if err := p.store.MarkAlive(ctx, seen, now); err != nil {
 		return err
 	}
 	if err := p.recordReposts(ctx, account.XUserID, items, now); err != nil {

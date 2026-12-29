@@ -28,6 +28,9 @@ type config struct {
 	PollAccountsPerRun   int
 	NewPostsPerPoll      int
 	Lender               string
+	// DeletedRetention is how long the content of a post deleted on X is kept for
+	// moderators (#74)。0 なら、削除と分かった後の最初のジョブで消す。
+	DeletedRetention time.Duration
 	// Media are the hosts of X's images and videos (設定ファイルの mediaImageHost /
 	// mediaVideoHost)。ここに無いホストの画像と動画は、保存も中継もしない。
 	Media xmedia.Hosts
@@ -60,6 +63,7 @@ type rawConfig struct {
 	MediaMaxBytes         int    `json:"mediaMaxBytes"`
 	PollAccountsPerRun    int    `json:"pollAccountsPerRun"`
 	NewPostsPerPoll       int    `json:"newPostsPerPoll"`
+	DeletedRetentionDays  int    `json:"deletedRetentionDays"`
 	MediaProxy            string `json:"mediaProxy"`
 	MediaImageHost        string `json:"mediaImageHost"`
 	MediaVideoHost        string `json:"mediaVideoHost"`
@@ -87,6 +91,7 @@ func loadConfig(ctx plugin.Context) (config, error) {
 		MediaMaxBytes:         10 << 20,
 		PollAccountsPerRun:    5,
 		NewPostsPerPoll:       10,
+		DeletedRetentionDays:  7,
 		XAPIMode:              "fallback",
 		XAPIMonthlyReads:      10000,
 	}
@@ -108,6 +113,7 @@ func loadConfig(ctx plugin.Context) (config, error) {
 		{"mediaMaxBytes", raw.MediaMaxBytes, 1024, 50 << 20},
 		{"pollAccountsPerRun", raw.PollAccountsPerRun, 1, 100},
 		{"newPostsPerPoll", raw.NewPostsPerPoll, 1, 50},
+		{"deletedRetentionDays", raw.DeletedRetentionDays, 0, 365},
 		{"xApiMonthlyReads", raw.XAPIMonthlyReads, 1, 10_000_000},
 	}
 	for _, c := range checks {
@@ -143,6 +149,7 @@ func loadConfig(ctx plugin.Context) (config, error) {
 		MediaMaxBytes:        raw.MediaMaxBytes,
 		PollAccountsPerRun:   raw.PollAccountsPerRun,
 		NewPostsPerPoll:      raw.NewPostsPerPoll,
+		DeletedRetention:     time.Duration(raw.DeletedRetentionDays) * 24 * time.Hour,
 		Lender:               lenderPlugin,
 		Media:                hosts,
 		MediaProxy:           proxy,

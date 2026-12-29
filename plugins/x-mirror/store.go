@@ -507,8 +507,8 @@ func (s *store) SavePost(ctx context.Context, ownerID string, p post, inTimeline
 	}
 	authorHandle := normalizedScreenName(p.Author.ScreenName)
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO xm_post (post_id, owner_id, payload, posted_at, fetched_at, reply_to_post_id, quote_post_id, in_timeline, state, hidden_at, hidden_reason)
-		SELECT $1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8,
+		INSERT INTO xm_post (post_id, owner_id, payload, posted_at, fetched_at, reply_to_post_id, quote_post_id, in_timeline, next_check_at, state, hidden_at, hidden_reason)
+		SELECT $1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $12,
 			-- 鍵アカウントと分かっている人の新しいポストは、隠して入れる (#158)。
 			CASE WHEN pr.protected THEN 'hidden' ELSE 'visible' END,
 			CASE WHEN pr.protected THEN $5::timestamptz END,
@@ -530,8 +530,16 @@ func (s *store) SavePost(ctx context.Context, ownerID string, p post, inTimeline
 				ELSE EXCLUDED.payload END,
 			fetched_at = EXCLUDED.fetched_at,
 			in_timeline = xm_post.in_timeline OR EXCLUDED.in_timeline,
-			content_purged = false
-	`, p.ID, ownerID, payload, p.CreatedAt.UTC(), now.UTC(), p.ReplyToID, p.QuoteID, inTimeline, p.Author.ID, authorHandle, p.NoteUnknown)
+			content_purged = false,
+			-- 取れたので、Xにある (#74)。削除されたとみなしていたものは、新しく入れるときと
+			-- 同じ状態に戻す。モデレーターなどが隠したものは、隠したままにする。
+			next_check_at = EXCLUDED.next_check_at,
+			check_misses = 0,
+			deleted_at = NULL,
+			state = CASE WHEN xm_post.state = 'deleted' THEN EXCLUDED.state ELSE xm_post.state END,
+			hidden_at = CASE WHEN xm_post.state = 'deleted' THEN EXCLUDED.hidden_at ELSE xm_post.hidden_at END,
+			hidden_reason = CASE WHEN xm_post.state = 'deleted' THEN EXCLUDED.hidden_reason ELSE xm_post.hidden_reason END
+	`, p.ID, ownerID, payload, p.CreatedAt.UTC(), now.UTC(), p.ReplyToID, p.QuoteID, inTimeline, p.Author.ID, authorHandle, p.NoteUnknown, now.Add(checkInterval(p.CreatedAt, now)).UTC())
 	if err != nil {
 		return err
 	}
