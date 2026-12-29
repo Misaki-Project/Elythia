@@ -1278,7 +1278,8 @@ await host.canRevealSensitiveMedia(isSensitive);   // 表示してよいか (確
 
 メニュー、リアクションのピッカー、リアクションの表示は、本体のノートと同じものを
 `@/plugin-api.js`から使う。プラグインの中で吹き出しを自作しない (開いているかを
-部品ごとに持つと、別の場所のメニューと同時に開いてしまう)。
+部品ごとに持つと、別の場所のメニューと同時に開いてしまう)。リアクションを1つだけ描くときは
+`MkReactionIcon` (`reaction`) を使う (文字列のまま出すと、カスタム絵文字が`:name@.:`と見える)。
 
 ```ts
 import { MkReactionsViewer, popupMenu, provideReactionTarget, showReactionPicker } from '@/plugin-api.js';
@@ -1297,8 +1298,7 @@ provideReactionTarget({ create: async reaction => {}, delete: async () => {}, us
 
 `MkReactionsViewer`には、ノートと同じく`noteId` (対象のID)、`reactions`、`reactionEmojis`、
 `myReaction`を渡す。ローカルのカスタム絵文字は、本体のリアクションと同じく`:name@.:`の形で
-渡すと絵文字の画像で出る。リアクションを1つだけ描くときは`MkReactionIcon` (`reaction`) を使う
-(文字列のまま出すと、カスタム絵文字が`:name@.:`と見える)。
+渡すと絵文字の画像で出る。
 
 本体の投稿フォームは`openPostForm({ initialText })`で開く (#93)。フォームを閉じると、
 開いているあいだに投稿したノート (`PostedNote`: `id` / `text` / `visibility` / `localOnly`)
