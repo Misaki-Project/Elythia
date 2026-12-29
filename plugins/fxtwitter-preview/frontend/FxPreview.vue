@@ -103,7 +103,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 		:reactions="localReactions.counts"
 		:reactionEmojis="{}"
 		:myReaction="localReactions.mine ?? null"
-	/>
+		:maxNumber="16"
+	>
+		<!-- 本体のタイムラインと同じ数まで出し、残りは x-mirror の詳細で見せる。 -->
+		<template #more>
+			<MkA v-if="postTo != null" :to="postTo" :class="$style.reactionOmitted" data-fx-more-reactions @click.stop>もっと！</MkA>
+		</template>
+	</MkReactionsViewer>
 	<footer :class="$style.footer">
 		<span aria-label="返信"><i class="ti ti-arrow-back-up"></i> {{ formatCount(data.post.replies) }}</span>
 		<span aria-label="リポストと引用"><i class="ti ti-repeat"></i> {{ formatCount(repostCount) }}</span>
@@ -753,6 +759,7 @@ onBeforeUnmount(() => { clearMedia(); });
 .menuButton { margin-left: auto; padding: 0 4px; color: inherit; }
 .reactButton + .menuButton { margin-left: 0; }
 .communityNote { margin: 0 14px 12px; }
+.reactionOmitted { display: inline-block; margin-left: 8px; opacity: .8; font-size: 95%; }
 .reactions { margin: 0 14px 8px; }
 .legacyFooter { display: none; }
 .more { display: block; width: max-content; margin: -8px 14px 12px; color: var(--MI_THEME-accent); text-decoration: none; }

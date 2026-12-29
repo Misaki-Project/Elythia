@@ -104,7 +104,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 				:reactions="reactions.counts"
 				:reactionEmojis="{}"
 				:myReaction="reactions.mine ?? null"
-			/>
+				:maxNumber="detailed ? undefined : 16"
+			>
+				<!-- 本体のタイムラインと同じ数まで出し、残りは詳細で見せる。 -->
+				<template #more>
+					<MkA :to="postPath(post.id)" :class="$style.reactionOmitted" data-testid="x-post-more-reactions">もっと！</MkA>
+				</template>
+			</MkReactionsViewer>
 
 			<footer v-if="!compact" :class="$style.footer">
 				<!--
@@ -746,6 +752,13 @@ async function copyLink(): Promise<void> {
 
 .quote {
 	margin-top: 8px;
+}
+
+.reactionOmitted {
+	display: inline-block;
+	margin-left: 8px;
+	opacity: .8;
+	font-size: 95%;
 }
 
 .reactions {

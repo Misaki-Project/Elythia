@@ -1,6 +1,7 @@
 package xmirror
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"hash/fnv"
 	"regexp"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -816,6 +818,35 @@ type localReactions struct {
 	Counts map[string]int `json:"counts"`
 	Mine   string         `json:"mine,omitempty"`
 	Quotes int            `json:"quotes"`
+
+	// order is the keys of Counts, 先に付いた順。
+	order []string
+}
+
+// MarshalJSON writes counts in order. 画面は数の多い順に並べ、同じ数のものは届いた
+// 順のままにするので、表示する種類を絞ったときに残るものがこれで決まる。map のまま
+// では絵文字の文字コードの順になってしまう。
+func (r localReactions) MarshalJSON() ([]byte, error) {
+	var counts bytes.Buffer
+	counts.WriteByte('{')
+	for i, reaction := range r.order {
+		if i > 0 {
+			counts.WriteByte(',')
+		}
+		key, err := json.Marshal(reaction)
+		if err != nil {
+			return nil, err
+		}
+		counts.Write(key)
+		counts.WriteByte(':')
+		counts.WriteString(strconv.Itoa(r.Counts[reaction]))
+	}
+	counts.WriteByte('}')
+	return json.Marshal(struct {
+		Counts json.RawMessage `json:"counts"`
+		Mine   string          `json:"mine,omitempty"`
+		Quotes int             `json:"quotes"`
+	}{counts.Bytes(), r.Mine, r.Quotes})
 }
 
 func (s *store) Reactions(ctx context.Context, userID string, ids []string) (map[string]*localReactions, error) {
@@ -829,6 +860,7 @@ func (s *store) Reactions(ctx context.Context, userID string, ids []string) (map
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT post_id, reaction, count(*), bool_or(user_id = $2)
 		FROM xm_reaction WHERE post_id = ANY($1) GROUP BY post_id, reaction
+		ORDER BY min(created_at), reaction
 	`, ids, userID)
 	if err != nil {
 		return nil, err
@@ -842,6 +874,7 @@ func (s *store) Reactions(ctx context.Context, userID string, ids []string) (map
 			return nil, err
 		}
 		out[id].Counts[reaction] = count
+		out[id].order = append(out[id].order, reaction)
 		if mine {
 			out[id].Mine = reaction
 		}
