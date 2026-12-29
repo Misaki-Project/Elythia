@@ -59,8 +59,8 @@ func TestNotes_AuthorSeesTheTargetsWithNames(t *testing.T) {
 	got, err := callNotes(t, handlers, plugintest.Request{UserID: "author", Body: `{"i":"token","noteIds":["n1","n2","plain"]}`})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]NoteTargets{
-		"n1": {Restricted: true, Mode: "include", Hosts: []TargetHost{{Host: "a.example", Name: strptr("Server A")}, {Host: "b.example"}}},
-		"n2": {Restricted: true, Mode: "exclude", Hosts: []TargetHost{{Host: "c.example"}}},
+		"n1": {Restricted: true, Own: true, Mode: "include", Hosts: []TargetHost{{Host: "a.example", Name: strptr("Server A")}, {Host: "b.example"}}},
+		"n2": {Restricted: true, Own: true, Mode: "exclude", Hosts: []TargetHost{{Host: "c.example"}}},
 	}, got, "a note without targets is left out; a blank name is no name")
 	assert.Equal(t, []string{"author", "author", "author"}, api.asUser, "names are read as the caller")
 }

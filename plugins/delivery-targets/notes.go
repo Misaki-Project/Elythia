@@ -5,11 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -43,10 +40,25 @@ type TargetHost struct {
 // 利用者と未ログインには、絞っていることだけを返す (ローカル限定と同じく、
 // 絞っていること自体は隠さない)。どのサーバーへ届けた・届けなかったかは、
 // 作者が外したサーバーを知らせることになるので出さない。
+//
+// 返信先・引用元から引き継いだ条件 (#161) は、作者本人の指定と分けて Inherited に
+// 入れる。他人の絞りの中身は、返信の作者にも返さず、引き継いでいることだけを返す。
 type NoteTargets struct {
-	Restricted bool         `json:"restricted"`
-	Mode       string       `json:"mode,omitempty"`
-	Hosts      []TargetHost `json:"hosts,omitempty"`
+	Restricted bool `json:"restricted"`
+	// Own tells that the caller wrote the note. 投稿フォームが、自分のノートへの
+	// 返信のときだけ中身を出すのに使う (モデレーターには他人の分も返るため)。
+	Own       bool              `json:"own,omitempty"`
+	Mode      string            `json:"mode,omitempty"`
+	Hosts     []TargetHost      `json:"hosts,omitempty"`
+	Inherited *InheritedTargets `json:"inherited,omitempty"`
+}
+
+// InheritedTargets is the condition copied from the replied and quoted notes.
+// Mode が空なら、中身を呼び出した人に見せられない。Mode があって Hosts が空の
+// include は、どのリモートのサーバーにも届かない。
+type InheritedTargets struct {
+	Mode  string       `json:"mode,omitempty"`
+	Hosts []TargetHost `json:"hosts,omitempty"`
 }
 
 type nameEntry struct {
@@ -140,27 +152,16 @@ func (h *notesHandler) handle(req plugin.Request) (any, error) {
 		return out, nil
 	}
 	ctx := req.Context()
-	rows, err := h.read(ctx, body.NoteIDs)
+	rows, err := readConditions(ctx, h.db, body.NoteIDs)
 	if err != nil {
 		return nil, err
 	}
 	userID := req.UserID()
 	moderator := req.IsModerator()
 	lookups := 0
-	for _, r := range rows {
-		author := userID != "" && r.userID == userID
-		// 見えないノートについては何も答えない。答えると、IDを知っていれば、見えない
-		// ノートがあることと絞っていることが分かってしまう。作者は自分のノートを
-		// 必ず見られるので確かめない。
-		if !author && !h.visible(ctx, userID, r.noteID) {
-			continue
-		}
-		if userID == "" || (!moderator && !author) {
-			out[r.noteID] = NoteTargets{Restricted: true}
-			continue
-		}
-		hosts := make([]TargetHost, 0, len(r.hosts))
-		for _, host := range r.hosts {
+	named := func(list []string) []TargetHost {
+		hosts := make([]TargetHost, 0, len(list))
+		for _, host := range list {
 			name, ok := h.names.get(host)
 			if !ok && lookups < maxNameLookups {
 				lookups++
@@ -174,7 +175,31 @@ func (h *notesHandler) handle(req plugin.Request) (any, error) {
 			}
 			hosts = append(hosts, TargetHost{Host: host, Name: name})
 		}
-		out[r.noteID] = NoteTargets{Restricted: true, Mode: r.mode, Hosts: hosts}
+		return hosts
+	}
+	for _, r := range rows {
+		author := userID != "" && r.userID == userID
+		// 見えないノートについては何も答えない。答えると、IDを知っていれば、見えない
+		// ノートがあることと絞っていることが分かってしまう。作者は自分のノートを
+		// 必ず見られるので確かめない。
+		if !author && !h.visible(ctx, userID, r.noteID) {
+			continue
+		}
+		if userID == "" || (!moderator && !author) {
+			out[r.noteID] = NoteTargets{Restricted: true}
+			continue
+		}
+		answer := NoteTargets{Restricted: true, Own: author}
+		if r.own != nil {
+			answer.Mode, answer.Hosts = string(r.own.Mode), named(r.own.Hosts)
+		}
+		if r.inherited != nil {
+			answer.Inherited = &InheritedTargets{}
+			if moderator || r.known {
+				answer.Inherited.Mode, answer.Inherited.Hosts = string(r.inherited.Mode), named(r.inherited.Hosts)
+			}
+		}
+		out[r.noteID] = answer
 	}
 	return out, nil
 }
@@ -189,36 +214,4 @@ func (h *notesHandler) visible(ctx context.Context, userID, noteID string) bool 
 	}
 	_, err := caller.Call(ctx, "notes/show", map[string]any{"noteId": noteID})
 	return err == nil
-}
-
-type noteRow struct {
-	noteID, userID, mode string
-	hosts                []string
-}
-
-func (h *notesHandler) read(ctx context.Context, ids []string) ([]noteRow, error) {
-	placeholders := make([]string, len(ids))
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		placeholders[i] = "$" + strconv.Itoa(i+1)
-		args[i] = id
-	}
-	rows, err := h.db.QueryContext(ctx, `SELECT note_id, user_id, mode, hosts FROM note_targets WHERE note_id IN (`+strings.Join(placeholders, ", ")+`) ORDER BY note_id`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close() //nolint:errcheck // 読み取りだけなので Close の失敗で結果は変わらない
-	var out []noteRow
-	for rows.Next() {
-		var r noteRow
-		var raw []byte
-		if err := rows.Scan(&r.noteID, &r.userID, &r.mode, &raw); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(raw, &r.hosts); err != nil {
-			return nil, fmt.Errorf("note %s: hosts: %w", r.noteID, err)
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }

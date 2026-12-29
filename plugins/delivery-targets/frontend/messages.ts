@@ -5,6 +5,10 @@
 
 import { lang } from '@@/js/config.js';
 
+type Source = 'reply' | 'quote' | 'both';
+const jaSource = (from: Source) => ({ reply: '返信先', quote: '引用元', both: '返信先と引用元' })[from];
+const enSource = (from: Source) => ({ reply: 'the replied note', quote: 'the quoted note', both: 'the replied and quoted notes' })[from];
+
 const ja = {
 	title: '配送先のサーバー',
 	include: '指定したサーバーにだけ配送',
@@ -26,6 +30,11 @@ const ja = {
 	summary: (include: boolean, servers: number, followers: number | null) => `${include ? '指定したサーバーにだけ配送' : '指定したサーバーには配送しない'}: ${servers}サーバー${followers == null || followers === 0 ? '' : `・${followers}人のフォロワー`}`,
 	footerAll: 'すべてのサーバーで連合できます。',
 	footer: (include: boolean, servers: number, followers: number | null) => `${servers}サーバー${followers == null || followers === 0 ? '' : ` ・ ${followers}人のフォロワー`}のみ\n今回の投稿において${include ? '連合されます。' : '連合されなくなります。'}`,
+	nowhere: 'どのサーバーとも連合されません。',
+	inherits: (from: Source) => `${jaSource(from)}の配送制限を引き継ぎます`,
+	inheritsDetail: (from: Source, detail: string) => `${jaSource(from)}の配送制限を引き継ぎます: ${detail}`,
+	inheritsToo: (from: Source) => `${jaSource(from)}の配送制限も加わります。`,
+	badgeInherited: '返信先や引用元の配送制限を引き継いでいます',
 	badge: '配送先を制限しています',
 	badgeInclude: '指定したサーバーにだけ配送',
 	badgeExclude: '指定したサーバーには配送しない',
@@ -67,6 +76,11 @@ const en: typeof ja = {
 	summary: (include: boolean, servers: number, followers: number | null) => `${include ? 'Only to' : 'Not to'} ${servers} ${servers === 1 ? 'server' : 'servers'}${followers == null || followers === 0 ? '' : ` (${followers} ${followers === 1 ? 'follower' : 'followers'})`}`,
 	footerAll: 'The note can federate with every server.',
 	footer: (include: boolean, servers: number, followers: number | null) => `Only ${servers} ${servers === 1 ? 'server' : 'servers'}${followers == null || followers === 0 ? '' : ` (${followers} ${followers === 1 ? 'follower' : 'followers'})`}\n${include ? 'will receive this note.' : 'will not receive this note.'}`,
+	nowhere: 'The note will not federate with any server.',
+	inherits: (from: Source) => `Inherits the delivery limit of ${enSource(from)}`,
+	inheritsDetail: (from: Source, detail: string) => `Inherits the delivery limit of ${enSource(from)}: ${detail}`,
+	inheritsToo: (from: Source) => `The delivery limit of ${enSource(from)} also applies.`,
+	badgeInherited: 'Inherits the delivery limit of the replied or quoted note',
 	badge: 'Delivery to servers is limited',
 	badgeInclude: 'Delivered only to these servers',
 	badgeExclude: 'Not delivered to these servers',
