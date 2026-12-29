@@ -740,7 +740,7 @@ test('a YouTube video opens the host player only when pressed', async () => {
 // ノートの権限の確かめと取得の手順は使わず、渡された関数で読み、本体のビューアで開く。
 test('a video with its own source reads the poster and the video from it', async () => {
 	const poster = vi.fn(async (_signal: AbortSignal) => new Blob(['png'], { type: 'image/png' }));
-	const video = vi.fn(async (_signal: AbortSignal) => new Blob(['mp4'], { type: 'video/mp4' }));
+	const video = vi.fn(async (_signal: AbortSignal) => '/api/plugin/x-mirror/video/range?postId=1001&index=0');
 	const openViewer = vi.fn(async (_item: unknown) => {});
 	const noNote: PreviewContext = { ...context, source: null };
 	const props = { video: { provider: 'x' as const, durationMs: 12_300 }, source: { poster, video, openViewer }, index: 0, cachePostId: '1001', contentPostId: '1001', target: 'main' as const, context: noNote, revealed: true };
@@ -749,7 +749,7 @@ test('a video with its own source reads the poster and the video from it', async
 	expect(view.container.querySelector('[data-fx-video-duration]')?.textContent).toBe('0:12');
 	await fireEvent.click(must(view.container.querySelector<HTMLButtonElement>('[data-fx-video-play]')));
 	await waitFor(() => expect(openViewer).toHaveBeenCalledTimes(1));
-	expect(openViewer.mock.calls[0][0]).toMatchObject({ id: '1001:video:0', type: 'video', filename: 'x-1001-1.mp4' });
+	expect(openViewer.mock.calls[0][0]).toMatchObject({ id: '1001:video:0', type: 'video', url: '/api/plugin/x-mirror/video/range?postId=1001&index=0', filename: 'x-1001-1.mp4' });
 	expect(prepareCalls('poster')).toHaveLength(0);
 	expect(streamCalls()).toHaveLength(0);
 
@@ -757,7 +757,11 @@ test('a video with its own source reads the poster and the video from it', async
 	video.mockRejectedValueOnce(new Error('relay failed'));
 	await fireEvent.click(must(view.container.querySelector<HTMLButtonElement>('[data-fx-video-play]')));
 	await waitFor(() => expect(view.container.querySelector('[role="status"]')?.textContent).toBe('動画を読み込めませんでした。'));
-	expect(view.getByText('再試行')).toBeTruthy();
+	// 再試行しても直らない原因は、カードと同じ文言で出し、再試行を出さない (#155)。
+	video.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404, code: 'VIDEO_SOURCE_GONE' }));
+	await fireEvent.click(view.getByText('再試行'));
+	await waitFor(() => expect(view.container.querySelector('[role="status"]')?.textContent).toBe('Xで削除された動画です。'));
+	expect(view.queryByText('再試行')).toBeNull();
 
 	// 動画の取得先が無ければ押せない。見せていないときも押せない。
 	await view.rerender({ ...props, source: { poster, openViewer } });

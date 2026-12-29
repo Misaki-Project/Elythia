@@ -80,11 +80,12 @@ export type PublicVideo = {
 
 /**
  * Where FxVideoPreview reads the poster and the video outside a note's card
- * (#95)。x-mirror は自分の中継のルートから読む。video が無ければ再生できない。
+ * (#95)。x-mirror は自分の中継のルートから読む。video は再生用の URL を返し
+ * (本体のビューアがその URL を Range で読む。#155)、無ければ再生できない。
  */
 export type FxVideoSource = {
 	poster?: (signal: AbortSignal) => Promise<Blob | null>;
-	video?: (signal: AbortSignal) => Promise<Blob>;
+	video?: (signal: AbortSignal) => Promise<string>;
 	openViewer: (item: PluginMediaItem) => Promise<void>;
 };
 

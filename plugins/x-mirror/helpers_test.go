@@ -169,6 +169,8 @@ type fakeX struct {
 	// nameDown makes every profile lookup by handle answer 404, the way
 	// FxTwitter did for a while (IDでの問い合わせは答える)。
 	nameDown bool
+	// longVideo replaces testMP4 as the video the host serves.
+	longVideo string
 }
 
 func newFakeX() *fakeX {
@@ -285,12 +287,35 @@ func (x *fakeX) client() *http.Client {
 				return response(200, "text/html", "<html>"), nil
 			}
 			if strings.Contains(url, "/junk/") {
-				return response(200, "video/mp4", "not an mp4 at all"), nil
+				return rangeResponse(r, "not an mp4 at all"), nil
 			}
-			return response(200, "video/mp4", testMP4), nil
+			return rangeResponse(r, x.video()), nil
 		}
 		return nil, fmt.Errorf("unexpected request %s", url)
 	})}
+}
+
+// video is the MP4 the fake host serves (longVideo か testMP4)。
+func (x *fakeX) video() string {
+	if x.longVideo != "" {
+		return x.longVideo
+	}
+	return testMP4
+}
+
+// rangeResponse answers a Range request like the video host does.
+func rangeResponse(r *http.Request, body string) *http.Response {
+	want, ok := plugin.ParseByteRange(r.Header.Get("Range"))
+	if !ok || want.Start >= int64(len(body)) {
+		return response(http.StatusRequestedRangeNotSatisfiable, "text/plain", "")
+	}
+	end := want.End
+	if end < 0 || end >= int64(len(body)) {
+		end = int64(len(body)) - 1
+	}
+	res := response(http.StatusPartialContent, "video/mp4", body[want.Start:end+1])
+	res.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", want.Start, end, len(body)))
+	return res
 }
 
 // testMP4 starts with an ftyp box, as a relayed MP4 must.

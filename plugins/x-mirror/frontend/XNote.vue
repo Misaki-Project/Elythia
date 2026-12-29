@@ -140,7 +140,7 @@ import FxMediaGrid from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import FxRichText from '../../fxtwitter-preview/frontend/FxRichText.vue';
 import FxVideoPreview from '../../fxtwitter-preview/frontend/FxVideoPreview.vue';
 import XMedia from './XMedia.vue';
-import { XMirrorApiError, api, fetchMediaBlob, formatCount, linkKind, linkedPostIds, needsTranslation, openMedia, postPath, profilePath, viewer, xRenoteVisibility, fetchVideoBlob } from './api.js';
+import { XMirrorApiError, api, fetchMediaBlob, formatCount, linkKind, linkedPostIds, needsTranslation, openMedia, postPath, profilePath, viewer, xRenoteVisibility, startVideo } from './api.js';
 import type { FxRenderedImage } from '../../fxtwitter-preview/frontend/FxMediaGrid.vue';
 import type { LocalReactions, Viewer, XPost, XVideo } from './api.js';
 import type { FxVideoSource } from '../../fxtwitter-preview/frontend/api.js';
@@ -417,7 +417,7 @@ const videoSources = computed<(FxVideoSource | null)[]>(() => videos.value.map((
 	const thumb = v.thumb;
 	return {
 		poster: thumb == null ? undefined : signal => fetchMediaBlob(thumb, signal),
-		video: signal => fetchVideoBlob(postId, index, signal),
+		video: signal => startVideo(postId, index, signal),
 		openViewer: item => openMedia([item], item.id),
 	};
 }));

@@ -296,7 +296,7 @@ func (st fxStatus) toPost(wantID string, hosts xmedia.Hosts) (post, error) {
 			break
 		}
 		// 中継する MP4 は保存だけし、画面には出さない (publicPost が外す)。
-		item := video{Thumb: allowedImage(v.ThumbnailURL, hosts), Source: fxvideo.Source(v, hosts)}
+		item := video{Thumb: allowedImage(v.ThumbnailURL, hosts), Source: fxvideo.StreamSource(v, hosts)}
 		if v.Duration > 0 && v.Duration < 24*60*60 {
 			item.DurationMS = int64(math.Round(v.Duration * 1000))
 		}

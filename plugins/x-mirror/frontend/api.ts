@@ -113,16 +113,6 @@ export async function fetchMediaBlob(path: string, signal?: AbortSignal): Promis
 	}
 }
 
-// fetchVideoBlob reads a relayed video (#95)。失敗は投げる (画面は再試行を出す)。
-export async function fetchVideoBlob(postId: string, index: number, signal: AbortSignal): Promise<Blob> {
-	if (rawFetch == null) throw new Error('x-mirror api is not initialized');
-	const res = await rawFetch(`/api/plugin/x-mirror/video/${encodeURIComponent(postId)}?index=${index}`, { signal });
-	if (!res.ok) throw Object.assign(new Error(`video ${res.status}`), { status: res.status });
-	const blob = await res.blob();
-	if (blob.type !== 'video/mp4') throw new Error('not a video');
-	return blob;
-}
-
 export function openMedia(...args: Parameters<PluginHost['openMedia']>): Promise<void> {
 	return openMediaImpl?.(...args) ?? Promise.resolve();
 }
@@ -150,6 +140,17 @@ export async function api<T>(endpoint: string, params: Record<string, unknown> =
 		throw new XMirrorApiError(res.status, body?.error?.code ?? '', body?.error?.message ?? `status ${res.status}`);
 	}
 	return body as T;
+}
+
+// startVideo starts the playback of a relayed video and returns the URL the
+// host's viewer reads with Range (#155)。失敗は投げる (画面は理由か再試行を出す)。
+// 署名の確かめは本体が行う。ここでは別の動画の URL を開かないことだけを見る。
+export async function startVideo(postId: string, index: number, signal: AbortSignal): Promise<string> {
+	const { url } = await api<{ url: string }>('video/stream', { postId, index }, signal);
+	const parsed = new URL(url, window.location.origin);
+	if (parsed.origin !== window.location.origin || parsed.hash !== '' || parsed.pathname !== '/api/plugin/x-mirror/video/range'
+		|| parsed.searchParams.get('postId') !== postId || parsed.searchParams.get('index') !== String(index)) throw new Error('invalid playback URL');
+	return url;
 }
 
 // 画像は認証付きで取り、Blob のURLにして渡す(セッションはCookieではないため)。

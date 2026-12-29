@@ -5,22 +5,17 @@ package fxtwitterpreview
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"mime"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/elythia-network/elythia/plugin"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxvideo"
 )
 
 // 動画を一括で読まずに、ブラウザが Range で求めた部分だけを中継する (#154)。
@@ -31,9 +26,9 @@ import (
 // こちらは1回の応答の大きさ (nativeVideoChunkBytes) だけを決める。
 const (
 	// nativeVideoChunkBytes is the largest part returned for one Range request.
-	nativeVideoChunkBytes = 4 << 20
+	nativeVideoChunkBytes = fxvideo.ChunkBytes
 	// nativeVideoProbeBytes is what the start of playback reads to check the source.
-	nativeVideoProbeBytes = 1 << 10
+	nativeVideoProbeBytes = fxvideo.ProbeBytes
 	// nativeVideoStreamTTL is how long a playback URL works. 長い動画を一時停止
 	// してから再開しても続きを取れる長さにする。
 	nativeVideoStreamTTL = plugin.MaxMediaURLTTL
@@ -44,16 +39,6 @@ const (
 )
 
 var processNativeVideoChunkLimiter = newVideoProxyLimiter(nativeVideoChunkUserPerMinute, nativeVideoChunkGlobalPerMinute)
-
-// videoSourceDigestPattern matches videoSourceDigest.
-var videoSourceDigestPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
-
-// videoSourceDigest pins a playback URL to the source it was issued for.
-// 取り直しで別の動画に変わったら、途中から別の動画の続きを返さない。
-func videoSourceDigest(rawURL string) string {
-	sum := sha256.Sum256([]byte("fx-video-source\x00" + rawURL))
-	return hex.EncodeToString(sum[:16])
-}
 
 // videoStreamPath is the plugin-relative path the playback URL is issued for.
 func videoStreamPath(postID, target string, index int, noteID, digest string) string {
@@ -131,9 +116,6 @@ type videoStreamRequest struct {
 	PlaybackURL string `json:"playbackUrl"`
 }
 
-// errVideoRangeNotSatisfiable means the requested range is outside the video.
-var errVideoRangeNotSatisfiable = errors.New("video range not satisfiable")
-
 func registerVideoStreamRoutes(ctx plugin.Context, r plugin.Router, s *store, cfg config) {
 	// 再生の始め。カードを見られることを確かめてから、再生用の URL を出す。
 	r.POST("/media/video-stream", func(req plugin.Request) (any, error) {
@@ -172,7 +154,7 @@ func registerVideoStreamRoutes(ctx plugin.Context, r plugin.Router, s *store, cf
 			return nil, nativeVideoUnavailable(ctx.Logger(), body.PostID, err)
 		}
 		releaseProbe()
-		u, err := plugin.MediaURL(req, videoStreamPath(body.PostID, body.Target, body.Index, body.NoteID, videoSourceDigest(rawURL)), nativeVideoStreamTTL)
+		u, err := plugin.MediaURL(req, videoStreamPath(body.PostID, body.Target, body.Index, body.NoteID, fxvideo.Digest(rawURL)), nativeVideoStreamTTL)
 		if err != nil {
 			ctx.Logger().Warn("failed to issue a video playback URL", "postId", body.PostID, "err", err)
 			return nil, plugin.NewCodedStatusError(http.StatusServiceUnavailable, "video playback is unavailable", "VIDEO_BUSY")
@@ -190,7 +172,7 @@ func registerVideoStreamRoutes(ctx plugin.Context, r plugin.Router, s *store, cf
 		}
 		postID, noteID, target, digest := req.Query("postId"), req.Query("noteId"), req.Query("target"), req.Query("src")
 		index, err := strconv.Atoi(req.Query("index"))
-		if err != nil || !statusIDPattern.MatchString(postID) || noteID == "" || (target != "main" && target != "quote") || index < 0 || index >= maxFxVideoItems || !videoSourceDigestPattern.MatchString(digest) {
+		if err != nil || !statusIDPattern.MatchString(postID) || noteID == "" || (target != "main" && target != "quote") || index < 0 || index >= maxFxVideoItems || !fxvideo.DigestPattern.MatchString(digest) {
 			return nil, plugin.ErrNotFound("video unavailable")
 		}
 		raw, ok := req.(plugin.RawRequest)
@@ -215,7 +197,7 @@ func registerVideoStreamRoutes(ctx plugin.Context, r plugin.Router, s *store, cf
 			return nil, plugin.NewCodedStatusError(http.StatusTooManyRequests, "video playback request limit exceeded; try again in a minute", "VIDEO_RATE_LIMITED")
 		}
 		rawURL, err := s.CurrentVideoSource(req.Context(), postID, target, index)
-		if err != nil || videoSourceDigest(rawURL) != digest {
+		if err != nil || fxvideo.Digest(rawURL) != digest {
 			return nil, plugin.ErrNotFound("video unavailable")
 		}
 		waitCtx, cancelWait := context.WithTimeout(req.Context(), mediaQueueWaitBudget(mediaRequestCapacity, mediaBufferCapacity, mediaUserActiveLimit, nativeVideoChunkBytes, cfg.RequestTimeout, mediaQueueWaitTimeout))
@@ -229,7 +211,7 @@ func registerVideoStreamRoutes(ctx plugin.Context, r plugin.Router, s *store, cf
 		blob, releaseVideo, err := fetchVideoRange(fetchCtx, cfg.mediaHTTP(ctx), cfg, rawURL, want, processNativeVideoAdmission)
 		if err != nil {
 			releaseUser()
-			if errors.Is(err, errVideoRangeNotSatisfiable) {
+			if errors.Is(err, fxvideo.ErrRangeNotSatisfiable) {
 				return nil, plugin.NewCodedStatusError(http.StatusRequestedRangeNotSatisfiable, "range not satisfiable", "RANGE_NOT_SATISFIABLE")
 			}
 			return nil, nativeVideoUnavailable(ctx.Logger(), postID, err)
@@ -239,105 +221,18 @@ func registerVideoStreamRoutes(ctx plugin.Context, r plugin.Router, s *store, cf
 	})
 }
 
-// fetchVideoRange fetches the part want of the video at rawURL.
-//
-// 取得元が Range に 206 で答えたら、その範囲を返す。200 で全体を返してきたときは、
-// 先頭から読むときだけ受け、上限までで読むのをやめる。返す範囲は求めた範囲より
-// 短くてよい (ブラウザは Content-Range を見て続きを取りに来る)。
+// fetchVideoRange fetches the part want of the video at rawURL, holding a place
+// in admission until the returned release is called. 取り方は x-mirror と共有する
+// (fxvideo.FetchRange、#155)。
 func fetchVideoRange(ctx context.Context, base *http.Client, cfg config, rawURL string, want plugin.ByteRange, admission *mediaAdmission) (plugin.Blob, func(), error) {
-	u, ok := safeNativeVideoURL(rawURL, cfg.Media)
-	if !ok {
-		return plugin.Blob{}, nil, errors.New("video source is not allowlisted")
-	}
 	release, err := admission.admit(ctx, nativeVideoChunkBytes)
 	if err != nil {
 		return plugin.Blob{}, nil, err
 	}
-	keepReservation := false
-	defer func() {
-		if !keepReservation {
-			release()
-		}
-	}()
-	client := *base
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	blob, err := fxvideo.FetchRange(ctx, base, cfg.Media, rawURL, want)
 	if err != nil {
+		release()
 		return plugin.Blob{}, nil, err
 	}
-	httpReq.Header.Set("Range", want.Header())
-	res, err := client.Do(httpReq)
-	if err != nil {
-		return plugin.Blob{}, nil, classifySourceTransportError(err)
-	}
-	defer res.Body.Close() //nolint:errcheck // 読み終えたら閉じるだけ
-	var start, total int64
-	limit := want.End - want.Start + 1
-	switch res.StatusCode {
-	case http.StatusPartialContent:
-		var end int64
-		start, end, total, ok = parseContentRange(res.Header.Get("Content-Range"))
-		if !ok || start != want.Start || end > want.End || end-start+1 > limit {
-			return plugin.Blob{}, nil, errors.New("video source answered an unexpected range")
-		}
-		limit = end - start + 1
-	case http.StatusOK:
-		// Range を無視して全体を返す取得元。先頭からだけ受ける。
-		if want.Start != 0 || res.ContentLength <= 0 {
-			return plugin.Blob{}, nil, errors.New("video source ignored the range")
-		}
-		total = res.ContentLength
-		limit = min(limit, total)
-	case http.StatusRequestedRangeNotSatisfiable:
-		return plugin.Blob{}, nil, errVideoRangeNotSatisfiable
-	default:
-		return plugin.Blob{}, nil, classifySourceStatus(res)
-	}
-	contentType, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if err != nil || contentType != "video/mp4" {
-		return plugin.Blob{}, nil, errors.New("video content type is not allowed")
-	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, limit))
-	if err != nil {
-		return plugin.Blob{}, nil, err
-	}
-	if int64(len(body)) != limit {
-		return plugin.Blob{}, nil, fmt.Errorf("video source returned %d of %d bytes", len(body), limit)
-	}
-	if start == 0 && !validMP4FTYP(body) {
-		return plugin.Blob{}, nil, errors.New("video content is not a supported MP4")
-	}
-	keepReservation = true
-	return plugin.Blob{
-		ContentType: "video/mp4", Body: body, CacheControl: "private, no-store", WriteTimeout: mediaResponseWriteTimeout,
-		ContentRange: &plugin.ContentRange{Start: start, Total: total},
-	}, release, nil
-}
-
-// parseContentRange parses "bytes <start>-<end>/<total>". 全体の大きさが分から
-// ない ("*") 応答は受けない。
-func parseContentRange(header string) (start, end, total int64, ok bool) {
-	spec, found := strings.CutPrefix(strings.TrimSpace(header), "bytes ")
-	if !found {
-		return 0, 0, 0, false
-	}
-	rangePart, totalPart, found := strings.Cut(spec, "/")
-	if !found {
-		return 0, 0, 0, false
-	}
-	first, last, found := strings.Cut(rangePart, "-")
-	if !found {
-		return 0, 0, 0, false
-	}
-	var err error
-	if start, err = strconv.ParseInt(first, 10, 64); err != nil || start < 0 {
-		return 0, 0, 0, false
-	}
-	if end, err = strconv.ParseInt(last, 10, 64); err != nil || end < start {
-		return 0, 0, 0, false
-	}
-	if total, err = strconv.ParseInt(totalPart, 10, 64); err != nil || total <= end {
-		return 0, 0, 0, false
-	}
-	return start, end, total, true
+	return blob, release, nil
 }

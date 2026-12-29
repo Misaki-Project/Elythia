@@ -16,6 +16,8 @@ import (
 
 	"github.com/elythia-network/elythia/plugin"
 	"github.com/elythia-network/elythia/plugin/plugintest"
+
+	"github.com/Misaki-Project/Elythia/plugins/fxtwitter-preview/fxvideo"
 )
 
 // testVideoBytes is a fake MP4 whose first bytes are an ftyp box.
@@ -388,9 +390,9 @@ func TestParseContentRange(t *testing.T) {
 		"items 0-15/64":  "0 0 0 false",
 		"bytes -1-15/64": "0 0 0 false",
 	} {
-		start, end, total, ok := parseContentRange(header)
+		start, end, total, ok := fxvideo.ParseContentRange(header)
 		if got := fmt.Sprintf("%d %d %d %v", start, end, total, ok); got != want {
-			t.Errorf("parseContentRange(%q) = %s, want %s", header, got, want)
+			t.Errorf("ParseContentRange(%q) = %s, want %s", header, got, want)
 		}
 	}
 }
