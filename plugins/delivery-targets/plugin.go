@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/elythia-network/elythia/plugin"
@@ -29,7 +28,7 @@ const MaxHosts = 100
 // Plugin is the plugin definition the build-time generator registers.
 var Plugin = plugin.Definition{
 	Name:       Name,
-	Version:    "1.1.0",
+	Version:    "1.2.0",
 	APIVersion: plugin.APIVersion,
 	Migrations: []plugin.Migration{{
 		Version: 1,
@@ -44,6 +43,10 @@ var Plugin = plugin.Definition{
 		// 配送先のプリセット (#69)。
 		Version: 2,
 		SQL:     presetsMigrationSQL,
+	}, {
+		// 返信先と引用元から引き継いだ条件 (#161)。
+		Version: 3,
+		SQL:     inheritedMigrationSQL,
 	}},
 	NoteDelivery: noteDelivery,
 	Routes:       routes,
@@ -80,7 +83,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 
 func noteDelivery(ctx plugin.Context) (plugin.NoteDeliveryRegistration, error) {
 	store := &store{db: ctx.Storage().DB()}
-	return plugin.NoteDeliveryRegistration{Prepare: store.prepare, Targets: store.targets}, nil
+	return plugin.NoteDeliveryRegistration{Prepare: store.prepare, Targets: store.targets, Inherit: store.inherit}, nil
 }
 
 type store struct {
@@ -111,36 +114,18 @@ ON CONFLICT (note_id) DO UPDATE SET user_id = EXCLUDED.user_id, mode = EXCLUDED.
 	return err
 }
 
-// targets reads the stored choices of ids.
+// targets reads the conditions of ids: the author's choice and what the note
+// inherited (#161), combined.
 func (s *store) targets(ctx context.Context, ids []string) (map[string]plugin.DeliveryTargets, error) {
-	out := make(map[string]plugin.DeliveryTargets)
-	if len(ids) == 0 {
-		return out, nil
-	}
-	placeholders := make([]string, len(ids))
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		placeholders[i] = "$" + strconv.Itoa(i+1)
-		args[i] = id
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT note_id, mode, hosts FROM note_targets WHERE note_id IN (`+strings.Join(placeholders, ", ")+`)`, args...)
+	conditions, err := readConditions(ctx, s.db, ids)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close() //nolint:errcheck // 読み取りだけなので Close の失敗で結果は変わらない
-	for rows.Next() {
-		var id, mode string
-		var raw []byte
-		if err := rows.Scan(&id, &mode, &raw); err != nil {
-			return nil, err
-		}
-		var hosts []string
-		if err := json.Unmarshal(raw, &hosts); err != nil {
-			return nil, fmt.Errorf("note %s: hosts: %w", id, err)
-		}
-		out[id] = plugin.DeliveryTargets{Mode: plugin.DeliveryTargetsMode(mode), Hosts: hosts}
+	out := make(map[string]plugin.DeliveryTargets, len(conditions))
+	for _, c := range conditions {
+		out[c.noteID] = c.effective()
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // errMode reports a mode other than include / exclude.

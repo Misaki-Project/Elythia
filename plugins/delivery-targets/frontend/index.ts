@@ -6,7 +6,7 @@
 import { definePlugin } from '@/plugin-api.js';
 import { initApi, isAvailable } from './host.js';
 import { messages } from './messages.js';
-import { describeTargets, isSet, summarize } from './option.js';
+import { describeInheritance, describeTargets, isSet, summarize } from './option.js';
 import TargetsBadge from './TargetsBadge.vue';
 import TargetsEditor from './TargetsEditor.vue';
 
@@ -27,6 +27,8 @@ export default definePlugin({
 			summary: summarize,
 			// 指定のダイアログのクリアの横に、今回の投稿で連合する・しない先を2行で出す。
 			footer: describeTargets,
+			// 絞ったノートへの返信・引用では、指定しなくても絞りを引き継ぐことを出す (#161)。
+			contextSummary: describeInheritance,
 		});
 		// 絞ったノートのヘッダーにバッジを出す。
 		host.note.registerHeaderBadge({ component: TargetsBadge });

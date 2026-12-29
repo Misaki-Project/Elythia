@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { shallowRef } from 'vue';
+import { shallowReactive, shallowRef } from 'vue';
 
 type Api = <T>(endpoint: string, params?: Record<string, unknown>, options?: { signal?: AbortSignal }) => Promise<T>;
 
@@ -163,7 +163,17 @@ export type TargetHost = { host: string; name: string | null };
  * What the backend tells about a narrowed note. mode と hosts は、作者本人と
  * モデレーター以上にだけ入る。
  */
-export type NoteTargets = { mode?: 'include' | 'exclude'; hosts?: TargetHost[] };
+export type NoteTargets = {
+	mode?: 'include' | 'exclude';
+	hosts?: TargetHost[];
+	/** True when the signed-in user wrote the note. */
+	own?: boolean;
+	/**
+	 * What the note inherited from the notes it replies to or quotes (#161)。
+	 * 他人の絞りを引き継いでいて中身を見せられないときは、mode が無い。
+	 */
+	inherited?: { mode?: 'include' | 'exclude'; hosts: TargetHost[] };
+};
 
 /** Up to how many notes one request asks about (the backend's MaxNoteIDs). */
 export const MAX_NOTE_IDS = 100;
@@ -182,14 +192,31 @@ export const NOTE_CACHE_LIMIT = 2000;
 let pending = new Map<string, (v: NoteTargets | null) => void>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
+type RawTargets = { mode?: unknown; hosts?: unknown };
+
+function toMode(v: unknown): 'include' | 'exclude' | undefined {
+	return v === 'include' || v === 'exclude' ? v : undefined;
+}
+
+function toHosts(v: unknown): TargetHost[] {
+	if (!Array.isArray(v)) return [];
+	return v.flatMap((h: { host?: unknown; name?: unknown } | null) =>
+		h != null && typeof h.host === 'string' ? [{ host: h.host, name: typeof h.name === 'string' ? h.name : null }] : []);
+}
+
 function toNoteTargets(v: unknown): NoteTargets | null {
 	if (v == null || typeof v !== 'object' || (v as { restricted?: unknown }).restricted !== true) return null;
-	const raw = v as { mode?: unknown; hosts?: unknown };
+	const raw = v as RawTargets & { own?: unknown; inherited?: unknown };
 	const out: NoteTargets = {};
-	if (raw.mode === 'include' || raw.mode === 'exclude') out.mode = raw.mode;
-	if (Array.isArray(raw.hosts)) {
-		out.hosts = raw.hosts.flatMap((h: { host?: unknown; name?: unknown } | null) =>
-			h != null && typeof h.host === 'string' ? [{ host: h.host, name: typeof h.name === 'string' ? h.name : null }] : []);
+	const mode = toMode(raw.mode);
+	if (mode != null) out.mode = mode;
+	if (Array.isArray(raw.hosts)) out.hosts = toHosts(raw.hosts);
+	if (raw.own === true) out.own = true;
+	if (raw.inherited != null && typeof raw.inherited === 'object') {
+		const inherited = raw.inherited as RawTargets;
+		out.inherited = { hosts: toHosts(inherited.hosts) };
+		const inheritedMode = toMode(inherited.mode);
+		if (inheritedMode != null) out.inherited.mode = inheritedMode;
 	}
 	return out;
 }
@@ -235,8 +262,34 @@ export function noteTargets(noteId: string): Promise<NoteTargets | null> {
 	return promise;
 }
 
+// 投稿フォームの返信先・引用元のうち、絞っているもの。フォームの文言は同期で決める
+// ので、読めたものをここに置き、置かれたら文言が書き直される。
+const parents = shallowReactive(new Map<string, NoteTargets>());
+const parentsAsked = new Map<string, number>();
+/** How long to wait before asking about the same parent again (読めなかったときのため). */
+export const PARENT_RETRY_MS = 30_000;
+
+/**
+ * The limits of a note the post form refers to, or null while they are unknown
+ * or when it has none. 呼ぶと読み始め、読めたら反応で書き直される。
+ */
+export function parentTargets(noteId: string): NoteTargets | null {
+	const known = parents.get(noteId);
+	if (known != null) return known;
+	const asked = parentsAsked.get(noteId);
+	if (asked == null || Date.now() - asked >= PARENT_RETRY_MS) {
+		parentsAsked.set(noteId, Date.now());
+		void noteTargets(noteId).then(v => {
+			if (v != null) parents.set(noteId, v);
+		});
+	}
+	return null;
+}
+
 /** Test hook. */
 export function _resetNoteTargetsForTest(): void {
+	parents.clear();
+	parentsAsked.clear();
 	noteCache.clear();
 	pending = new Map();
 	if (flushTimer != null) clearTimeout(flushTimer);

@@ -4,7 +4,9 @@
  */
 
 import { messages } from './messages.js';
-import { followerCounts } from './host.js';
+import { followerCounts, parentTargets } from './host.js';
+import type { NoteTargets } from './host.js';
+import type { NoteOptionContext } from '@/plugin-api.js';
 
 /** The value sent as notes/create pluginOptions["delivery-targets"]. */
 export type DeliveryTargetsOption = {
@@ -97,11 +99,78 @@ function followersOf(hosts: string[]): number | null {
 }
 
 /**
+ * Combines two conditions the way the backend does (inherit.go の combine):
+ * 両方で許すサーバーだけが残る。
+ */
+export function combine(a: DeliveryTargetsOption, b: DeliveryTargetsOption): DeliveryTargetsOption {
+	if (a.mode === 'include') return { mode: 'include', hosts: a.hosts.filter(h => b.hosts.includes(h) === (b.mode === 'include')) };
+	if (b.mode === 'include') return combine(b, a);
+	return { mode: 'exclude', hosts: [...new Set([...a.hosts, ...b.hosts])] };
+}
+
+/**
+ * The whole condition of a note of the signed-in user, or null when a part of
+ * it is someone else's (他人の絞りの中身は画面に出さない)。
+ */
+function knownCondition(t: NoteTargets): DeliveryTargetsOption | null {
+	if (t.own !== true) return null;
+	const own = t.mode != null ? { mode: t.mode, hosts: (t.hosts ?? []).map(h => h.host) } : null;
+	if (t.inherited == null) return own;
+	if (t.inherited.mode == null) return null;
+	const inherited = { mode: t.inherited.mode, hosts: t.inherited.hosts.map(h => h.host) };
+	return own == null ? inherited : combine(own, inherited);
+}
+
+/** What the note being written will inherit (#161). */
+export type Inheritance = {
+	from: 'reply' | 'quote' | 'both';
+	/** The inherited condition, when every part of it is the user's own. */
+	condition: DeliveryTargetsOption | null;
+};
+
+/** Reads what the replied and quoted notes hand down, or null when nothing. */
+export function inheritance(context: NoteOptionContext): Inheritance | null {
+	const reply = context.replyId != null ? parentTargets(context.replyId) : null;
+	const quote = context.quoteId != null ? parentTargets(context.quoteId) : null;
+	const sources = [reply, quote].filter(t => t != null);
+	if (sources.length === 0) return null;
+	const conditions = sources.map(knownCondition);
+	return {
+		from: sources.length === 2 ? 'both' : reply != null ? 'reply' : 'quote',
+		condition: conditions.includes(null) ? null : (conditions as DeliveryTargetsOption[]).reduce(combine),
+	};
+}
+
+/**
+ * The post form line while no value is set. 自分のノートへの返信・引用のときだけ
+ * 中身も出す。
+ */
+export function describeInheritance(context: NoteOptionContext): string | null {
+	const inherited = inheritance(context);
+	if (inherited == null) return null;
+	const { from, condition } = inherited;
+	if (condition == null) return messages.inherits(from);
+	return messages.inheritsDetail(from, reachesNowhere(condition) ? messages.nowhere : messages.summary(condition.mode === 'include', condition.hosts.length, null));
+}
+
+function reachesNowhere(option: DeliveryTargetsOption): boolean {
+	return option.mode === 'include' && option.hosts.length === 0;
+}
+
+/**
  * The text next to the dialog's clear button. 未設定 (サーバーを1つも選んで
  * いない) なら、どちらのモードでも絞らないので、すべてのサーバーで連合できると出す。
+ * 数えるのは本人の指定の分だけで、引き継ぎがあればその旨を添える (#161)。
  */
-export function describeTargets(value: unknown): string {
+export function describeTargets(value: unknown, context: NoteOptionContext = { replyId: null, quoteId: null }): string {
 	const option = toOption(value);
-	if (option.hosts.length === 0) return messages.footerAll;
-	return messages.footer(option.mode === 'include', option.hosts.length, followersOf(option.hosts));
+	const inherited = inheritance(context);
+	const set = option.hosts.length > 0;
+	if (inherited == null) return set ? messages.footer(option.mode === 'include', option.hosts.length, followersOf(option.hosts)) : messages.footerAll;
+	// 組み合わせるとどこにも届かないことは、引き継ぐ中身が全部自分のものの
+	// ときだけ出す。他人の絞りで出すと、選んだサーバーが相手の一覧に入っているか
+	// どうかが分かってしまう。
+	if (inherited.condition != null && reachesNowhere(set ? combine(option, inherited.condition) : inherited.condition)) return messages.nowhere;
+	if (!set) return describeInheritance(context)!;
+	return `${messages.footer(option.mode === 'include', option.hosts.length, followersOf(option.hosts))}\n${messages.inheritsToo(inherited.from)}`;
 }

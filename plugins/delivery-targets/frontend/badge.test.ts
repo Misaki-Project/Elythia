@@ -23,4 +23,13 @@ describe('delivery-targets badge title', () => {
 		expect(targetsTitle({ mode: 'exclude', hosts: [{ host: 'c.example', name: null }] }))
 			.toBe(`${messages.badgeExclude}:\nc.example`);
 	});
+
+	test('the inherited limit apart from the author\'s own (#161)', () => {
+		const own = { mode: 'exclude' as const, hosts: [{ host: 'c.example', name: null }] };
+		expect(targetsTitle({ inherited: { hosts: [] } })).toBe(messages.badgeInherited);
+		expect(targetsTitle({ ...own, inherited: { hosts: [] } })).toBe(`${messages.badgeExclude}:\nc.example\n${messages.badgeInherited}`);
+		expect(targetsTitle({ ...own, inherited: { mode: 'include', hosts: [{ host: 'a.example', name: null }] } }))
+			.toBe(`${messages.badgeExclude}:\nc.example\n${messages.badgeInherited}:\n${messages.badgeInclude}:\na.example`);
+		expect(targetsTitle({ inherited: { mode: 'include', hosts: [] } })).toBe(`${messages.badgeInherited}:\n${messages.nowhere}`);
+	});
 });

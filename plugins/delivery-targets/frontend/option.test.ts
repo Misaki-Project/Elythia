@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { describe, expect, test } from 'vitest';
-import { addHosts, describeTargets, emptyOption, isSet, MAX_HOSTS, normalizeHost, removeHost, setHost, summarize, toOption } from './option.js';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { addHosts, combine, describeInheritance, describeTargets, emptyOption, inheritance, isSet, MAX_HOSTS, normalizeHost, removeHost, setHost, summarize, toOption } from './option.js';
 import { messages } from './messages.js';
-import { followerCounts } from './host.js';
+import { _resetNoteTargetsForTest, followerCounts, initApi, noteTargets } from './host.js';
 
 describe('delivery-targets option', () => {
 	test('isSet sends only lists with servers, in either mode', () => {
@@ -102,5 +102,68 @@ describe('delivery-targets option', () => {
 		} finally {
 			followerCounts.value = null;
 		}
+	});
+});
+
+describe('delivery-targets inheritance (#161)', () => {
+	const answers: Record<string, unknown> = {
+		mine: { restricted: true, own: true, mode: 'include', hosts: [{ host: 'a.example', name: 'A' }, { host: 'b.example', name: null }] },
+		mineExclude: { restricted: true, own: true, mode: 'exclude', hosts: [{ host: 'b.example', name: null }] },
+		mineEmpty: { restricted: true, own: true, inherited: { mode: 'include' } },
+		mineChained: { restricted: true, own: true, mode: 'exclude', hosts: [{ host: 'z.example', name: null }], inherited: {} },
+		others: { restricted: true },
+		// モデレーターには他人の分の中身も返るが、フォームには出さない。
+		moderated: { restricted: true, mode: 'include', hosts: [{ host: 'secret.example', name: null }] },
+	};
+
+	beforeEach(() => {
+		_resetNoteTargetsForTest();
+		followerCounts.value = null;
+		initApi((async (_endpoint: string, params?: Record<string, unknown>) =>
+			Object.fromEntries((params?.noteIds as string[]).filter(id => id in answers).map(id => [id, answers[id]]))) as never);
+	});
+	afterEach(() => _resetNoteTargetsForTest());
+
+	const to = (replyId: string | null, quoteId: string | null = null) => ({ replyId, quoteId });
+	async function loaded(context: { replyId: string | null; quoteId: string | null }) {
+		inheritance(context);
+		await Promise.all([context.replyId, context.quoteId].filter(id => id != null).map(id => noteTargets(id)));
+		await Promise.resolve();
+		return context;
+	}
+
+	test('combines conditions the way the backend does', () => {
+		expect(combine({ mode: 'include', hosts: ['a', 'b'] }, { mode: 'include', hosts: ['b', 'c'] })).toEqual({ mode: 'include', hosts: ['b'] });
+		expect(combine({ mode: 'include', hosts: ['a', 'b'] }, { mode: 'exclude', hosts: ['b'] })).toEqual({ mode: 'include', hosts: ['a'] });
+		expect(combine({ mode: 'exclude', hosts: ['b'] }, { mode: 'include', hosts: ['a', 'b'] })).toEqual({ mode: 'include', hosts: ['a'] });
+		expect(combine({ mode: 'exclude', hosts: ['a', 'b'] }, { mode: 'exclude', hosts: ['b', 'c'] })).toEqual({ mode: 'exclude', hosts: ['a', 'b', 'c'] });
+	});
+
+	test('the form line shows the servers only for one\'s own notes', async () => {
+		expect(describeInheritance(to('mine'))).toBeNull();
+		expect(describeInheritance(await loaded(to('mine')))).toBe(messages.inheritsDetail('reply', messages.summary(true, 2, null)));
+		expect(describeInheritance(await loaded(to(null, 'mineExclude')))).toBe(messages.inheritsDetail('quote', messages.summary(false, 1, null)));
+		expect(describeInheritance(await loaded(to('mine', 'mineExclude')))).toBe(messages.inheritsDetail('both', messages.summary(true, 1, null)));
+		expect(describeInheritance(await loaded(to('mineEmpty')))).toBe(messages.inheritsDetail('reply', messages.nowhere));
+		for (const id of ['others', 'moderated', 'mineChained']) {
+			expect(describeInheritance(await loaded(to(id)))).toBe(messages.inherits('reply'));
+		}
+		expect(describeInheritance(await loaded(to('mine', 'others')))).toBe(messages.inherits('both'));
+		expect(describeInheritance(await loaded(to('open')))).toBeNull();
+	});
+
+	test('the dialog counts one\'s own choice and adds that the inherited limit applies', async () => {
+		const mine = await loaded(to('mine'));
+		const own = { mode: 'exclude', hosts: ['a.example'] };
+		expect(describeTargets(own, mine)).toBe(`${messages.footer(false, 1, null)}\n${messages.inheritsToo('reply')}`);
+		expect(describeTargets(emptyOption(), mine)).toBe(describeInheritance(mine));
+		// 組み合わせるとどこにも届かないことは、自分のノートへの返信でだけ出す。
+		const none = { mode: 'include', hosts: ['z.example'] };
+		expect(describeTargets(none, mine)).toBe(messages.nowhere);
+		for (const id of ['others', 'moderated', 'mineChained']) {
+			expect(describeTargets(none, await loaded(to(id)))).toBe(`${messages.footer(true, 1, null)}\n${messages.inheritsToo('reply')}`);
+		}
+		expect(describeTargets(emptyOption(), await loaded(to('mineEmpty')))).toBe(messages.nowhere);
+		expect(describeTargets(emptyOption(), await loaded(to('open')))).toBe(messages.footerAll);
 	});
 });

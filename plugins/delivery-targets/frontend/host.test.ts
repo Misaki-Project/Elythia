@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { _resetNoteTargetsForTest, deletePreset, followerCounts, followerHosts, initApi, isAvailable, listPresets, MAX_NOTE_IDS, NOTE_CACHE_LIMIT, noteTargets, NOTE_BATCH_DELAY_MS, savePreset, searchServers, SEARCH_LIMIT } from './host.js';
+import { _resetNoteTargetsForTest, deletePreset, followerCounts, followerHosts, initApi, isAvailable, listPresets, MAX_NOTE_IDS, NOTE_CACHE_LIMIT, noteTargets, NOTE_BATCH_DELAY_MS, PARENT_RETRY_MS, parentTargets, savePreset, searchServers, SEARCH_LIMIT } from './host.js';
 
 type Api = Parameters<typeof isAvailable>[0];
 
@@ -223,5 +223,36 @@ describe('delivery-targets noteTargets', () => {
 		const second = noteTargets('n1');
 		await vi.advanceTimersByTimeAsync(NOTE_BATCH_DELAY_MS);
 		expect(await second).toEqual({});
+	});
+});
+
+describe('delivery-targets parentTargets', () => {
+	afterEach(() => {
+		_resetNoteTargetsForTest();
+		vi.useRealTimers();
+	});
+
+	test('answers once read, and asks again later only when nothing was read', async () => {
+		vi.useFakeTimers();
+		let fail = true;
+		let calls = 0;
+		initApi((async () => {
+			calls++;
+			if (fail) throw new Error('boom');
+			return { p1: { restricted: true } };
+		}) as Api);
+		const settle = () => vi.advanceTimersByTimeAsync(NOTE_BATCH_DELAY_MS + 1);
+		expect(parentTargets('p1')).toBeNull();
+		await settle();
+		// 読めなかったあと、打つたびに訊き直さない。
+		expect(parentTargets('p1')).toBeNull();
+		await settle();
+		expect(calls).toBe(1);
+		fail = false;
+		await vi.advanceTimersByTimeAsync(PARENT_RETRY_MS);
+		expect(parentTargets('p1')).toBeNull();
+		await settle();
+		expect(parentTargets('p1')).toEqual({});
+		expect(calls).toBe(2);
 	});
 });
