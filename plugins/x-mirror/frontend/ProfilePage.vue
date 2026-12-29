@@ -129,8 +129,8 @@ import { computed, ref, watch } from 'vue';
 import XMedia from './XMedia.vue';
 import XNote from './XNote.vue';
 import { XMirrorApiError, api, deniedByRole, linkParts, formatCount, viewer } from './api.js';
-import { adminAccountPath, blockAccount, unblockAccount } from './moderation.js';
-import type { Block, Subscription, XPost, XProfile } from './api.js';
+import { adminAccountPath, allTimelineItems, blockAccount, setAllTimeline, unblockAccount } from './moderation.js';
+import type { AllTimeline, Block, Subscription, XPost, XProfile } from './api.js';
 import { MkLoading, MkPullToRefresh, MkTime, PageWithHeader, alert, definePage, popupMenu, timelinePreferences } from '@/plugin-api.js';
 import type { MenuItem } from '@/plugin-api.js';
 
@@ -150,6 +150,8 @@ type ProfileResponse = {
 	subscriberCount?: number;
 	// 最後に分かった鍵の状態 (#158)。アカウントが見つからなくなっても残る。
 	protected?: boolean;
+	// モデレーターにだけ返る、「すべて」のタイムラインへの出し方 (#169)。購読の無いアカウントには無い。
+	allTimeline?: AllTimeline;
 };
 type Feed = 'posts' | 'replies' | 'media';
 
@@ -241,11 +243,32 @@ function openMenu(ev: MouseEvent): void {
 	if (isModerator.value) {
 		items.push({ type: 'divider' });
 		if (d.xUserId != null) items.push({ type: 'link', text: 'モデレーション', icon: 'ti ti-shield', to: adminAccountPath(d.xUserId) });
+		if (d.xUserId != null && d.allTimeline != null) items.push(allTimelineMenu(d.xUserId));
 		items.push(d.blocked
 			? { text: '取得を再開する', icon: 'ti ti-player-play', action: () => { void unblock(); } }
 			: { text: '取得を止める', icon: 'ti ti-ban', danger: true, action: () => { void block(); } });
 	}
 	void popupMenu(items, ev.currentTarget);
+}
+
+// 印は、メニューを開いたまま選び直しても今の値に付くよう、computed で渡す。
+function allTimelineMenu(xUserId: string): MenuItem {
+	return {
+		type: 'parent',
+		text: '「すべて」のタイムライン',
+		icon: 'ti ti-filter',
+		children: allTimelineItems.map(item => ({
+			type: 'radioOption' as const,
+			text: item.label,
+			active: computed(() => data.value?.allTimeline === item.value),
+			action: () => { void changeAllTimeline(xUserId, item.value); },
+		})),
+	};
+}
+
+async function changeAllTimeline(xUserId: string, value: AllTimeline): Promise<void> {
+	if (!await setAllTimeline(xUserId, value)) return;
+	if (data.value?.xUserId === xUserId) data.value.allTimeline = value;
 }
 
 // X の「このアカウントについて」を、本体のダイアログに取れた項目だけ並べる (#94)。

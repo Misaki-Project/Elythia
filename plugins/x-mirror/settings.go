@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -25,10 +26,13 @@ type settings struct {
 	Tiers               []tier `json:"tiers"`
 	// FeedPerHour and TreePerHour override the configuration file when set
 	// (null なら設定ファイルの feedPerHour / treePerHour)。
-	FeedPerHour *int      `json:"feedPerHour"`
-	TreePerHour *int      `json:"treePerHour"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-	UpdatedBy   string    `json:"updatedBy,omitempty"`
+	FeedPerHour *int `json:"feedPerHour"`
+	TreePerHour *int `json:"treePerHour"`
+	// AllTimelineBadges are the badges whose accounts are in the timeline of
+	// everyone (#169)。null は4つ全部。
+	AllTimelineBadges []badge   `json:"allTimelineBadges"`
+	UpdatedAt         time.Time `json:"updatedAt"`
+	UpdatedBy         string    `json:"updatedBy,omitempty"`
 }
 
 func defaultSettings() settings {
@@ -42,6 +46,7 @@ func defaultSettings() settings {
 			{MinOnline: 1, IntervalMinutes: 60},
 			{MinActive: 1, IntervalMinutes: 12 * 60},
 		},
+		AllTimelineBadges: slices.Clone(allBadges),
 	}
 }
 
@@ -68,6 +73,9 @@ func (s settings) validate() error {
 	}
 	if s.TreePerHour != nil && (*s.TreePerHour < 0 || *s.TreePerHour > 10000) {
 		return errors.New("treePerHour must be between 0 and 10000")
+	}
+	if _, err := normalizeBadges(s.AllTimelineBadges); err != nil {
+		return err
 	}
 	if len(s.Tiers) > maxTiers {
 		return fmt.Errorf("at most %d tiers", maxTiers)
@@ -121,15 +129,15 @@ func pollInterval(tiers []tier, a activity) (time.Duration, bool) {
 
 func (s *store) Settings(ctx context.Context) (settings, error) {
 	var out settings
-	var tiers []byte
+	var tiers, badges []byte
 	var updatedBy sql.NullString
 	var feedPerHour, treePerHour sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT mode, max_accounts, online_window_minutes,
-		       active_window_hours, tiers, feed_per_hour, tree_per_hour, updated_at, updated_by
+		       active_window_hours, tiers, feed_per_hour, tree_per_hour, all_timeline_badges, updated_at, updated_by
 		FROM xm_settings WHERE singleton
 	`).Scan(&out.Mode, &out.MaxAccounts, &out.OnlineWindowMinutes,
-		&out.ActiveWindowHours, &tiers, &feedPerHour, &treePerHour, &out.UpdatedAt, &updatedBy)
+		&out.ActiveWindowHours, &tiers, &feedPerHour, &treePerHour, &badges, &out.UpdatedAt, &updatedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return defaultSettings(), nil
 	}
@@ -138,6 +146,9 @@ func (s *store) Settings(ctx context.Context) (settings, error) {
 	}
 	if err := json.Unmarshal(tiers, &out.Tiers); err != nil {
 		return settings{}, fmt.Errorf("decode tiers: %w", err)
+	}
+	if err := json.Unmarshal(badges, &out.AllTimelineBadges); err != nil {
+		return settings{}, fmt.Errorf("decode badges: %w", err)
 	}
 	out.UpdatedBy = updatedBy.String
 	out.FeedPerHour = nullableInt(feedPerHour)
@@ -156,10 +167,17 @@ func (s *store) UpdateSettings(ctx context.Context, actor string, value settings
 	if err != nil {
 		return settings{}, err
 	}
+	if value.AllTimelineBadges, err = normalizeBadges(value.AllTimelineBadges); err != nil {
+		return settings{}, err
+	}
+	badges, err := json.Marshal(value.AllTimelineBadges)
+	if err != nil {
+		return settings{}, err
+	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO xm_settings (singleton, mode, max_accounts,
-			online_window_minutes, active_window_hours, tiers, feed_per_hour, tree_per_hour, updated_at, updated_by)
-		VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9)
+			online_window_minutes, active_window_hours, tiers, feed_per_hour, tree_per_hour, all_timeline_badges, updated_at, updated_by)
+		VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (singleton) DO UPDATE SET
 			mode = EXCLUDED.mode,
 			max_accounts = EXCLUDED.max_accounts,
@@ -168,10 +186,11 @@ func (s *store) UpdateSettings(ctx context.Context, actor string, value settings
 			tiers = EXCLUDED.tiers,
 			feed_per_hour = EXCLUDED.feed_per_hour,
 			tree_per_hour = EXCLUDED.tree_per_hour,
+			all_timeline_badges = EXCLUDED.all_timeline_badges,
 			updated_at = EXCLUDED.updated_at,
 			updated_by = EXCLUDED.updated_by
 	`, value.Mode, value.MaxAccounts, value.OnlineWindowMinutes,
-		value.ActiveWindowHours, tiers, value.FeedPerHour, value.TreePerHour, now.UTC(), actor)
+		value.ActiveWindowHours, tiers, value.FeedPerHour, value.TreePerHour, badges, now.UTC(), actor)
 	if err != nil {
 		return settings{}, err
 	}

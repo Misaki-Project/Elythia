@@ -42,6 +42,18 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</div>
 		</MkFolder>
 
+		<MkFolder v-if="data.account" :defaultOpen="true" data-testid="x-admin-all-timeline">
+			<template #label>「すべて」のタイムライン</template>
+			<div class="_gaps_s">
+				<MkSelect :modelValue="data.account.allTimeline" :items="allTimelineItems" :disabled="busy" @update:modelValue="v => changeAllTimeline(v)">
+					<template #label>このアカウントのポストとリポスト</template>
+				</MkSelect>
+				<div :class="$style.muted">
+					今のバッジは「{{ badgeLabel }}」で、既定では{{ data.badgeInAllTimeline ? '出します' : '出しません' }}。「購読中」のタイムラインとプロフィールは変わりません。
+				</div>
+			</div>
+		</MkFolder>
+
 		<MkFolder :defaultOpen="true">
 			<template #label>取得の状態</template>
 			<div class="_gaps_s">
@@ -92,10 +104,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 import { computed, ref, watch } from 'vue';
 import XMedia from './XMedia.vue';
 import { XMirrorApiError, api, profilePath } from './api.js';
-import { blockAccount, unblockAccount } from './moderation.js';
-import type { Block, XProfile } from './api.js';
+import { allTimelineItems, badgeItems, blockAccount, setAllTimeline, unblockAccount } from './moderation.js';
+import type { AllTimeline, Badge, Block, XProfile } from './api.js';
 import type { PluginUser } from '@/plugin-api.js';
-import { MkA, MkAvatar, MkButton, MkFolder, MkLoading, MkTime, MkUserName, alert, confirm, getUsers } from '@/plugin-api.js';
+import { MkA, MkAvatar, MkButton, MkFolder, MkLoading, MkSelect, MkTime, MkUserName, alert, confirm, getUsers } from '@/plugin-api.js';
 
 const props = defineProps<{ xUserId: string }>();
 
@@ -112,6 +124,7 @@ type AccountDetail = {
 	lastError?: string;
 	reviewedAt?: string;
 	reviewedBy?: string;
+	allTimeline: AllTimeline;
 };
 
 type AccountResponse = {
@@ -122,6 +135,9 @@ type AccountResponse = {
 	// 最後に分かった鍵の状態 (#158)。アカウントが見つからなくなっても残る。
 	protected?: boolean;
 	blocked?: Block;
+	// 購読しているアカウントだけ。今のバッジと、それが「すべて」に出す条件に入っているか。
+	badge?: Badge;
+	badgeInAllTimeline?: boolean;
 	posts: { total: number; hidden: number; deleted: number };
 };
 
@@ -145,6 +161,8 @@ const statusLabel = computed(() => {
 		default: return '';
 	}
 });
+
+const badgeLabel = computed(() => badgeItems.find(b => b.value === data.value?.badge)?.label ?? '');
 
 async function resolveUsers(ids: string[]): Promise<void> {
 	const missing = [...new Set(ids)].filter(id => id !== '' && !users.value.has(id));
@@ -196,6 +214,14 @@ async function review(approve: boolean): Promise<void> {
 			void alert({ type: 'error', text: '変更できませんでした' });
 		}
 		await reload();
+	});
+}
+
+async function changeAllTimeline(value: AllTimeline): Promise<void> {
+	if (value === data.value?.account?.allTimeline) return;
+	await withBusy(async () => {
+		await setAllTimeline(props.xUserId, value);
+		await loadAccount();
 	});
 }
 

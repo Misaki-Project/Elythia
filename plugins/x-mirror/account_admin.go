@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/elythia-network/elythia/plugin"
@@ -35,6 +36,8 @@ type accountDetail struct {
 	accountRow
 	ReviewedAt *time.Time `json:"reviewedAt,omitempty"`
 	ReviewedBy string     `json:"reviewedBy,omitempty"`
+	// AllTimeline is default / always / never (#169)。
+	AllTimeline string `json:"allTimeline"`
 }
 
 // Account returns one account of the review list, or nil when nobody asked for it.
@@ -45,10 +48,10 @@ func (s *store) Account(ctx context.Context, xUserID string) (*accountDetail, er
 		SELECT a.x_user_id, a.handle, a.status, COALESCE(a.display_name, ''), a.requested_by,
 		       (SELECT count(*) FROM xm_subscription s WHERE s.x_user_id = a.x_user_id),
 		       a.created_at, a.last_polled_at, a.gap_detected_at, COALESCE(a.last_error, ''),
-		       a.reviewed_at, a.reviewed_by
+		       a.reviewed_at, a.reviewed_by, a.all_timeline
 		FROM xm_account a WHERE a.x_user_id = $1
 	`, xUserID).Scan(&a.XUserID, &a.Handle, &a.Status, &a.DisplayName, &a.RequestedBy, &a.Subscribers,
-		&a.CreatedAt, &a.LastPolledAt, &a.GapDetected, &a.LastError, &a.ReviewedAt, &reviewedBy)
+		&a.CreatedAt, &a.LastPolledAt, &a.GapDetected, &a.LastError, &a.ReviewedAt, &reviewedBy, &a.AllTimeline)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -144,7 +147,9 @@ func (srv *server) adminAccount(req plugin.Request) (any, error) {
 		handle = account.Handle
 		out["account"] = account
 	}
+	badge := badgeNone
 	if stored != nil {
+		badge = badgeOf(stored.Profile)
 		if handle == "" {
 			handle = stored.Handle
 		}
@@ -152,6 +157,15 @@ func (srv *server) adminAccount(req plugin.Request) (any, error) {
 			out["profile"] = profileDTO(*stored.Profile)
 		}
 		out["protected"] = stored.Protected
+	}
+	if account != nil {
+		// 「すべて」に出るかを、条件と一緒に見せる (#169)。
+		cfg, err := srv.store.Settings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out["badge"] = badge
+		out["badgeInAllTimeline"] = slices.Contains(cfg.AllTimelineBadges, badge)
 	}
 	posts, err := srv.store.PostCounts(ctx, body.XUserID)
 	if err != nil {

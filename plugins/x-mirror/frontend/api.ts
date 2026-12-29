@@ -72,13 +72,16 @@ export type XProfile = {
 	likes: number;
 	joinedAt?: string;
 	birthday?: { day?: number; month?: number; year?: number };
-	verification?: { verified: boolean; type?: string; verifiedAt?: string };
+	verification?: { verified: boolean; type?: Exclude<Badge, 'none'>; verifiedAt?: string };
 	about?: { basedIn?: string; locationAccurate?: boolean; source?: string; usernameChanges?: number; lastRenamedAt?: string };
 };
 
 export type Subscription = { xUserId: string; handle: string; status: 'pending' | 'approved' | 'rejected'; displayName?: string; avatarUrl?: string; lastPolledAt?: string; fetchFailing?: boolean };
 
 export type Tier = { minOnline: number; minActive: number; intervalMinutes: number };
+export type Badge = 'government' | 'organization' | 'individual' | 'none';
+// アカウントごとの、「すべて」のタイムラインへの出し方。default はバッジの条件どおり。
+export type AllTimeline = 'default' | 'always' | 'never';
 export type Settings = {
 	mode: 'approval' | 'open';
 	maxAccounts: number;
@@ -88,6 +91,8 @@ export type Settings = {
 	// 1時間あたりの取得の上限。null なら設定ファイルの値 (configDefaults) を使う。
 	feedPerHour: number | null;
 	treePerHour: number | null;
+	// 「すべて」のタイムラインに出す、認証バッジの種類 (#169)。
+	allTimelineBadges: Badge[];
 	configDefaults?: { feedPerHour: number; treePerHour: number };
 	updatedAt?: string;
 	updatedBy?: string;

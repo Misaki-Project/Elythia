@@ -325,4 +325,10 @@ var migrations = []plugin.Migration{{Version: 1, SQL: `
 	UPDATE xm_post p SET state = 'hidden', hidden_at = now(), hidden_by = NULL, hidden_reason = 'protected'
 	FROM xm_profile pr
 	WHERE pr.x_user_id = p.owner_id AND pr.protected AND p.state = 'visible';
+`}, {Version: 13, SQL: `
+	-- 「すべて」のタイムラインに出すアカウントを、認証バッジの種類と、アカウントごとの
+	-- 指定で絞れるようにする (#169)。既定は4つ全部と「条件どおり」で、今までと同じ。
+	ALTER TABLE xm_settings ADD COLUMN all_timeline_badges jsonb NOT NULL DEFAULT '["government","organization","individual","none"]';
+	ALTER TABLE xm_account ADD COLUMN all_timeline text NOT NULL DEFAULT 'default'
+		CHECK (all_timeline IN ('default', 'always', 'never'));
 `}}

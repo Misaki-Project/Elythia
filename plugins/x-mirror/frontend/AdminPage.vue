@@ -80,6 +80,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 					</div>
 					<button class="_button" :class="$style.addTier" @click="settings.tiers.push({ minOnline: 0, minActive: 1, intervalMinutes: 60 })"><i class="ti ti-plus"></i> 段を足す</button>
 				</div>
+				<div class="_gaps_s" data-testid="x-admin-badges">
+					<div :class="$style.label">「すべて」のタイムラインに出すアカウントの認証バッジ</div>
+					<MkSwitch v-for="b in badgeItems" :key="b.value" :modelValue="settings.allTimelineBadges.includes(b.value)" @update:modelValue="on => toggleBadge(b.value, on)">
+						<template #label>{{ b.label }}</template>
+					</MkSwitch>
+					<div :class="$style.muted">
+						最後に取ったプロフィールのバッジで決めます。まだ取っていないアカウントは「バッジなし」です。リポストは、リポストした人のバッジで決めます。
+						アカウントごとに「常に出す」「出さない」も、そのアカウントのモデレーションの画面とプロフィールの「…」から選べます。「購読中」のタイムラインとプロフィールは変わりません。
+					</div>
+				</div>
 				<MkButton primary :disabled="saving" @click="save()"><i class="ti ti-check"></i> 保存</MkButton>
 				<div v-if="message" :class="$style.muted">{{ message }}</div>
 			</div>
@@ -134,8 +144,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { onMounted, ref } from 'vue';
 import { api } from './api.js';
-import { adminAccountsPath, adminPendingPath } from './moderation.js';
-import type { Block, Settings } from './api.js';
+import { adminAccountsPath, adminPendingPath, badgeItems } from './moderation.js';
+import type { Badge, Block, Settings } from './api.js';
 import { MkA, MkButton, MkFolder, MkInput, MkSelect, MkSwitch, MkTime } from '@/plugin-api.js';
 
 type FetchStatus = {
@@ -201,6 +211,12 @@ async function block(): Promise<void> {
 async function unblock(b: Block): Promise<void> {
 	await api('admin/blocks/remove', b.xUserId != null ? { xUserId: b.xUserId } : { handle: b.handle });
 	await reload();
+}
+
+function toggleBadge(badge: Badge, on: boolean): void {
+	if (settings.value == null) return;
+	const rest = settings.value.allTimelineBadges.filter(b => b !== badge);
+	settings.value.allTimelineBadges = on ? [...rest, badge] : rest;
 }
 
 // 空の入力欄は null (設定ファイルの値を使う) にする。数の入力欄は、空にすると NaN を返す。

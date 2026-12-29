@@ -33,6 +33,7 @@ export default definePlugin({
 		approveAccount: 'Xアカウントの購読を承認',
 		rejectAccount: 'Xアカウントの購読を却下',
 		removeSubscriber: 'Xアカウントの購読者を解除',
+		setAllTimeline: 'Xアカウントの「すべて」への表示を変更',
 		updateSettings: 'x-mirrorの設定を変更',
 	},
 	pages: [

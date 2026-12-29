@@ -25,6 +25,14 @@ func profileDTO(p profile) profile {
 	if p.BannerURL != "" {
 		p.BannerURL = profileMediaPath(p.ID, "banner")
 	}
+	// バッジの種類は、取得先の呼び名ではなく4つに揃えた名前で返す (#169)。
+	if kind := badgeOf(&p); kind == badgeNone {
+		p.Verified = nil
+	} else {
+		v := *p.Verified
+		v.Type = string(kind)
+		p.Verified = &v
+	}
 	return p
 }
 
@@ -168,6 +176,14 @@ func (srv *server) profile(req plugin.Request) (any, error) {
 		return nil, err
 	}
 	out["subscriberCount"] = count
+	if moderator {
+		// 「…」のメニューで、「すべて」に出すかを選ぶため (#169)。
+		if account, err := srv.store.Account(ctx, xUserID); err != nil {
+			return nil, err
+		} else if account != nil {
+			out["allTimeline"] = account.AllTimeline
+		}
+	}
 	subs, err := srv.store.Subscriptions(ctx, req.UserID())
 	if err != nil {
 		return nil, err

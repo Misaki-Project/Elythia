@@ -240,6 +240,7 @@ func (srv *server) register(r plugin.Router) {
 	r.POST("/admin/accounts/approved", srv.adminApprovedAccounts)
 	r.POST("/admin/accounts/pending", srv.adminPendingAccounts)
 	r.POST("/admin/account", srv.adminAccount)
+	r.POST("/admin/account/all-timeline", srv.adminSetAllTimeline)
 	r.POST("/admin/account/subscribers", srv.adminAccountSubscribers)
 	r.POST("/admin/account/subscribers/remove", srv.adminRemoveSubscriber)
 	r.POST("/admin/user/subscriptions", srv.adminUserSubscriptions)

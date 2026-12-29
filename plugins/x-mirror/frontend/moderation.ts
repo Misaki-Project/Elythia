@@ -4,7 +4,7 @@
  */
 
 import { api } from './api.js';
-import type { Block } from './api.js';
+import type { AllTimeline, Badge, Block } from './api.js';
 import { alert, confirm, form } from '@/plugin-api.js';
 
 // プロフィールの「…」とアカウントのモデレーションの画面で、同じ聞き方をする。
@@ -33,6 +33,24 @@ export async function blockAccount(handle: string): Promise<boolean> {
 export async function unblockAccount(handle: string, blocked: Block | undefined): Promise<boolean> {
 	if (!await confirm({ title: `@${handle} の取得を再開する`, text: '止めたときに非表示にしたポストも、表示に戻ります(削除したものは戻りません)。', okText: '再開する' })) return false;
 	return run('admin/blocks/remove', blocked?.xUserId != null ? { xUserId: blocked.xUserId } : { handle });
+}
+
+// 「すべて」のタイムラインに出す条件の、バッジの呼び方 (#169)。
+export const badgeItems: { value: Badge; label: string }[] = [
+	{ value: 'government', label: '政府・行政機関(灰)' },
+	{ value: 'organization', label: '組織(金)' },
+	{ value: 'individual', label: '個人(青)' },
+	{ value: 'none', label: 'バッジなし' },
+];
+
+export const allTimelineItems: { value: AllTimeline; label: string }[] = [
+	{ value: 'default', label: '既定(バッジの条件どおり)' },
+	{ value: 'always', label: '常に出す' },
+	{ value: 'never', label: '出さない' },
+];
+
+export function setAllTimeline(xUserId: string, allTimeline: AllTimeline): Promise<boolean> {
+	return run('admin/account/all-timeline', { xUserId, allTimeline });
 }
 
 async function run(endpoint: string, params: Record<string, unknown>): Promise<boolean> {
