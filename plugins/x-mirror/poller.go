@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/elythia-network/elythia/plugin"
 )
 
 var (
@@ -26,6 +28,38 @@ type poller struct {
 	log    *slog.Logger
 	// fallback is nil in production (sharedFeedFallback を使う)。テストは自分の分を持つ。
 	fallback *feedFallback
+	// notify tells the open timelines that there is something new (#168)。
+	// nil なら知らせない (画面からの取得で作る poller と、知らせを見ないテスト)。
+	notify func(context.Context) error
+}
+
+// timelineEvent is the client event of notify. ログインしている利用者なら誰にでも
+// 届くので、中身は付けない。誰の何が増えたかは、画面がタイムラインの API で
+// 読み直して知る (見られるものだけが返る)。
+const timelineEvent = "timeline"
+
+// pollAndNotify polls an account and, when that put something new in its
+// timeline, tells the open screens. 途中で止まっても、そこまでに保存した分は
+// 知らせる。知らせられなくても、画面が開き直すか間隔で読み直すので失敗にしない。
+func (p *poller) pollAndNotify(ctx context.Context, account dueAccount, now time.Time) error {
+	if p.notify == nil {
+		return p.pollAccount(ctx, account, now)
+	}
+	before, err := p.store.TimelineSize(ctx, account.XUserID)
+	if err != nil {
+		return err
+	}
+	pollErr := p.pollAccount(ctx, account, now)
+	after, err := p.store.TimelineSize(ctx, account.XUserID)
+	if err != nil {
+		return errors.Join(pollErr, err)
+	}
+	if after > before {
+		if err := p.notify(ctx); err != nil && !errors.Is(err, plugin.ErrClientEventsUnavailable) {
+			p.log.Warn("x-mirror could not tell the screens about new posts", "error", err)
+		}
+	}
+	return pollErr
 }
 
 // newerID compares two status IDs as numbers without parsing them.
@@ -50,7 +84,7 @@ func (p *poller) RunDue(ctx context.Context, now time.Time) error {
 		return err
 	}
 	for _, account := range due {
-		err := p.pollAccount(ctx, account, now)
+		err := p.pollAndNotify(ctx, account, now)
 		if errors.Is(err, errPaused) || errors.Is(err, errBudgetExceeded) || errors.Is(err, errLenderUnavailable) {
 			// 残りは次の回に回す。止まっている間に叩き続けない。
 			p.log.Info("x-mirror update stopped", "reason", err.Error())

@@ -1173,7 +1173,16 @@ import { MkInput, MkButton, MkFolder, MkLoading } from '@/plugin-api.js';
 import { MkSelect, MkSwitch, MkAvatar, MkUserName, MkTime, PageWithHeader, useMkSelect, definePage, getUsers } from '@/plugin-api.js';
 // #4405 から
 import { MkRadios } from '@/plugin-api.js';
+// 自分のタイムラインに新着を足すとき
+import { MkTimelineNewNotes, useTimelineScroll } from '@/plugin-api.js';
 ```
+
+タイムラインを自分で描くプラグインが新着を足すときは、`useTimelineScroll(rootEl, { onTop })`で
+先頭を見ているか (`isTop()`) を確かめ、下の方を読んでいるあいだは足さずに、一覧の頭へ
+`MkTimelineNewNotes` (本体と同じ「新しいノート」の知らせ) を出す。押されたら足して
+`scrollToTop()`を呼び、先頭まで戻ってきたとき (`onTop`) も足す。`hidden`は、画面が見えていない
+(タブが裏、`KeepAlive`で裏) あいだ真になるので、そのあいだは読みに行かない。例は同梱の
+`x-mirror`の`frontend/XTimeline.vue`にある。
 
 `getUsers(ids)` は ID の重複を除き、`users/show` を 100 件ずつ呼んで公開ユーザー情報 (`PluginUser`) を返す。見えないユーザー (存在しない・凍結中など) は結果から黙って消えるので、件数は入力以下になり順序も保証しない。形式が不正な ID が混ざると、その 100 件のまとまりごと失敗する。`PluginUser` は misskey-js の `UserLite` そのままで (MkAvatar / MkUserName にそのまま渡すため)、upstream が型を変えると一緒に変わる。
 
@@ -2330,6 +2339,8 @@ PluginPage: { path, component, navTitle?, navIcon?, explore?, loginRequired?, ad
         MkA / MkUrl
         MkNote (タイムラインと同じノートの表示。props: note。notes/show などの応答をそのまま渡す)
         useMkSelect / definePage
+        MkTimelineNewNotes (タイムラインの頭の「新しいノート」の知らせ。emits: click)
+        useTimelineScroll (一覧の先頭を見ているか、画面が見えているか)
         MkPluginSecrets (秘密の値の入力欄。props: plugin)
         MkSensitiveMedia (センシティブなメディアを隠す枠。props: isSensitive / type / size / controls)
         MkTranslation (ノートと同じ翻訳の枠。props: translating / translation)
