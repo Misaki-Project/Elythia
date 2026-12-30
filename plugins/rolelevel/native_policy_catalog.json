@@ -58,6 +58,7 @@
     { "key": "optOutNotificationTypes", "kind": "stringSet" },
     { "key": "pinLimit", "kind": "number" },
     { "key": "rateLimitFactor", "kind": "number" },
+    { "key": "remoteNoteRetentionDays", "kind": "number" },
     { "key": "scheduledNoteLimit", "kind": "number" },
     { "key": "uploadableFileTypes", "kind": "stringSet" },
     { "key": "userEachUserListsLimit", "kind": "number" },

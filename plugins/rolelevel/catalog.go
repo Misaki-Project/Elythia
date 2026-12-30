@@ -186,6 +186,9 @@ func fxTwitterQuotaBounds(key string) (minimum, maximum float64, ok bool) {
 	// 同梱プラグイン x-mirror の購読数。範囲は host の validation.go と揃える。
 	case "xMirrorSubscriptionLimit":
 		return 0, 1000, true
+	// 同梱プラグイン remote-notes の保存日数。範囲は host の validation.go と揃える。
+	case "remoteNoteRetentionDays":
+		return 0, 3650, true
 	default:
 		return 0, 0, false
 	}

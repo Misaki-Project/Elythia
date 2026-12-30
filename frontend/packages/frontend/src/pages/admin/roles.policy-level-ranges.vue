@@ -123,7 +123,7 @@ const numericPolicyKeys = new Set([
 	'hsrRefreshIntervalMinutes', 'hsrUidLimit',
 	'genshinUidLimit', 'deliveryTargetsPresetLimit',
 	'fxTwitterColdFetchesPerHour', 'fxTwitterColdFetchesPerDay',
-	'xMirrorSubscriptionLimit',
+	'xMirrorSubscriptionLimit', 'remoteNoteRetentionDays',
 	'inviteExpirationTime', 'inviteLimit', 'inviteLimitCycle', 'maxFileSizeMb', 'mentionLimit',
 	'noteDraftLimit', 'noteEachClipsLimit', 'pinLimit', 'rateLimitFactor', 'scheduledNoteLimit',
 	'userEachUserListsLimit', 'userListLimit', 'webhookLimit', 'wordMuteLimit',
@@ -146,6 +146,7 @@ const fxQuotaBounds = computed(() => {
 	if (props.policyKey === 'fxTwitterColdFetchesPerHour') return { min: 1, max: 10000 };
 	if (props.policyKey === 'fxTwitterColdFetchesPerDay') return { min: 1, max: 100000 };
 	if (props.policyKey === 'xMirrorSubscriptionLimit') return { min: 0, max: 1000 };
+	if (props.policyKey === 'remoteNoteRetentionDays') return { min: 0, max: 3650 };
 	return undefined;
 });
 const rangeTypes = computed(() => [
@@ -171,6 +172,7 @@ function defaultValue(): unknown {
 	if (props.policyKey === 'fxTwitterColdFetchesPerHour') return 100;
 	if (props.policyKey === 'fxTwitterColdFetchesPerDay') return 600;
 	if (props.policyKey === 'xMirrorSubscriptionLimit') return 20;
+	if (props.policyKey === 'remoteNoteRetentionDays') return 0;
 	return isGenshinRefresh.value ? 10 : null;
 }
 

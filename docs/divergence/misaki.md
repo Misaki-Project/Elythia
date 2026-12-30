@@ -26,6 +26,8 @@ APIキーで呼べるのは`POST /api/plugin/role-level/admin/change-exp`だけ�
 
 `canUseXMirrorTimeline` / `canViewXMirrorPost` / `canViewXMirrorProfile` / `canSubscribeXMirror`(既定はすべてtrue)と`xMirrorSubscriptionLimit`(既定20、0〜1000)は、同梱プラグイン`x-mirror`の機能ごとの可否と、1人が購読できるXのアカウントの数で、native policyとrole-levelの範囲設定に載せる(#77)。既定では全員に開き、絞りたい運営者がロールで止める。購読を止めても、購読をやめる操作はできる。上限を下げても作成済みの購読は削除しない。
 
+`remoteNoteRetentionDays`(既定0、0〜3650)は、同梱プラグイン`remote-notes`がリモートの利用者のノートを1日1回の整理で消すまでの日数で、native policyとrole-levelの範囲設定に載せる。0は消さない。同じ優先度のロールが重なるときは、0が1つでもあれば0、なければ最大値を取る(ほかの数値のpolicyは最大値)。何を消すかは本体の`plugin.PruneRemoteNotes`が決め、返信・リノート・引用と、ローカルの利用者が関わったノートは残す。日数は投稿の時刻から数える。本家由来の「リモートのノートの掃除」(サーバー全体で1つの日数、返信のツリーごと消す)とは別に動き、互いの設定は影響しない。どちらも、検索のインデックスとチャートの値は直さない。
+
 ## 外部プラグインの固定コミット
 
 `.github/workflows/misaki-image.yml`は、本体を実行対象の不変commitから、外部プラグインを次のSHAからビルドする。プラグインのソースを本体へ直接取り込まず、`role-level`だけは本体に同梱する。この表はworkflowの`plugins`入力の記録であり、上流追従だけを理由にpinを動かさない。

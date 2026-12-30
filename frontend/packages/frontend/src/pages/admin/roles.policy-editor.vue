@@ -678,6 +678,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<template #valueText>{{ xMirrorSubscriptionLimit }}</template>
 			<template #default="{ disabled }"><MkInput v-model="xMirrorSubscriptionLimit" type="number" :min="0" :max="1000" :step="1" :disabled="disabled"><template #caption>{{ i18n.ts._mkgoRolePolicy.xMirrorSubscriptionLimit_caption }}</template></MkInput></template>
 		</XFolder>
+		<XFolder v-if="matchQuery([i18n.ts._mkgoRolePolicy.remoteNoteRetentionDays, 'remoteNoteRetentionDays'])" v-model:policyMeta="remoteNoteRetentionDaysMeta" :isBaseRole="isBaseRole" :readonly="readonly" :levelConfig="levelConfig" policyKey="remoteNoteRetentionDays" data-policy-key="remoteNoteRetentionDays">
+			<template #label>{{ i18n.ts._mkgoRolePolicy.remoteNoteRetentionDays }}</template>
+			<template #valueText>{{ remoteNoteRetentionDays }}</template>
+			<template #default="{ disabled }"><MkInput v-model="remoteNoteRetentionDays" type="number" :min="0" :max="3650" :step="1" :disabled="disabled"><template #caption>{{ i18n.ts._mkgoRolePolicy.remoteNoteRetentionDays_caption }}</template></MkInput></template>
+		</XFolder>
 	</div>
 </template>
 
@@ -782,6 +787,7 @@ const mkGoPolicyMetaKeys: string[] = [
 	'canViewXMirrorProfile',
 	'canSubscribeXMirror',
 	'xMirrorSubscriptionLimit',
+	'remoteNoteRetentionDays',
 ];
 
 function setPolicyMeta(incoming: Partial<PolicyMetaRecord> | undefined): PolicyMetaRecord {
@@ -902,6 +908,9 @@ const canSubscribeXMirrorMeta = mkGoPolicyMeta('canSubscribeXMirror');
 const xMirrorSubscriptionLimitModel = mkGoPolicyValue('xMirrorSubscriptionLimit', 20);
 const xMirrorSubscriptionLimit = computed({ get: () => xMirrorSubscriptionLimitModel.value, set: (value: number) => { if (Number.isInteger(value) && value >= 0 && value <= 1000) xMirrorSubscriptionLimitModel.value = value; } });
 const xMirrorSubscriptionLimitMeta = mkGoPolicyMeta('xMirrorSubscriptionLimit');
+const remoteNoteRetentionDaysModel = mkGoPolicyValue('remoteNoteRetentionDays', 0);
+const remoteNoteRetentionDays = computed({ get: () => remoteNoteRetentionDaysModel.value, set: (value: number) => { if (Number.isInteger(value) && value >= 0 && value <= 3650) remoteNoteRetentionDaysModel.value = value; } });
+const remoteNoteRetentionDaysMeta = mkGoPolicyMeta('remoteNoteRetentionDays');
 
 const genshinRefreshIntervalModel = mkGoPolicyValue('genshinRefreshIntervalMinutes', 10);
 const genshinRefreshIntervalMinutes = computed({

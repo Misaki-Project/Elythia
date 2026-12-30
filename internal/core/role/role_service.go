@@ -360,6 +360,8 @@ type Service struct {
 	userRoleEpoch    map[string]uint64
 	userRoleFlights  map[string]int
 	allUserRoleEpoch uint64
+	// userRoleCacheSweepAt は、期限の切れた entry を次に掃く時刻 (pruneExpiredRolesLocked)。
+	userRoleCacheSweepAt time.Time
 
 	// rolesListCache は roleRepo.List() 結果の TTL キャッシュ (#1030)。
 	// evaluateConditionalRoles から呼ばれて全 role を fetch する経路で、cache
@@ -631,11 +633,29 @@ func (s *Service) resolveUserRoleSnapshot(userID string) (userRoleSnapshot, erro
 			}
 		}
 		if mayPublish {
+			s.pruneExpiredRolesLocked(now)
 			s.userRoleCache[userID] = &roleCacheEntry{snapshot: snapshot.clone(), expiresAt: cacheExpiry}
 		}
 	}
 	s.userRoleCacheMu.Unlock()
 	return snapshot.clone(), nil
+}
+
+// pruneExpiredRolesLocked drops expired entries, at most once per roleCacheTTL.
+// The caller holds userRoleCacheMu.
+//
+// entry は同じ利用者をもう一度引くまで残るので、リモートの利用者を1人ずつ引く処理
+// (同梱プラグイン remote-notes の1日1回の整理) が、全員分をメモリに残してしまう。
+func (s *Service) pruneExpiredRolesLocked(now time.Time) {
+	if now.Before(s.userRoleCacheSweepAt) {
+		return
+	}
+	s.userRoleCacheSweepAt = now.Add(roleCacheTTL)
+	for id, entry := range s.userRoleCache {
+		if !now.Before(entry.expiresAt) {
+			delete(s.userRoleCache, id)
+		}
+	}
 }
 
 // GetUserRoles returns all active roles applied to the user. The returned
@@ -1644,6 +1664,15 @@ func aggregatePolicyValues(key string, baseVal any, values []any) any {
 				return best
 			}
 			return baseVal
+		}
+		if key == "remoteNoteRetentionDays" {
+			// 0 は「消さない」で、日数としては一番長い。max のままだと、残すと決めた
+			// ロールと日数を決めたロールが重なった人のノートが消える。
+			for _, value := range values {
+				if n, ok := intBaseNumber(value); ok && n.integer && n.intValue == 0 {
+					return 0
+				}
+			}
 		}
 		return maxNumber(values, baseVal)
 	case float64:

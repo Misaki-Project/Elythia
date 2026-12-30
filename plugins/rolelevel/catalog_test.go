@@ -42,6 +42,7 @@ func TestFxTwitterQuotaConstantsRequireBoundedIntegers(t *testing.T) {
 		{"fxTwitterColdFetchesPerHour", 1, 10000},
 		{"fxTwitterColdFetchesPerDay", 1, 100000},
 		{"xMirrorSubscriptionLimit", 0, 1000},
+		{"remoteNoteRetentionDays", 0, 3650},
 	} {
 		t.Run(tt.key, func(t *testing.T) {
 			for _, value := range []any{tt.min, tt.max, float64(tt.max)} {

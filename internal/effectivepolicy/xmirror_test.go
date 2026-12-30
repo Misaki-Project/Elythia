@@ -18,6 +18,7 @@ func TestXMirrorPolicyBounds(t *testing.T) {
 		{"canViewXMirrorProfile", true, booleans, notBoolean},
 		{"canSubscribeXMirror", true, booleans, notBoolean},
 		{"xMirrorSubscriptionLimit", 20, []any{0, 20, 1000, int64(5), float64(3)}, []any{-1, 1001, int64(-1), int64(1001), float64(1001), 1.5, "1", true, nil, math.NaN(), math.Inf(1)}},
+		{"remoteNoteRetentionDays", 0, []any{0, 30, 3650, int64(5), float64(3)}, []any{-1, 3651, int64(-1), int64(3651), float64(3651), 1.5, "1", true, nil, math.NaN(), math.Inf(1)}},
 	} {
 		if Defaults()[tc.key] != tc.defaultValue {
 			t.Fatalf("%sの既定値が不正: %v", tc.key, Defaults()[tc.key])

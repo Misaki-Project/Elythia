@@ -69,6 +69,7 @@ func TestLegacyMigrationPolicyAllowlistMatchesCatalog(t *testing.T) {
 			key == "canUseFxTwitterPreview" || key == "fxTwitterColdFetchesPerHour" || key == "fxTwitterColdFetchesPerDay" ||
 			key == "canUseXMirrorTimeline" || key == "canViewXMirrorPost" || key == "canViewXMirrorProfile" ||
 			key == "canSubscribeXMirror" || key == "xMirrorSubscriptionLimit" ||
+			key == "remoteNoteRetentionDays" ||
 			key == "canEditNote" {
 			if strings.Contains(legacySQL, "'"+key+"'") {
 				t.Fatal("新policyが適用済みlegacy migrationへ混入しています")
