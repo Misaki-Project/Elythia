@@ -30,6 +30,6 @@ test.describe('UI: /settings/apps marks unused tokens', () => {
     await expect(page.getByText('pw-recent').first()).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('app-token-stale')).toHaveCount(1);
     await expect(page.getByTestId('app-token-stale')).toContainText('No use recorded for 90 days or more');
-    await expect(page.getByText('Up to Elythia 2.3.0', { exact: false })).toBeVisible();
+    await expect(page.getByText('Up to Vereffenia 2.3.0', { exact: false })).toBeVisible();
   });
 });

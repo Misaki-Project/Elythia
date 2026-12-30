@@ -144,7 +144,7 @@ export const navbarItemDef = reactive<{
 		to: '/my/achievements',
 	},
 	games: {
-		title: 'Elythia Games',
+		title: 'Vereffenia Games',
 		icon: 'ti ti-device-gamepad',
 		to: '/games',
 	},

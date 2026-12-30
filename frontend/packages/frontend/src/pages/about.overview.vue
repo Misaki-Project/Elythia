@@ -28,7 +28,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				純正 backend では mkGoVersion が無いので従来どおり Misskey 行だけになる。
 			-->
 			<MkKeyValue v-if="mkGoVersion" :copy="mkGoVersion">
-				<template #key>Elythia</template>
+				<template #key>Vereffenia</template>
 				<template #value>{{ mkGoVersion }}</template>
 			</MkKeyValue>
 			<MkKeyValue v-else :copy="serverMisskeyVersion">

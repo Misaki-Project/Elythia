@@ -39,7 +39,7 @@ func TestAPIDoc(t *testing.T) {
 	assert.Empty(t, rec.Header().Get("Content-Security-Policy-Report-Only"))
 
 	body := rec.Body.String()
-	assert.Contains(t, body, "<title>Elythia API</title>")
+	assert.Contains(t, body, "<title>Vereffenia API</title>")
 	assert.Contains(t, body, `<link rel="icon" href="/favicon.ico">`)
 	// 本家の名前やロゴは出さない。
 	assert.NotContains(t, strings.ToLower(body), "misskey")

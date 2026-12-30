@@ -11,7 +11,7 @@ import { expect, test } from '@playwright/test';
 import { callChecked, checkResponse, compileResponseSchemas, knownDateBug, responseSchemas } from '../../../fixtures/api_schema';
 import { isTsBackend } from '../../../fixtures/backend';
 
-const ELYTHIA = { tags: ['Elythia'] };
+const ELYTHIA = { tags: ['Vereffenia'] };
 const ok = (schema: Record<string, unknown>) => ({ '200': { content: { 'application/json': { schema } } } });
 
 // 本家の operation が引く Up と、独自の operation だけが引く Own・Wrap・Outer、Outer からだけ引かれる

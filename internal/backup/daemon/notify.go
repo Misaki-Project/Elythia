@@ -53,7 +53,7 @@ type Event struct {
 // Text renders e as one human-readable message.
 func (e Event) Text() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[Elythia backup] %s: ", e.Instance)
+	fmt.Fprintf(&b, "[Vereffenia backup] %s: ", e.Instance)
 	switch e.Kind {
 	case EventFailure:
 		fmt.Fprintf(&b, "%s failed", e.Stage)

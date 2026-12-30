@@ -1,6 +1,10 @@
-# Elythia
+# Vereffenia
 
-Elythiaは、Goで書かれたActivityPubサーバーです。[Misskey](https://github.com/misskey-dev/misskey)から生まれ、Misskeyのクライアントや連合との互換性を保ちながら、独自の機能を育てています。
+Vereffenia(ヴェレフェニア)は、[Elythia](https://github.com/Elythia-Network/elythia)をもとに、Misaki-Projectが独自の機能を足しているActivityPubサーバーです。Elythiaは、Goで書かれた[Misskey](https://github.com/misskey-dev/misskey)互換のサーバーです。
+
+名前は、ラテン語のvere(真に)とef-(外へ)から着想した造語です。変えたのは画面の表記だけで、連合で名乗るソフトウェア名、実行ファイル、設定、このリポジトリのドキュメントでは`elythia` / Elythiaのままです。
+
+Vereffeniaの不具合は、Elythiaではなく[このリポジトリ](https://github.com/Misaki-Project/Elythia/issues)へ報告してください。
 
 ## 特徴
 

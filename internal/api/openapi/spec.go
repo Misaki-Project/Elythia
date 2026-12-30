@@ -21,20 +21,20 @@ import (
 )
 
 // ElythiaTag is the tag of the endpoints upstream Misskey does not have.
-const ElythiaTag = "Elythia"
+const ElythiaTag = "Vereffenia"
 
 // The descriptions of the endpoints only Elythia has.
 //
 // 型を付けていないものがあることを、読む人がタグと各エンドポイントの両方で
 // 分かるようにする。宣言の無いもの(プラグインのルートなど)は型を持たない。
 const (
-	elythiaTagDescription = "Elythia独自のエンドポイント。プラグインのエンドポイントなど、引数と応答の型を載せていないものがあります。"
+	elythiaTagDescription = "Vereffenia独自のエンドポイント。プラグインのエンドポイントなど、引数と応答の型を載せていないものがあります。"
 	// elythiaOperationDescription is the description of an endpoint
 	// declared in neither file.
-	elythiaOperationDescription = "Elythia独自のエンドポイントです。引数と応答の型は載せていません。"
+	elythiaOperationDescription = "Vereffenia独自のエンドポイントです。引数と応答の型は載せていません。"
 	// elythiaTypedDescription replaces upstream's "No description
 	// provided." of a declared endpoint.
-	elythiaTypedDescription = "Elythia独自のエンドポイントです。"
+	elythiaTypedDescription = "Vereffenia独自のエンドポイントです。"
 )
 
 // Route is one endpoint Elythia serves under /api.
@@ -279,9 +279,9 @@ func (g *Generator) Spec(opts Options) ([]byte, error) {
 	doc.set("openapi", "3.1.0")
 	info := newObject()
 	info.set("version", fmt.Sprintf("%s (Misskey %s 互換)", opts.Version, opts.MisskeyVersion))
-	info.set("title", "Elythia API")
-	info.set("description", "ElythiaのAPIです。本家Misskeyと互換のエンドポイントは、引数と応答の型つきで載せています。"+
-		"Elythia独自のエンドポイントは「"+ElythiaTag+"」のタグにまとめています。\n\n"+
+	info.set("title", "Vereffenia API")
+	info.set("description", "VereffeniaのAPIです。本家Misskeyと互換のエンドポイントは、引数と応答の型つきで載せています。"+
+		"Vereffenia独自のエンドポイントは「"+ElythiaTag+"」のタグにまとめています。\n\n"+
 		"認証が要るエンドポイントは、本文の`i`かヘッダーの`Authorization: Bearer <token>`でアクセストークンを渡します。")
 	doc.set("info", info)
 	ext := newObject()

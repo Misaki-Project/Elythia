@@ -20,7 +20,7 @@ import addFormats from 'ajv-formats';
 import { baseURL } from './api';
 
 /** The tag /api.json puts on the Elythia endpoints. */
-export const ELYTHIA_TAG = 'Elythia';
+export const ELYTHIA_TAG = 'Vereffenia';
 
 /** The format of dates upstream Misskey sends (`Date.prototype.toISOString`). */
 export const UPSTREAM_DATE_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;

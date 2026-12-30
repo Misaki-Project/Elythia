@@ -33,7 +33,7 @@ func TestWrapHTML_SiteNameDefault(t *testing.T) {
 		BodyHTML: "x",
 	})
 	assert.NotContains(t, got, "<img ", "LogoURL 空ならロゴ画像は埋まらない")
-	assert.Contains(t, got, ">Elythia<", "site name デフォルトは Elythia")
+	assert.Contains(t, got, ">Vereffenia<", "site name デフォルトは Vereffenia")
 }
 
 // Subject の HTML escape (XSS 防御)

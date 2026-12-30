@@ -118,9 +118,9 @@ _role:
 _aboutMkGo:
   sourceCodeOfThisServer: "Source code of this server"
   sourceCodeOfThisServerDescription: "The code actually running on this server. If it has been modified, the modified code is available here."
-  sourceCodeOfMkGo: "Elythia itself (backend and frontend)"
+  sourceCodeOfMkGo: "Elythia, which this is based on"
   license: "License"
-  elythiaNetworkDescription: "Elythia is developed here. Bug reports and suggestions are welcome."
+  elythiaNetworkDescription: "Elythia, which Vereffenia is based on, is developed here. Please do not report Vereffenia bugs there."
 _relayHealth:
   trackingSince: "Receipts from relays are counted since {date}."
   stale: "Nothing has arrived for {n} days or more. The relay may have stopped, or the subscription may have ended."

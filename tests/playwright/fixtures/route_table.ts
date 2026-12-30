@@ -236,7 +236,7 @@ export const ROUTE_TABLE: RouteEntry[] = [
   // そのほか
   { route: '/about', kind: 'public', area: 'misc', path: at('/about'), marker: () => ({ title: 'Instance Information', text: 'Overview' }) },
   { route: '/about-misskey', kind: 'public', area: 'misc', path: at('/about-misskey'), marker: () => ({ title: 'About Misskey' }) },
-  { route: '/about-elythia', kind: 'public', area: 'misc', path: at('/about-elythia'), marker: () => ({ title: 'About Elythia', testId: 'about-elythia-server-source' }) },
+  { route: '/about-elythia', kind: 'public', area: 'misc', path: at('/about-elythia'), marker: () => ({ title: 'About Vereffenia', testId: 'about-elythia-server-source' }) },
   { route: '/contact', kind: 'public', area: 'misc', path: at('/contact'), marker: () => ({ title: 'Contact', text: 'Device information' }) },
   { route: '/ads', kind: 'public', area: 'misc', path: at('/ads'), marker: () => ({ title: 'Advertisements' }) },
   { route: '/invite', kind: 'public', area: 'misc', path: at('/invite'), marker: () => ({ title: 'Invite', api: 'invite/limit' }), signedOut: callsSignedInApi },
@@ -253,7 +253,7 @@ export const ROUTE_TABLE: RouteEntry[] = [
   { route: '/miauth/:session', kind: 'public', area: 'misc', path: at('/miauth/00000000-0000-4000-8000-000000000000?name=rt-miauth'), marker: () => ({ title: 'MiAuth', text: 'Select account' }) },
   { route: '/install-extentions', kind: 'redirect', area: 'misc', path: at('/install-extentions'), redirectTo: at('/install-extensions') },
   { route: '/install-extensions', kind: 'login', area: 'misc', path: at('/install-extensions'), marker: () => ({ title: 'Install from external site', text: 'Invalid parameters' }) },
-  { route: '/games', kind: 'public', area: 'misc', path: at('/games'), marker: () => ({ title: 'Elythia Games' }) },
+  { route: '/games', kind: 'public', area: 'misc', path: at('/games'), marker: () => ({ title: 'Vereffenia Games' }) },
   { route: '/clicker', kind: 'login', area: 'misc', path: at('/clicker'), marker: () => ({ title: '🍪👈', testId: 'count' }) },
   { route: '/bubble-game', kind: 'login', area: 'misc', path: at('/bubble-game'), marker: () => ({ title: 'Bubble Game' }) },
   { route: '/bubble-game/versus/history/:userId?', kind: 'login', area: 'misc', path: at('/bubble-game/versus/history'), marker: () => ({ title: 'Match history', api: 'bubble-game/versus/history' }) },

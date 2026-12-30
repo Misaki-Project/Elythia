@@ -9,7 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<div class="_spacer" style="--MI_SPACER-w: 600px; --MI_SPACER-min: 20px;">
 		<div class="_gaps_m">
 			<div v-panel :class="$style.banner">
-				<div :class="$style.bannerName">Elythia</div>
+				<div :class="$style.bannerName">Vereffenia</div>
 				<div v-if="mkGoVersion" :class="$style.bannerVersion">v{{ mkGoVersion }}</div>
 			</div>
 
@@ -51,6 +51,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<div v-if="serverRepositoryUrl" :class="$style.caption">
 						{{ i18n.ts._aboutMkGo.sourceCodeOfThisServerDescription }}
 					</div>
+					<!-- Misaki: この fork のソース。サーバーの案内先が同じなら二度出さない -->
+					<FormLink v-if="serverRepositoryUrl !== PRODUCT_REPOSITORY_URL" data-testid="about-product-source" :to="PRODUCT_REPOSITORY_URL" external>
+						<template #icon><i class="ti ti-git-fork"></i></template>
+						Vereffenia
+						<template #suffix>GitHub</template>
+					</FormLink>
 					<FormLink v-if="serverRepositoryUrl !== MKGO_REPOSITORY_URL" data-testid="about-elythia-upstream-source" :to="MKGO_REPOSITORY_URL" external>
 						<template #icon><i class="ti ti-brand-golang"></i></template>
 						{{ i18n.ts._aboutMkGo.sourceCodeOfMkGo }}
@@ -111,6 +117,7 @@ import { definePage } from '@/page.js';
 // 位置づけで、**このサーバーが動かしているコード** (instance.repositoryUrl) とは
 // 別物として並べる。backend 側は internal/config.MkGoRepositoryURL に同じ値を持ち、
 // meta.repositoryUrl の既定値と nodeinfo の software.repository がそれを使う (#2700)。
+const PRODUCT_REPOSITORY_URL = 'https://github.com/Misaki-Project/Elythia';
 const MKGO_REPOSITORY_URL = 'https://github.com/Elythia-Network/elythia';
 
 // Elythia の開発の拠点 (GitHub の組織)。
@@ -133,7 +140,7 @@ const mkGoVersion = instance.mkGoVersion ?? null;
 // なるので、そのときは版だけ出す。
 const elythiaVersion = computed(() => {
 	const commit = instance.mkGoCommit;
-	return commit ? `Elythia ${mkGoVersion} (${commit})` : `Elythia ${mkGoVersion}`;
+	return commit ? `Vereffenia ${mkGoVersion} (${commit})` : `Vereffenia ${mkGoVersion}`;
 });
 
 // このサーバーが動かしているコードの案内先。未設定 (null / 空文字 / upstream の列

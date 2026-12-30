@@ -8,7 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<XBackdrop/>
 	<div :class="$style.logoWrapper">
 		<div :class="$style.poweredBy">Powered by</div>
-		<div :class="$style.elythia"><img :src="elythiaIcon" alt="" :class="$style.elythiaIcon"/>Elythia</div>
+		<div :class="$style.elythia"><img :src="elythiaIcon" alt="" :class="$style.elythiaIcon"/>Vereffenia</div>
 	</div>
 	<div :class="$style.contents">
 		<MkVisitorDashboard/>

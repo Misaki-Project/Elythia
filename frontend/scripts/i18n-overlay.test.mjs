@@ -5,9 +5,11 @@
 
 // @ts-check
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 // build() と型の生成が使う実装そのものを試す (書き写すと食い違う)
 import { overlayLocale } from '../packages/i18n/src/elythia.ts';
+import { PRODUCT_NAME, PRODUCT_REPOSITORY_URL, renameProduct } from '../packages/i18n/src/product-name.ts';
 
 test('overlays words section by section and keeps the upstream words it does not touch', () => {
 	const upstream = { ok: 'OK', _section: { a: 'A', b: 'B' } };
@@ -56,4 +58,31 @@ test('an empty or missing file leaves the upstream words as they are', () => {
 	assert.deepEqual(overlayLocale(upstream, null), upstream);
 	assert.deepEqual(overlayLocale(upstream, undefined), upstream);
 	assert.deepEqual(overlayLocale(upstream, {}), upstream);
+});
+
+test('renameProduct shows the name of this fork, and keeps commands, URLs and the credit', () => {
+	assert.deepEqual(renameProduct({
+		a: 'Elythiaについて。Elythiaを使う',
+		b: 'An Elythia restart. an "Elythia instance"',
+		c: "la qualité d'Elythia, D’Elythia",
+		url: 'enter https://github.com/Elythia-Network/elythia.',
+		other: 'https://github.com/Elythia-Network',
+		command: 'elythia backup restore',
+		_aboutMkGo: { license: 'Elythia', sourceCodeOfMkGo: 'Elythia', elythiaNetworkDescription: 'Elythia' },
+	}), {
+		a: 'Vereffeniaについて。Vereffeniaを使う',
+		b: 'A Vereffenia restart. a "Vereffenia instance"',
+		c: 'la qualité de Vereffenia, De Vereffenia',
+		url: `enter ${PRODUCT_REPOSITORY_URL}.`,
+		other: 'https://github.com/Elythia-Network',
+		command: 'elythia backup restore',
+		_aboutMkGo: { license: 'Vereffenia', sourceCodeOfMkGo: 'Elythia', elythiaNetworkDescription: 'Elythia' },
+	});
+});
+
+test('the names shown by the backend and the about page are the same', () => {
+	const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+	assert.ok(read('../../internal/config/config.go').includes(`const DisplayName = "${PRODUCT_NAME}"`));
+	assert.ok(read('../packages/frontend/src/pages/about-elythia.vue').includes(`const PRODUCT_REPOSITORY_URL = '${PRODUCT_REPOSITORY_URL}'`));
+	assert.ok(read('../packages/frontend-shared/js/config.ts').includes(`siteName === '${PRODUCT_NAME}'`));
 });

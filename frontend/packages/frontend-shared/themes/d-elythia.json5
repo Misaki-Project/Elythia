@@ -3,9 +3,9 @@
 {
 	id: 'f0511ff1-b558-4556-998b-167bdd5db2cf',
 
-	name: 'Elythia Dark',
+	name: 'Vereffenia Dark',
 	author: 'Elythia',
-	desc: 'Default dark theme of Elythia',
+	desc: 'Default dark theme of Vereffenia',
 
 	base: 'dark',
 

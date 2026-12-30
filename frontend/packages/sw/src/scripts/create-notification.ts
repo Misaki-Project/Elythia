@@ -297,7 +297,7 @@ export async function createEmptyNotification(): Promise<void> {
 		(new URL(origin)).host,
 		{
 			// _VERSION_ は追従している本家の版 (frontend の package.json) なので、Elythia の版と取り違えないよう付けない
-			body: 'Elythia',
+			body: 'Vereffenia',
 			silent: true,
 			badge: iconUrl('null'),
 			tag: 'read_notification',

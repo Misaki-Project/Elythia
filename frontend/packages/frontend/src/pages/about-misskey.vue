@@ -18,7 +18,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 							ただし実際に動いているのは mk-go なので、実装の版も併記する (#2274)。
 							純正 backend では mkGoVersion が無いため表示されない。
 						-->
-						<div v-if="mkGoVersion" class="mkGoVersion">Elythia v{{ mkGoVersion }}</div>
+						<div v-if="mkGoVersion" class="mkGoVersion">Vereffenia v{{ mkGoVersion }}</div>
 						<span v-for="emoji in easterEggEmojis" :key="emoji.id" class="emoji" :data-physics-x="emoji.left" :data-physics-y="emoji.top" :class="{ _physics_circle_: !emoji.emoji.startsWith(':') }">
 							<MkCustomEmoji v-if="emoji.emoji[0] === ':'" class="emoji" :name="emoji.emoji" :normal="true" :noStyle="true" :fallbackToImage="true"/>
 							<MkEmoji v-else class="emoji unicode" :emoji="emoji.emoji" :normal="true" :noStyle="true"/>

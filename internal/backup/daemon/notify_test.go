@@ -72,9 +72,9 @@ var mismatchEvent = Event{
 }
 
 func TestEventText(t *testing.T) {
-	assert.Equal(t, "[Elythia backup] https://example.tld: verification found a broken backup (generation 20261001T040000Z): the backup did not pass verification\n- stage restorable: row counts differ\n- public.note: expected 10 rows, got 9", mismatchEvent.Text())
-	assert.Equal(t, "[Elythia backup] i: take failed: boom", Event{Kind: EventFailure, Instance: "i", Stage: "take", Message: "boom"}.Text())
-	assert.Equal(t, "[Elythia backup] i: no new backup: late", Event{Kind: EventDelay, Instance: "i", Message: "late"}.Text())
+	assert.Equal(t, "[Vereffenia backup] https://example.tld: verification found a broken backup (generation 20261001T040000Z): the backup did not pass verification\n- stage restorable: row counts differ\n- public.note: expected 10 rows, got 9", mismatchEvent.Text())
+	assert.Equal(t, "[Vereffenia backup] i: take failed: boom", Event{Kind: EventFailure, Instance: "i", Stage: "take", Message: "boom"}.Text())
+	assert.Equal(t, "[Vereffenia backup] i: no new backup: late", Event{Kind: EventDelay, Instance: "i", Message: "late"}.Text())
 }
 
 func TestWebhookGeneric(t *testing.T) {
@@ -113,7 +113,7 @@ func TestWebhookSlack(t *testing.T) {
 	require.NoError(t, testWebhook(t, h.URL, FormatSlack).Notify(context.Background(), e))
 	var body map[string]string
 	require.NoError(t, json.Unmarshal(h.received()[0], &body))
-	assert.Equal(t, "[Elythia backup] i: take failed: &lt;!channel&gt; a &amp; b &gt; c", body["text"])
+	assert.Equal(t, "[Vereffenia backup] i: take failed: &lt;!channel&gt; a &amp; b &gt; c", body["text"])
 
 	long := Event{Kind: EventFailure, Message: strings.Repeat("x", 5000)}
 	p, err := testWebhook(t, h.URL, FormatSlack).Payload(long)

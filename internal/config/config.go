@@ -57,7 +57,11 @@ const LegacyUserAgentProduct = "mk-go"
 //
 // 2.0.0 より前は本家と同じく "Misskey" を出していた。互換のために本家の名前を
 // 名乗る値 (`Bearer realm`、webhook の `X-Misskey-*` など) はここを使わない。
-const DisplayName = "Elythia"
+//
+// Misaki: この fork は画面にだけ Vereffenia と出す。nodeinfo と User-Agent は、Elythia
+// どうしの判定が壊れないよう SoftwareName / UserAgentProduct のまま変えない
+// (docs/divergence/misaki.md)。
+const DisplayName = "Vereffenia"
 
 // MkGoRepositoryURL is the canonical source repository of mk-go itself.
 //
