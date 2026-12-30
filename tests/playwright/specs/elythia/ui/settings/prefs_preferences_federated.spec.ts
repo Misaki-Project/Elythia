@@ -47,7 +47,7 @@ test.describe('settings: preferences (federated server)', () => {
         const name = await page.evaluate(() => {
           const site = document.querySelector<HTMLMetaElement>('meta[property="og:site_name"]')?.content;
           const address = new URL(document.querySelector<HTMLMetaElement>('meta[property="instance_url"]')?.content || window.location.href);
-          return (site === 'Elythia' || site === 'Misskey' || site == null) ? address.host : site;
+          return (site === 'Vereffenia' || site === 'Elythia' || site === 'Misskey' || site == null) ? address.host : site;
         });
         await expect(note.getByText(name, { exact: true })).toBeVisible();
       },

@@ -18,7 +18,7 @@ export const langs = _LANGS_;
 export const version = _VERSION_;
 // Elythia: サイト名が未設定のとき、サーバーは og:site_name に既定の名前を入れる (2.0.0 から Elythia、それより前と
 // 本家は Misskey)。どちらも「未設定」として扱い、ホスト名を出す
-export const instanceName = (siteName === 'Elythia' || siteName === 'Misskey' || siteName == null) ? host : siteName;
+export const instanceName = (siteName === 'Vereffenia' || siteName === 'Elythia' || siteName === 'Misskey' || siteName == null) ? host : siteName;
 export const ui = localStorage.getItem('ui');
 export const debug = localStorage.getItem('debug') === 'true';
 export const isSafeMode = localStorage.getItem('isSafeMode') === 'true';

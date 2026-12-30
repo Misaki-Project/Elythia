@@ -95,7 +95,7 @@ test.describe('UI: light/dark mode and built-in themes', () => {
 
     // Elythia Light に戻せる
     await gotoRoute(page, baseURL!, '/settings/theme');
-    await chooseTheme(page, 'Elythia Light');
+    await chooseTheme(page, 'Vereffenia Light');
     await expect.poll(() => themeState(page)).toEqual({ scheme: 'light', bg: ELYTHIA_LIGHT_BG });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('open-post-form').first()).toBeVisible({ timeout: 20_000 });

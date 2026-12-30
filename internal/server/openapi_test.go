@@ -67,7 +67,7 @@ func TestOpenAPISpec(t *testing.T) {
 
 	assert.Equal(t, "3.1.0", doc["openapi"])
 	info := doc["info"].(map[string]any)
-	assert.Equal(t, "Elythia API", info["title"])
+	assert.Equal(t, "Vereffenia API", info["title"])
 	assert.Equal(t, config.MkGoVersion+" (Misskey "+config.MisskeyVersion+" 互換)", info["version"])
 	assert.Equal(t, config.MkGoRepositoryURL, doc["externalDocs"].(map[string]any)["url"])
 

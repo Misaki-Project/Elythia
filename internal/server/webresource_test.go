@@ -83,5 +83,5 @@ func TestOpenSearchXML(t *testing.T) {
 func TestOpenSearchXML_DefaultName(t *testing.T) {
 	h, c, rec := newWebResourceTestHandler(t, &model.Meta{ID: "x"})
 	require.NoError(t, h.OpenSearchXML(c))
-	assert.Contains(t, rec.Body.String(), "<ShortName>Elythia</ShortName>")
+	assert.Contains(t, rec.Body.String(), "<ShortName>Vereffenia</ShortName>")
 }

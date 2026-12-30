@@ -11,6 +11,7 @@ import * as fs from 'node:fs';
 import { load as loadYaml } from 'js-yaml';
 import { languages, primaries } from './const.js';
 import { ELYTHIA_LOCALES_DIR, overlayLocale } from './elythia.js';
+import { renameProduct } from './product-name.js';
 import type { Locale } from './autogen/locale.js';
 import type { ILocale, ParameterizedString } from './types.js';
 
@@ -74,6 +75,9 @@ function build(): Record<Language, Locale> {
 	}, {} as Locales);
 
 	removeEmpty(locales);
+
+	// Misaki: 画面に出す製品名をこの fork の名前にする
+	for (const lang of languages) renameProduct(locales[lang]);
 
 	return Object.entries(locales).reduce<Record<Language, Locale>>((a, [k, v]) => {
 		const lang = k.split('-')[0];

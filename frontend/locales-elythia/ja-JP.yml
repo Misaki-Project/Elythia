@@ -113,9 +113,9 @@ _role:
 _aboutMkGo:
   sourceCodeOfThisServer: "このサーバーのソースコード"
   sourceCodeOfThisServerDescription: "このサーバーで実際に動作しているコードです。改変されている場合は、改変後のコードがここから入手できます。"
-  sourceCodeOfMkGo: "Elythia本体(バックエンドとフロントエンド)"
+  sourceCodeOfMkGo: "元になったElythia"
   license: "ライセンス"
-  elythiaNetworkDescription: "Elythiaの開発はここで行っています。不具合の報告や提案も受け付けています。"
+  elythiaNetworkDescription: "Vereffeniaの元になったElythiaは、ここで開発されています。Vereffeniaの不具合は、こちらへ報告しないでください。"
 _relayHealth:
   trackingSince: "リレーからの受信は{date}から数えています。"
   stale: "{n}日以上何も届いていません。リレーが止まっているか、購読が切れている可能性があります。"

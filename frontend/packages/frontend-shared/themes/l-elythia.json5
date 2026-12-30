@@ -3,9 +3,9 @@
 {
 	id: '827e8f4c-7a62-4552-9f23-a8a20b32da15',
 
-	name: 'Elythia Light',
+	name: 'Vereffenia Light',
 	author: 'Elythia',
-	desc: 'Default light theme of Elythia',
+	desc: 'Default light theme of Vereffenia',
 
 	base: 'light',
 

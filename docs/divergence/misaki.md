@@ -2,6 +2,14 @@
 
 [差分カタログの目次](../divergence.md)にある上流Elythiaの差分に加え、Misakiで維持する仕様を記録する。上流の領域別文書と重なる仕様はそちらを正本とし、ここではMisaki固有の接続点と旧forkの履歴を示す。
 
+## 画面に出す製品名
+
+画面では、ソフトウェアの名前をElythiaではなくVereffeniaと出す。Elythiaとは別に改変しているため、不具合の報告先などを取り違えないようにする。
+
+- **変えるもの**: 画面の文言、既定のサーバー名、既定のテーマの名前、`/api-doc`の題と独自のエンドポイントのタグ、バックアップの通知の見出し。文言は`frontend/packages/i18n/src/product-name.ts`が読むときに書き換えるので、`frontend/locales-elythia`にはElythiaのまま書く
+- **変えないもの**: nodeinfoの`software.name`(`elythia`)、User-Agent、`elythiaPlugins`、実行ファイル、環境変数、APIのフィールド、CLIの出力とログ。Elythiaどうしは相手の名前で振る舞いを変えるので、名乗りを変えると判定から外れる
+- 「Elythiaについて」にあたる画面では、このforkのソースと、元になったElythiaの両方を案内する
+
 ## 本人退会と物理削除
 
 `canDeleteAccount`は本人退会を、`canPurgeAccount`は退会後の物理削除を制御する。いずれも明示的なbooleanの`true`だけを許可として扱い、本人退会では管理者のbypassを設けない。policyの解決失敗は副作用を起こさず500にする。frontendは`canDeleteAccount === true`で操作を表示し、最終的な認可はbackendが行う。

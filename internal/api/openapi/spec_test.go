@@ -71,7 +71,7 @@ func op(t *testing.T, s specJSON, path, method string) map[string]any {
 func TestSpecDocument(t *testing.T) {
 	s, raw := renderSpec(t, newTestGenerator(t), Route{"POST", "i"})
 	assert.Equal(t, "3.1.0", s.OpenAPI)
-	assert.Equal(t, "Elythia API", s.Info["title"])
+	assert.Equal(t, "Vereffenia API", s.Info["title"])
 	assert.Equal(t, "2.0.0 (Misskey 2026.10.0 互換)", s.Info["version"])
 	assert.Contains(t, s.Info["description"], "Authorization: Bearer <token>")
 	// JSON.stringifyと同じく、<や>をエスケープしない。

@@ -9,7 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<XTimeline :class="$style.tl" data-testid="entrance-timeline"/>
 	<div :class="$style.logoWrapper">
 		<div :class="$style.poweredBy">Powered by</div>
-		<div :class="$style.elythia"><img :src="elythiaIcon" alt="" :class="$style.elythiaIcon"/>Elythia</div>
+		<div :class="$style.elythia"><img :src="elythiaIcon" alt="" :class="$style.elythiaIcon"/>Vereffenia</div>
 	</div>
 	<div :class="$style.contents">
 		<MkVisitorDashboard/>

@@ -13929,7 +13929,7 @@ export interface Locale extends ILocale {
          */
         "sourceCodeOfThisServerDescription": string;
         /**
-         * Elythia本体(バックエンドとフロントエンド)
+         * 元になったElythia
          */
         "sourceCodeOfMkGo": string;
         /**
@@ -13937,7 +13937,7 @@ export interface Locale extends ILocale {
          */
         "license": string;
         /**
-         * Elythiaの開発はここで行っています。不具合の報告や提案も受け付けています。
+         * Vereffeniaの元になったElythiaは、ここで開発されています。Vereffeniaの不具合は、こちらへ報告しないでください。
          */
         "elythiaNetworkDescription": string;
     };

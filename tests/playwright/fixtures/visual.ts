@@ -166,7 +166,7 @@ export async function prepareVisualPage(page: Page, scheme: Scheme, options: Vis
 const VOLATILE_TEXT = [
   String.raw`\d{1,2}/\d{1,2}/\d{4},?\s\d{1,2}:\d{2}(:\d{2})?\s[AP]M`,
   String.raw`^\s*\d{4}/\d{1,2}\s*$`,
-  String.raw`^\s*(Elythia\s+)?v?\d+\.\d+\.\d+([-+][\w.]+)?(\s+\([0-9a-f]*\))?\s*$`,
+  String.raw`^\s*((?:Elythia|Vereffenia)\s+)?v?\d+\.\d+\.\d+([-+][\w.]+)?(\s+\([0-9a-f]*\))?\s*$`,
 ];
 
 /**
