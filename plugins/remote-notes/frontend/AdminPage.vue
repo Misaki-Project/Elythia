@@ -17,7 +17,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<div v-if="status.prune && status.prune.skipped > 0" :class="$style.err">{{ count(status.prune.skipped) }} 人は、ロールポリシーを確かめられないため整理していません。</div>
 			</div>
 			<div v-if="status.latest && status.latest.error" :class="$style.err">直前の処理でエラーが起きました: {{ status.latest.error }}</div>
-			<div :class="$style.muted">毎日4時30分(日本時間)に整理して数え直します。消すまでの日数は、ロールポリシーの「リモートのノートを消すまでの日数」で決めます。0の利用者のノートは消しません。</div>
+			<div :class="$style.muted">毎日4時30分(サーバーの時間帯)に整理して数え直します。消すまでの日数は、ロールポリシーの「リモートのノートを消すまでの日数」で決めます。0の利用者のノートは消しません。</div>
 		</div>
 
 		<div v-if="status" :class="$style.head">

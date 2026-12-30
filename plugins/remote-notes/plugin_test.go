@@ -166,7 +166,7 @@ func (f *fixture) payload(i int) json.RawMessage { return f.h.Enqueues()[i].Payl
 func TestDailyRun(t *testing.T) {
 	f := setup(t, 30)
 	jobs := f.h.Jobs(Plugin)
-	require.Equal(t, []plugintest.Schedule{{Cron: dailyCron, Name: startJob}}, jobs.Schedules)
+	require.Equal(t, []plugintest.Schedule{{Cron: "30 4 * * *", Name: startJob}}, jobs.Schedules)
 	f.host.notes = map[string]int{"a": 1000, "b": 5, "c": 0, "d": 3}
 	f.host.old = map[string]int{"a": 450, "b": 0, "d": 3}
 	now := time.Now()

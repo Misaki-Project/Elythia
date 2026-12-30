@@ -21,8 +21,9 @@ const Name = "remote-notes"
 // kept. 0 は消さない。
 const RetentionPolicy = "remoteNoteRetentionDays"
 
-// dailyCron は 04:30 JST。利用者の少ない時間に流す。
-const dailyCron = "30 19 * * *"
+// dailyCron は毎日 04:30。利用者の少ない時間に流す。本体はプロセスの時間帯 (環境変数
+// TZ。同梱の compose では Asia/Tokyo) で解釈する。
+const dailyCron = "30 4 * * *"
 
 const (
 	startJob = "daily"
