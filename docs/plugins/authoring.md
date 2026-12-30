@@ -1525,6 +1525,33 @@ frontend では、`translatorAvailable()` (ロールとサーバーの設定の�
 `translationTargetLang()` (本体のノートの翻訳と同じ訳す先の言語) で翻訳のボタンを出すかを決め、
 訳は本体のノートと同じ見た目の `MkTranslation` (props: `translating`、`translation`) で出す。
 
+### リモートのノートを数えて整理する
+
+`plugin.RemoteNoteAuthors`は、リモートの利用者をIDの順に、このサーバーのDBにあるノートの数と一緒に返す。
+`plugin.PruneRemoteNotes`は、利用者1人の古いノートをこのサーバーからだけ消す (連合先へは何も送らない)。**消したノートは戻せない。**
+
+消してよいノートは本体が決め、プラグインからは緩められない。返信・リノート・引用と、ローカルの利用者がリアクション・
+リノート・引用・返信・お気に入り・クリップ・投票をしたもの、ページに載せたもの、ローカルの利用者へのメンションか宛先のあるもの、
+作者がピン留めしたもの、リモートの誰かの返信か引用が付いたものは残る。リモートの利用者のただのリノートは、元のノートと一緒に消える。
+何日で消すかはプラグインが決める (今から1時間より新しい時刻は受け付けない)。
+
+`Limit`は消す数ではなく見る数で、`LastID`を次の`AfterID`に渡して`Done`まで続ける。IDの形式が`aid` / `aidx`でない
+サーバーでは、投稿の時刻をIDから比べられないので`plugin.ErrRemoteNotesUnavailable`になる。
+
+```go
+for after := ""; ; {
+	res, err := plugin.PruneRemoteNotes(ctx, context.Background(), plugin.RemoteNotePrune{
+		UserID: "9abc", OlderThan: time.Now().AddDate(0, 0, -90), AfterID: after, Limit: 200,
+	})
+	if err != nil || res.Done {
+		return err
+	}
+	after = res.LastID
+}
+```
+
+テストでは`plugintest`の`Harness.WithRemoteNotes`に、返す値を決めた実装を渡す。
+
 ### バックエンドから画面へ知らせる
 
 ジョブで新しいものを取り込んだときなど、開いている画面に「何かが変わった」ことを伝えたいときは、
@@ -2117,6 +2144,35 @@ func PublishClientEvent(Context, context.Context, string, any) error
 func EncodeClientEvent(string, any) (json.RawMessage, error)
 const MaxClientEventBytes
 var ErrClientEventsUnavailable error
+
+type RemoteNotesContext interface
+  Context
+  RemoteNoteAuthors(context.Context, string, int) ([]RemoteNoteAuthor, error)
+  PruneRemoteNotes(context.Context, RemoteNotePrune) (RemoteNotePruned, error)
+
+type RemoteNoteAuthor struct
+  UserID string
+  Username string
+  Host string
+  Notes int
+
+type RemoteNotePrune struct
+  UserID string
+  OlderThan time.Time
+  AfterID string
+  Limit int
+
+type RemoteNotePruned struct
+  Deleted int
+  Renotes int
+  LastID string
+  Done bool
+
+func RemoteNoteAuthors(Context, context.Context, string, int) ([]RemoteNoteAuthor, error)
+func PruneRemoteNotes(Context, context.Context, RemoteNotePrune) (RemoteNotePruned, error)
+const MaxRemoteNoteBatch
+const MinRemoteNoteAge
+var ErrRemoteNotesUnavailable error
 
 type Peer interface
   Send(context.Context, string, any) (string, error)

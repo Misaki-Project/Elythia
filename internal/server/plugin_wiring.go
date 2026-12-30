@@ -136,6 +136,9 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 		if s.roleService != nil {
 			pctx.policyResolver = s.roleService
 		}
+		if s.db != nil && noteIDsSortByTime(s.config.ID) {
+			pctx.remoteNotes = repository.NewRemoteNotePruneRepository(s.db)
+		}
 
 		// ストレージはロールに関係なく渡す。Routes からも Jobs からも使うため。
 		//
@@ -453,6 +456,14 @@ func requestHostFor(rawURL string) string {
 	return u.Host
 }
 
+// noteIDsSortByTime reports whether the age of a note can be told by comparing
+// its ID with an aidx cutoff. aid と aidx は先頭8文字が同じ形式の時刻。他の形式では
+// 比べる ID を作れず、新しいノートまで消しうるので、プラグインに口を渡さない。
+// 未設定は aidx になる (router.go の id.NewGenerator の戻り先)。
+func noteIDsSortByTime(method string) bool {
+	return method == "" || method == "aid" || method == "aidx"
+}
+
 // --- Context ---
 
 type pluginContext struct {
@@ -475,6 +486,8 @@ type pluginContext struct {
 	translator func() coretranslate.Translator
 	// clientEvents は画面への知らせの送り口 (plugin.PublishClientEvent)。
 	clientEvents *stream.PluginEventPublisher
+	// remoteNotes はリモートのノートを数えて消す口 (plugin.RemoteNotesContext)。
+	remoteNotes *repository.RemoteNotePruneRepository
 }
 
 func (c *pluginContext) Name() string            { return c.name }
@@ -538,6 +551,42 @@ func (c *pluginContext) PublishClientEvent(ctx context.Context, eventType string
 }
 
 var _ plugin.ClientEventContext = (*pluginContext)(nil)
+
+// RemoteNoteAuthors lists remote users with the number of their stored notes
+// (plugin.RemoteNotesContext)。
+func (c *pluginContext) RemoteNoteAuthors(ctx context.Context, afterUserID string, limit int) ([]plugin.RemoteNoteAuthor, error) {
+	if c.remoteNotes == nil {
+		return nil, plugin.ErrRemoteNotesUnavailable
+	}
+	rows, err := c.remoteNotes.ListAuthors(ctx, afterUserID, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]plugin.RemoteNoteAuthor, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, plugin.RemoteNoteAuthor{UserID: r.ID, Username: r.Username, Host: r.Host, Notes: r.Notes})
+	}
+	return out, nil
+}
+
+// PruneRemoteNotes deletes old notes of one remote user
+// (plugin.RemoteNotesContext)。引数の範囲は plugin.PruneRemoteNotes が確かめる。
+func (c *pluginContext) PruneRemoteNotes(ctx context.Context, p plugin.RemoteNotePrune) (plugin.RemoteNotePruned, error) {
+	if c.remoteNotes == nil {
+		return plugin.RemoteNotePruned{}, plugin.ErrRemoteNotesUnavailable
+	}
+	res, err := c.remoteNotes.PruneUser(ctx, p.UserID, p.OlderThan, p.AfterID, p.Limit)
+	if err != nil {
+		return plugin.RemoteNotePruned{}, err
+	}
+	out := plugin.RemoteNotePruned{Deleted: res.Deleted, Renotes: res.Renotes, LastID: p.AfterID, Done: res.Scanned < p.Limit}
+	if res.LastID != nil {
+		out.LastID = *res.LastID
+	}
+	return out, nil
+}
+
+var _ plugin.RemoteNotesContext = (*pluginContext)(nil)
 
 // LogModeration writes one plugin action to the moderation log.
 //

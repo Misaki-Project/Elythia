@@ -49,6 +49,8 @@ plugin/plugintest:   field Request.ViaMediaURL bool
 plugin/plugintest:   field Schedule.Cron string
 plugin/plugintest:   field Schedule.Name string
 plugin/plugintest:   field Schedule.Payload any
+plugin/plugintest:   method RemoteNotes.PruneRemoteNotes(context.Context, plugin.RemoteNotePrune) (plugin.RemoteNotePruned, error)
+plugin/plugintest:   method RemoteNotes.RemoteNoteAuthors(context.Context, string, int) ([]plugin.RemoteNoteAuthor, error)
 plugin/plugintest: const MediaURLPrefix
 plugin/plugintest: func (*Harness) AbuseReports(plugin.Definition)
 plugin/plugintest: func (*Harness) ClientEvents() []ClientEvent
@@ -80,6 +82,7 @@ plugin/plugintest: func (*Harness) WithEffectivePolicyInvalidator(plugin.Effecti
 plugin/plugintest: func (*Harness) WithHTTPClient(*http.Client) *Harness
 plugin/plugintest: func (*Harness) WithName(string) *Harness
 plugin/plugintest: func (*Harness) WithPeers(...string) *Harness
+plugin/plugintest: func (*Harness) WithRemoteNotes(RemoteNotes) *Harness
 plugin/plugintest: func (*Harness) WithSecrets(map[string]string) *Harness
 plugin/plugintest: func (*Harness) WithTranslator(func(ctx context.Context, text, targetLang string) (plugin.Translation, error)) *Harness
 plugin/plugintest: func (*Harness) WithoutSecretKey() *Harness
@@ -93,6 +96,7 @@ plugin/plugintest: type Harness struct
 plugin/plugintest: type JobSet struct
 plugin/plugintest: type ManagedAccount struct
 plugin/plugintest: type PeerSend struct
+plugin/plugintest: type RemoteNotes interface
 plugin/plugintest: type Request struct
 plugin/plugintest: type Schedule struct
 plugin:   field APIError.Body json.RawMessage
@@ -198,6 +202,18 @@ plugin:   field ProfileUpdate.Avatar *Image
 plugin:   field ProfileUpdate.Banner *Image
 plugin:   field ProfileUpdate.Description *string
 plugin:   field ProfileUpdate.Name *string
+plugin:   field RemoteNoteAuthor.Host string
+plugin:   field RemoteNoteAuthor.Notes int
+plugin:   field RemoteNoteAuthor.UserID string
+plugin:   field RemoteNoteAuthor.Username string
+plugin:   field RemoteNotePrune.AfterID string
+plugin:   field RemoteNotePrune.Limit int
+plugin:   field RemoteNotePrune.OlderThan time.Time
+plugin:   field RemoteNotePrune.UserID string
+plugin:   field RemoteNotePruned.Deleted int
+plugin:   field RemoteNotePruned.Done bool
+plugin:   field RemoteNotePruned.LastID string
+plugin:   field RemoteNotePruned.Renotes int
 plugin:   field SecretSpec.Description string
 plugin:   field SecretSpec.Name string
 plugin:   field StatusError.Message string
@@ -243,6 +259,8 @@ plugin:   method Peer.Send(context.Context, string, any) (string, error)
 plugin:   method Queue.Enqueue(context.Context, string, any, ...EnqueueOption) error
 plugin:   method RawRequest.Header(string) string
 plugin:   method RawRequest.RawBody() ([]byte, error)
+plugin:   method RemoteNotesContext.PruneRemoteNotes(context.Context, RemoteNotePrune) (RemoteNotePruned, error)
+plugin:   method RemoteNotesContext.RemoteNoteAuthors(context.Context, string, int) ([]RemoteNoteAuthor, error)
 plugin:   method Request.Bind(any) error
 plugin:   method Request.BindStrict(any) error
 plugin:   method Request.Context() context.Context
@@ -270,7 +288,9 @@ plugin: const MaxModerationLogInfoBytes
 plugin: const MaxModerationLogReason
 plugin: const MaxModerationLogTarget
 plugin: const MaxRawBodyBytes
+plugin: const MaxRemoteNoteBatch
 plugin: const MediaURLQueryKey
+plugin: const MinRemoteNoteAge
 plugin: const ModerationLogMediaUnknown
 plugin: const ModerationLogPreviewRunes
 plugin: const NotificationChatMessage
@@ -308,9 +328,11 @@ plugin: func MediaURL(Request, string, time.Duration) (string, error)
 plugin: func NewCodedStatusError(int, string, string) error
 plugin: func NoRetry(error) error
 plugin: func ParseByteRange(string) (ByteRange, bool)
+plugin: func PruneRemoteNotes(Context, context.Context, RemoteNotePrune) (RemoteNotePruned, error)
 plugin: func PublishClientEvent(Context, context.Context, string, any) error
 plugin: func Register(Definition)
 plugin: func Registered() []Definition
+plugin: func RemoteNoteAuthors(Context, context.Context, string, int) ([]RemoteNoteAuthor, error)
 plugin: func WithDedup(time.Duration) EnqueueOption
 plugin: func WithDelay(time.Duration) EnqueueOption
 plugin: func WithMaxAttempts(int) EnqueueOption
@@ -367,6 +389,10 @@ plugin: type PeerReplyHandler func
 plugin: type ProfileUpdate struct
 plugin: type Queue interface
 plugin: type RawRequest interface
+plugin: type RemoteNoteAuthor struct
+plugin: type RemoteNotePrune struct
+plugin: type RemoteNotePruned struct
+plugin: type RemoteNotesContext interface
 plugin: type Request interface
 plugin: type Router interface
 plugin: type SecretSpec struct
@@ -385,6 +411,7 @@ plugin: var ErrMediaURLUnavailable
 plugin: var ErrModerationLogUnavailable
 plugin: var ErrNoRetry
 plugin: var ErrRawBodyTooLarge
+plugin: var ErrRemoteNotesUnavailable
 plugin: var ErrSecretNotSet
 plugin: var ErrSecretUnreadable
 plugin: var ErrSecretsUnavailable

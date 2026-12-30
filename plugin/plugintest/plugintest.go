@@ -63,6 +63,7 @@ type Harness struct {
 	checkedUserPolicies  map[string]any
 	checkedUserPolicyErr error
 	translate            func(ctx context.Context, text, targetLang string) (plugin.Translation, error)
+	remoteNotes          RemoteNotes
 
 	// peer 経路 (#2537) の記録。Handle / OnReply はプラグインが登録し、
 	// テストは DeliverPeer / DeliverPeerReply から叩く。
@@ -165,6 +166,19 @@ func (h *Harness) ClientEvents() []ClientEvent {
 // 本体に翻訳の設定が無いときと同じく [plugin.ErrTranslatorUnavailable] を返す。
 func (h *Harness) WithTranslator(fn func(ctx context.Context, text, targetLang string) (plugin.Translation, error)) *Harness {
 	h.translate = fn
+	return h
+}
+
+// RemoteNotes is what a test passes to [Harness.WithRemoteNotes].
+type RemoteNotes interface {
+	RemoteNoteAuthors(ctx context.Context, afterUserID string, limit int) ([]plugin.RemoteNoteAuthor, error)
+	PruneRemoteNotes(ctx context.Context, p plugin.RemoteNotePrune) (plugin.RemoteNotePruned, error)
+}
+
+// WithRemoteNotes sets what [plugin.RemoteNoteAuthors] and
+// [plugin.PruneRemoteNotes] do. 未設定なら [plugin.ErrRemoteNotesUnavailable]。
+func (h *Harness) WithRemoteNotes(n RemoteNotes) *Harness {
+	h.remoteNotes = n
 	return h
 }
 
@@ -620,6 +634,24 @@ func (c *fakeContext) PublishClientEvent(_ context.Context, eventType string, bo
 }
 
 var _ plugin.ClientEventContext = (*fakeContext)(nil)
+
+// RemoteNoteAuthors は [Harness.WithRemoteNotes] に渡したものを呼ぶ。
+func (c *fakeContext) RemoteNoteAuthors(ctx context.Context, afterUserID string, limit int) ([]plugin.RemoteNoteAuthor, error) {
+	if c.h.remoteNotes == nil {
+		return nil, plugin.ErrRemoteNotesUnavailable
+	}
+	return c.h.remoteNotes.RemoteNoteAuthors(ctx, afterUserID, limit)
+}
+
+// PruneRemoteNotes は [Harness.WithRemoteNotes] に渡したものを呼ぶ。
+func (c *fakeContext) PruneRemoteNotes(ctx context.Context, p plugin.RemoteNotePrune) (plugin.RemoteNotePruned, error) {
+	if c.h.remoteNotes == nil {
+		return plugin.RemoteNotePruned{}, plugin.ErrRemoteNotesUnavailable
+	}
+	return c.h.remoteNotes.PruneRemoteNotes(ctx, p)
+}
+
+var _ plugin.RemoteNotesContext = (*fakeContext)(nil)
 
 func (c *fakeContext) CheckedUserRolePolicies(userID string, keys ...string) (map[string]any, error) {
 	if userID == "" {
