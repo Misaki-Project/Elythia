@@ -744,6 +744,8 @@ _mkgoRolePolicy:
   canSubscribeXMirror_caption: "Allow this role to subscribe to X accounts. Unsubscribing is always allowed."
   xMirrorSubscriptionLimit: "X account subscription limit"
   xMirrorSubscriptionLimit_caption: "How many X accounts one user can subscribe to (default 20; range 0–1000). The server-wide limit is set on the x-mirror admin page."
+  remoteNoteRetentionDays: "Days to keep remote notes"
+  remoteNoteRetentionDays_caption: "Notes by remote users are deleted from this server by a daily cleanup once this many days have passed since they were posted (default 0, range 0–3650; 0 never deletes). Replies, renotes, quotes, and notes that local users reacted to, favorited, and so on are kept. When several roles apply, 0 in any of them means never delete; otherwise the longest period wins. Deleted notes cannot be restored."
   genshinUidLimit: "Genshin Impact UID link limit"
   genshinUidLimit_caption: "Maximum number of verified local UIDs (default 1; 0 blocks new links). Lowering the limit does not unlink existing UIDs."
   deliveryTargetsPresetLimit: "Delivery target preset limit"

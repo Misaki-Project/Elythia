@@ -36,6 +36,9 @@ var defaults = map[string]any{
 	"canViewXMirrorProfile":    true,
 	"canSubscribeXMirror":      true,
 	"xMirrorSubscriptionLimit": 20,
+	// 同梱プラグイン remote-notes がリモートの利用者のノートを消すまでの日数。
+	// 0 は消さない。値を読むのは remote-notes だけ。
+	"remoteNoteRetentionDays": 0,
 	// 絵文字の登録申請 (#2934)。**default true** — 登録は必ずモデレーターの
 	// 承認を通るので、申請そのものを既定で塞ぐ必要が無い。canCreateChannel と
 	// 同じく、絞りたい運営者が role で false にする。
@@ -321,6 +324,18 @@ func valueValid(key string, native, value any) bool {
 				return v >= 0 && v <= 1000
 			case float64:
 				return v >= 0 && v <= 1000 && math.Trunc(v) == v
+			default:
+				return false
+			}
+		}
+		if key == "remoteNoteRetentionDays" {
+			switch v := value.(type) {
+			case int:
+				return v >= 0 && v <= 3650
+			case int64:
+				return v >= 0 && v <= 3650
+			case float64:
+				return v >= 0 && v <= 3650 && math.Trunc(v) == v
 			default:
 				return false
 			}

@@ -15648,6 +15648,14 @@ export interface Locale extends ILocale {
          */
         "xMirrorSubscriptionLimit_caption": string;
         /**
+         * リモートのノートを消すまでの日数
+         */
+        "remoteNoteRetentionDays": string;
+        /**
+         * リモートユーザーのノートを、投稿からこの日数が過ぎたら1日1回の整理でこのサーバーから消します（既定0、0〜3650。0は消さない）。返信・リノート・引用と、ローカルの利用者がリアクションやお気に入りなどをしたノートは残します。複数のロールが重なるときは、0が1つでもあれば消さず、なければ長いほうの日数です。消したノートは戻せません。
+         */
+        "remoteNoteRetentionDays_caption": string;
+        /**
          * 原神のUID連携上限
          */
         "genshinUidLimit": string;

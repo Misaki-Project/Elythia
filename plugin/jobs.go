@@ -22,7 +22,8 @@ type Jobs interface {
 	// twice, or a name that breaks these rules, fails the plugin's setup.
 	Handle(name string, h JobHandler)
 
-	// Schedule runs the named job on a cron expression (5-field, UTC).
+	// Schedule runs the named job on a cron expression (5-field, in the
+	// time zone of the process: the TZ environment variable).
 	// The job must also be registered with Handle. The name follows the same
 	// rules as Handle; a name that breaks them fails the plugin's setup.
 	//

@@ -588,6 +588,8 @@ _mkgoRolePolicy:
   canSubscribeXMirror_caption: "このロールで、Xアカウントの購読を許可します。止めても、購読をやめることはできます。"
   xMirrorSubscriptionLimit: "Xアカウントの購読数の上限"
   xMirrorSubscriptionLimit_caption: "1人が購読できるXアカウントの数です（既定20、0〜1000）。サーバー全体の上限は、x-mirrorの管理画面で決めます。"
+  remoteNoteRetentionDays: "リモートのノートを消すまでの日数"
+  remoteNoteRetentionDays_caption: "リモートユーザーのノートを、投稿からこの日数が過ぎたら1日1回の整理でこのサーバーから消します（既定0、0〜3650。0は消さない）。返信・リノート・引用と、ローカルの利用者がリアクションやお気に入りなどをしたノートは残します。複数のロールが重なるときは、0が1つでもあれば消さず、なければ長いほうの日数です。消したノートは戻せません。"
   genshinUidLimit: "原神のUID連携上限"
   genshinUidLimit_caption: "本人確認済みのローカルUID数の上限です（既定1件、0で新規連携禁止）。上限を下げても既存の連携は自動解除しません。"
   deliveryTargetsPresetLimit: "配送先のプリセットの上限"

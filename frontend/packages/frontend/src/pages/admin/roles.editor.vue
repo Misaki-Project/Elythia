@@ -180,6 +180,7 @@ const mkGoRolePolicyKeys: string[] = [
 	'canViewXMirrorProfile',
 	'canSubscribeXMirror',
 	'xMirrorSubscriptionLimit',
+	'remoteNoteRetentionDays',
 ];
 
 const role = ref((() => {

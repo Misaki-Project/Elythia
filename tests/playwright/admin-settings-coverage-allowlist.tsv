@@ -17,3 +17,4 @@ policy:canViewXMirrorPost	x-mirror のポリシー。値を読むのは同梱プ
 policy:canViewXMirrorProfile	x-mirror のポリシー。値を読むのは同梱プラグイン x-mirror (CheckedRolePolicies) だけで、このプラグインは disabled: true なので Playwright のスタックには入らない。値は TestXMirrorPolicyBounds が確かめる
 policy:canSubscribeXMirror	x-mirror のポリシー。値を読むのは同梱プラグイン x-mirror (CheckedRolePolicies) だけで、このプラグインは disabled: true なので Playwright のスタックには入らない。値は TestXMirrorPolicyBounds が確かめる
 policy:xMirrorSubscriptionLimit	x-mirror のポリシー。値を読むのは同梱プラグイン x-mirror (CheckedRolePolicies) だけで、このプラグインは disabled: true なので Playwright のスタックには入らない。範囲 (0〜1000) は TestXMirrorPolicyBounds が確かめる
+policy:remoteNoteRetentionDays	Misakiのポリシー。値を読むのは同梱プラグイン remote-notes (CheckedUserRolePolicies) だけで、Playwright のスタック (tests/federation/common/Dockerfile.mkgo) はプラグインを組み込まない。範囲 (0〜3650) は TestXMirrorPolicyBounds が確かめる
