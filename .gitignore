@@ -109,6 +109,9 @@ plugins/*
 # 配送先の絞り込み (#48)。利用者が投稿ごとに選んだときだけ働くので既定で有効にする。
 !plugins/delivery-targets/
 !plugins/delivery-targets/**
+# リモートのノートの整理とランキング。ロールで日数を決めるまで何も消さないので既定で有効にする。
+!plugins/remote-notes/
+!plugins/remote-notes/**
 !plugins/x-mirror/
 !plugins/x-mirror/**
 go.work
